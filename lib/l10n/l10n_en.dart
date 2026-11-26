@@ -1939,7 +1939,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get coreBlockedBySmartAppControlTip =>
-      'Windows Smart App Control blocked vps2vpnCore.exe because it is not signed. Open Windows Security → App & browser control → Smart App Control settings, choose Off, then start vps2vpn again. Smart App Control cannot be turned back on without reinstalling Windows.';
+      'Windows Smart App Control blocked the unsigned vps2vpnCore.exe. You can review its settings in Windows Security → App & browser control → Smart App Control settings. Turning it off affects protection for the whole device; whether it can be turned back on without reinstalling Windows depends on your Windows version and settings.';
 
   @override
   String get hideFromList => 'Hide from list';
