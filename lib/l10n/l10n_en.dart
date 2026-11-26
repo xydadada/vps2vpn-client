@@ -148,7 +148,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get tun => 'TUN';
 
   @override
-  String get tunDesc => 'TUN works only in administrator mode.';
+  String get tunDesc =>
+      'TUN needs permission to manage network traffic. Follow the system authorization prompt when asked.';
 
   @override
   String get minimizeOnExit => 'Minimize on exit';
