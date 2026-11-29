@@ -305,6 +305,7 @@ class VpsMember {
     bool? unlimited,
     this.expireAt,
     this.expireDay,
+    this.expireAfterDays = 0,
     this.nextResetDay,
     this.nodes,
     this.feedback = false,
@@ -332,6 +333,7 @@ class VpsMember {
   final DateTime? expireAt;
 
   final VpsDay? expireDay;
+  final int expireAfterDays;
   final VpsDay? nextResetDay;
 
   /// Null unless the panel has `features.node_status` on.
@@ -374,6 +376,10 @@ class VpsMember {
       unlimited: unlimited,
       expireAt: expire,
       expireDay: _panelDay(json['expire_day']),
+      expireAfterDays: switch (json['expire_after_days']) {
+        final int days when days >= 1 && days <= 3650 => days,
+        _ => 0,
+      },
       nextResetDay: _panelDay(json['next_reset_day']),
       nodes: switch ((json['features'], json['nodes'])) {
         (final Map features, final List nodes)
