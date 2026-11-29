@@ -332,10 +332,12 @@ void main() {
     late HttpServer server;
     final posts = <(String?, Object?)>[];
     var meStatus = HttpStatus.ok;
+    var reportBody = '{"ok":true}';
 
     setUp(() async {
       posts.clear();
       meStatus = HttpStatus.ok;
+      reportBody = '{"ok":true}';
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((req) async {
         final path = req.uri.path;
@@ -352,7 +354,7 @@ void main() {
             req.headers.value('X-V2V'),
             jsonDecode(await utf8.decodeStream(req)),
           ));
-          req.response.write('{"ok":true}');
+          req.response.write(reportBody);
         } else {
           req.response.statusCode = HttpStatus.notFound;
         }
@@ -387,6 +389,27 @@ void main() {
       expect(posts.single.$1, '1');
       expect(posts.single.$2, {'line': 'hy2', 'ok': false, 'host': '1.2.3.4'});
     });
+
+    for (final body in [
+      '{}',
+      '{"ok":false}',
+      '{"ok":"true"}',
+      '[]',
+      '<html>',
+    ]) {
+      test('a report rejects an unconfirmed 200 response: $body', () async {
+        reportBody = body;
+        expect(
+          await reportLine(
+            base(),
+            line: 'hy2',
+            ok: false,
+            host: '198.51.100.1',
+          ),
+          isFalse,
+        );
+      });
+    }
   });
 
   test(
@@ -406,6 +429,7 @@ void main() {
           jsonDecode(await utf8.decodeStream(req)),
         ));
         req.response.statusCode = HttpStatus.ok;
+        req.response.write('{"ok":true}');
         await req.response.close();
       });
       final base = vpsApiBase(
