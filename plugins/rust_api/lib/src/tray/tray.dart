@@ -54,6 +54,7 @@ final class Tray {
   TrayHost _host = const _RustTrayHost();
   StreamSubscription<TraySignal>? _signals;
   Map<int, TrayMenuItem> _itemsById = const {};
+  TrayIdAllocator _ids = TrayIdAllocator();
   Future<void> _queue = Future<void>.value();
   String? _signature;
   String _title = '';
@@ -88,11 +89,15 @@ final class Tray {
   }
 
   @visibleForTesting
-  void resetForTesting(TrayHost host) {
+  void resetForTesting(
+    TrayHost host, {
+    int firstItemId = TrayCodec.firstItemId,
+  }) {
     _signals?.cancel();
     _signals = null;
     _host = host;
     _itemsById = const {};
+    _ids = TrayIdAllocator(first: firstItemId);
     _queue = Future<void>.value();
     _signature = null;
     _title = '';
@@ -116,10 +121,19 @@ final class Tray {
     if (!capabilities.supported) {
       return;
     }
-    final encoded = TrayCodec.encode(spec);
-    if (_isVisible && encoded.signature == _signature) {
-      _itemsById = encoded.itemsById;
+    // Stable preview IDs compare appearance, while callbacks retain ownership.
+    final preview = TrayCodec.encode(spec);
+    if (_isVisible &&
+        preview.signature == _signature &&
+        _sameCallbacks(preview.itemsById.values, _itemsById.values)) {
       return;
+    }
+    final EncodedTray encoded;
+    try {
+      encoded = TrayCodec.encode(spec, allocator: _ids);
+    } on StateError {
+      _hide();
+      rethrow;
     }
     _listen();
     final image = await _resolveImage(spec.icon);
@@ -137,8 +151,23 @@ final class Tray {
       return;
     }
     _itemsById = encoded.itemsById;
-    _signature = encoded.signature;
+    _signature = preview.signature;
     _isVisible = true;
+  }
+
+  bool _sameCallbacks(Iterable<TrayMenuItem> next, Iterable<TrayMenuItem> old) {
+    if (next.length != old.length) return false;
+    Object? callback(TrayMenuItem item) => switch (item) {
+      TrayMenuAction(:final onSelected) => onSelected,
+      TrayMenuCheckbox(:final onSelected) => onSelected,
+      _ => null,
+    };
+    final previous = old.iterator;
+    for (final item in next) {
+      previous.moveNext();
+      if (!identical(callback(item), callback(previous.current))) return false;
+    }
+    return true;
   }
 
   void _setTitle(String title) {
@@ -187,12 +216,14 @@ final class Tray {
           return;
         }
         switch (item) {
-          case TrayMenuAction(:final onSelected):
+          case TrayMenuAction(enabled: true, :final onSelected):
             onSelected?.call();
-          case TrayMenuCheckbox(:final onSelected):
+          case TrayMenuCheckbox(enabled: true, :final onSelected):
             onSelected?.call();
           case TrayMenuSubmenu():
           case TrayMenuSeparator():
+          case TrayMenuAction():
+          case TrayMenuCheckbox():
             return;
         }
         _events.add(TrayMenuItemSelected(item));

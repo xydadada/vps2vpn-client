@@ -246,14 +246,20 @@ void main() {
     );
   });
 
-  test('skips the platform call when the tray state is unchanged', () async {
-    await update(_trayState(isStart: true));
-    await update(_trayState(isStart: true));
+  test(
+    'fresh menu callbacks get fresh ids even with unchanged labels',
+    () async {
+      await update(_trayState(isStart: true));
+      final first = _items(showCall()).map((item) => item['id']).toSet();
+      await update(_trayState(isStart: true));
 
-    expect(host.shown, hasLength(1));
-  });
+      expect(host.shown, hasLength(2));
+      final second = _items(showCall()).map((item) => item['id']).toSet();
+      expect(first.intersection(second), isEmpty);
+    },
+  );
 
-  test('menu item ids are stable across identical rebuilds', () async {
+  test('a fresh tray instance begins with the same first id', () async {
     await update(_trayState());
     final first = _items(showCall()).map((item) => item['id']).toList();
 
