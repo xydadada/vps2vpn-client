@@ -11,7 +11,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/vps2vpn/account.dart' show vpsDateTimeText;
-import 'package:fl_clash/vps2vpn/home.dart' show mainGroup;
+import 'package:fl_clash/vps2vpn/home.dart' show vpsMainGroupProvider;
 import 'package:fl_clash/vps2vpn/flags.dart';
 import 'package:fl_clash/vps2vpn/kit.dart' show tr;
 import 'package:fl_clash/vps2vpn/node_status.dart';
@@ -38,7 +38,7 @@ final vpsStaleRefreshProvider = Provider.autoDispose<void>((ref) {
   if (!ref.watch(isStartProvider) || ref.watch(suspendProvider)) return;
   final profile = ref.watch(currentProfileProvider);
   if (profile == null || profile.type != ProfileType.url) return;
-  final group = mainGroup(ref.watch(currentGroupsStateProvider).value);
+  final group = ref.watch(vpsMainGroupProvider);
   if (group == null) return;
   final delay = ref.watch(
     delayProvider(proxyName: group.name, testUrl: group.testUrl),
@@ -175,7 +175,7 @@ final vpsNodeStatusSyncProvider = Provider.autoDispose<void>((ref) {
     if (!ref.read(vpsNodeStatusProvider.notifier).set(nodes)) return;
     if (!ref.read(isStartProvider)) return;
     ref.read(setupActionProvider.notifier).applyProfileDebounce(force: true);
-    final group = mainGroup(ref.read(currentGroupsStateProvider).value);
+    final group = ref.read(vpsMainGroupProvider);
     final picked = group == null
         ? null
         : ref.read(selectedProxyNameProvider(group.name));

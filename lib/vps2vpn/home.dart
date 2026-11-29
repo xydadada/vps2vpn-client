@@ -251,19 +251,17 @@ String countryName(BuildContext context, String code) {
   return (vpsZh(context) ? _countryZh : _countryEn)[c] ?? c;
 }
 
-/// What [group] uses now, past the smart line's hidden rate tiers.
+/// Follow the Core's live selections through nested groups, stopping on cycles.
 String? vpsServerNow(List<Group> groups, Group? group) {
   var now = group?.now;
-  for (var hops = 0; hops < 4; hops++) {
-    if (now == null ||
-        !(now.startsWith(vpsCheapGroupName) ||
-            now.startsWith(vpsDearGroupName))) {
-      break;
-    }
-    final name = now;
-    now = groups.where((g) => g.name == name).firstOrNull?.now;
+  final seen = <String>{?group?.name};
+  while (now != null && now.isNotEmpty) {
+    final nested = groups.getGroup(now);
+    if (nested == null) return now;
+    if (!seen.add(nested.name)) return null;
+    now = nested.now;
   }
-  return now == null || now.isEmpty ? null : now;
+  return null;
 }
 
 String friendlyLineName(BuildContext context, String name) => switch (name) {
@@ -309,9 +307,10 @@ String _rateText(double rate) =>
 
 String vpsRateText(double rate) => '${_rateText(rate)}×';
 
-/// The first selectable group whose first choice is a proxy, as the Core's
-/// smart line picks it: what "the server you use" means here.
-Group? mainGroup(List<Group> groups) {
+/// The hidden built-in GLOBAL still controls traffic in global mode.
+Group? mainGroup(List<Group> groups, {Mode mode = Mode.rule}) {
+  if (mode == Mode.global) return groups.getGroup('GLOBAL');
+  if (mode == Mode.direct) return null;
   final selectors = [
     for (final g in groups)
       if (g.type == GroupType.Selector && g.hidden != true) g,
@@ -322,6 +321,37 @@ Group? mainGroup(List<Group> groups) {
   }
   return selectors.firstOrNull ?? groups.firstOrNull;
 }
+
+final vpsMainGroupProvider = Provider<Group?>((ref) {
+  final mode = ref.watch(patchClashConfigProvider.select((s) => s.mode));
+  return mainGroup(ref.watch(currentGroupsStateProvider).value, mode: mode);
+});
+
+String vpsGlobalRouteText(
+  BuildContext context,
+  String? outbound,
+) => switch (outbound) {
+  'DIRECT' => tr(
+    context,
+    '全局模式当前为直连，不经过代理服务器。到「节点」选择全局出口',
+    'Global mode is using a direct connection. Select its outbound in Nodes to use a proxy.',
+  ),
+  'REJECT' || 'REJECT-DROP' => tr(
+    context,
+    '全局模式当前拦截流量。到「节点」选择全局出口',
+    'Global mode is blocking traffic. Select its outbound in Nodes.',
+  ),
+  null || '' || 'PASS' || 'COMPATIBLE' => tr(
+    context,
+    '全局出口尚未确认，请到「节点」查看选择',
+    'The global outbound is not confirmed. Check the selection in Nodes.',
+  ),
+  final name => tr(
+    context,
+    '全局模式，当前出口：${vpsNodeLabel(context, name)}',
+    'Global mode; current outbound: ${vpsNodeLabel(context, name)}',
+  ),
+};
 
 void useWholeSystem(WidgetRef ref, bool whole) =>
     vpsUseWholeSystem(ref.read, whole);
@@ -498,7 +528,7 @@ class _HeroState extends ConsumerState<_Hero> {
       _settle = Timer(_connectWindow, () {
         if (mounted) setState(() {});
       });
-      final group = mainGroup(ref.read(currentGroupsStateProvider).value);
+      final group = ref.read(vpsMainGroupProvider);
       if (group != null) {
         unawaited(
           ref.read(proxiesActionProvider.notifier).delayTestGroups([group]),
@@ -581,11 +611,15 @@ class _HeroState extends ConsumerState<_Hero> {
           .value,
       on: on,
     );
-    final group = mainGroup(ref.watch(currentGroupsStateProvider).value);
-    final picked = group == null
+    final group = ref.watch(vpsMainGroupProvider);
+    final groups = ref.watch(groupsProvider);
+    final liveGroup = group == null ? null : groups.getGroup(group.name);
+    final candidate = group == null
         ? null
+        : on
+        ? liveGroup?.now
         : ref.watch(selectedProxyNameProvider(group.name));
-    final groups = ref.watch(currentGroupsStateProvider).value;
+    final picked = candidate == null || candidate.isEmpty ? null : candidate;
     final pickedGroup = groups.where((g) => g.name == picked).firstOrNull;
     final server = vpsServerNow(groups, pickedGroup);
     final line = picked == null
@@ -800,11 +834,7 @@ class _HeroState extends ConsumerState<_Hero> {
                           '${_rateText(dearRate)} times',
                     )
                   : on && mode == Mode.global
-                  ? tr(
-                      context,
-                      '全部流量正经由你的服务器加密传输',
-                      'All traffic is encrypted through your server',
-                    )
+                  ? vpsGlobalRouteText(context, vpsServerNow(groups, liveGroup))
                   : on
                   ? tr(
                       context,
@@ -1426,7 +1456,10 @@ class _Stats extends ConsumerWidget {
     final hugePlan = plan != null && plan >= 1024 * 1024 * 1024 * 1024;
     final p = VpsPalette.of(context);
     final groups = ref.watch(currentGroupsStateProvider).value;
-    final main = mainGroup(groups);
+    final main = mainGroup(
+      groups,
+      mode: ref.watch(patchClashConfigProvider.select((s) => s.mode)),
+    );
     if (main != null && on) vpsAutoTestOnce(ref, main);
     // Share of the plan still left, for the ring (null: unlimited/unknown).
     double? leftShare;

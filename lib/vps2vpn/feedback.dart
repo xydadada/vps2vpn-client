@@ -9,7 +9,7 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/vps2vpn/diagnose.dart';
-import 'package:fl_clash/vps2vpn/home.dart' show mainGroup;
+import 'package:fl_clash/vps2vpn/home.dart' show vpsMainGroupProvider;
 import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
 import 'package:flutter/services.dart';
@@ -133,7 +133,7 @@ String _clockOf(DateTime at) =>
 List<VpsFeedbackStep> vpsFeedbackSteps(WidgetRef ref) {
   final on = ref.read(isStartProvider) && !ref.read(suspendProvider);
   final steps = <VpsFeedbackStep>[(id: 'connected', ok: on, detail: '')];
-  final group = mainGroup(ref.read(currentGroupsStateProvider).value);
+  final group = ref.read(vpsMainGroupProvider);
   if (on && group != null) {
     final delay = ref.read(
       delayProvider(proxyName: group.name, testUrl: group.testUrl),

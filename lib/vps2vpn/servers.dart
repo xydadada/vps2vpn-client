@@ -246,13 +246,20 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
   @override
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
+    ref.listen(patchClashConfigProvider.select((s) => s.mode), (_, next) {
+      _groupName = next == Mode.global ? 'GLOBAL' : null;
+    });
+    final mode = ref.watch(patchClashConfigProvider.select((s) => s.mode));
     final groups = ref
         .watch(currentGroupsStateProvider)
         .value
-        .where((g) => g.hidden != true)
+        .where(
+          (g) =>
+              g.hidden != true || (mode == Mode.global && g.name == 'GLOBAL'),
+        )
         .toList();
     final hasProfile = ref.watch(profilesProvider.select((s) => s.isNotEmpty));
-    final fallback = mainGroup(groups);
+    final fallback = mainGroup(groups, mode: mode);
     final group = groups.firstWhere(
       (g) => g.name == _groupName,
       orElse: () => fallback ?? const Group(type: GroupType.Selector, name: ''),
