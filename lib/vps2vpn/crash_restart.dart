@@ -4,22 +4,26 @@ class VpsCrashRestarts {
   VpsCrashRestarts({
     this.limit = 3,
     this.window = const Duration(minutes: 5),
-    DateTime Function()? now,
-  }) : _now = now ?? DateTime.now;
+    Duration Function()? elapsed,
+  }) : _elapsed = elapsed ?? _clock();
 
   final int limit;
   final Duration window;
-  final DateTime Function() _now;
-  final _recent = <DateTime>[];
+  final Duration Function() _elapsed;
+  final _recent = <Duration>[];
+  Duration _last = Duration.zero;
+
+  static Duration Function() _clock() {
+    final clock = Stopwatch()..start();
+    return () => clock.elapsed;
+  }
 
   /// Whether one more automatic restart fits; counts it when it does.
   bool take() {
-    final now = _now();
-    // A clock set back leaves restarts in the future; they cannot be aged,
-    // so they no longer count.
-    _recent.removeWhere(
-      (at) => at.isAfter(now) || now.difference(at) >= window,
-    );
+    final reading = _elapsed();
+    final now = reading < _last ? _last : reading;
+    _last = now;
+    _recent.removeWhere((at) => now - at >= window);
     if (_recent.length >= limit) return false;
     _recent.add(now);
     return true;
