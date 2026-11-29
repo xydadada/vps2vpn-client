@@ -3769,4 +3769,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get subscriptionLinkOpenFailed => '无法打开该链接';
+
+  @override
+  String get restoreStopFailed => '连接未能停止，尚未写入备份数据。请先断开连接，再重试。';
+
+  @override
+  String get restoreApplyFailed => '数据已恢复，但连接配置未能生效。请重新连接以重试。';
+
+  @override
+  String restoreRollbackFailed(Object path) {
+    return '恢复失败，部分文件未能还原。恢复材料保留在 $path。重试前请保留此文件夹。';
+  }
 }
