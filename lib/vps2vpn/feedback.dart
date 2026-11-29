@@ -25,7 +25,15 @@ final vpsIssuesPage = Uri.parse(
 
 final _subPath = RegExp(r'/s/[A-Za-z0-9_-]{8,}');
 final _secretPair = RegExp(
-  r'''(["']?(?:password|passwd|pass|token|secret|uuid|auth|psk|private[-_]key|public[-_]key|short[-_]id)["']?\s*[:=]\s*)(["']?)[^\s"',}&]+''',
+  r'''(["']?(?:password|passwd|pass|token|secret|uuid|auth|psk|private[-_]key|public[-_]key|short[-_]id)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',}&]+)''',
+  caseSensitive: false,
+);
+final _userInfo = RegExp(
+  r'([a-z][a-z0-9+.-]*://)[^/\s@]+@',
+  caseSensitive: false,
+);
+final _authHeader = RegExp(
+  r'''(["']?(?:proxy-)?authorization["']?\s*:\s*["']?)(?:basic|bearer|digest)\s+[^\s,;"'}]+''',
   caseSensitive: false,
 );
 final _uuid = RegExp(
@@ -37,11 +45,13 @@ final _longToken = RegExp(
   r'(?<![\w+/=-])(?=[\w+/=-]*\d)(?=[\w+/=-]*[A-Za-z])[\w+/=-]{24,}',
 );
 
-/// Subscription tokens, passwords and keys, UUIDs, and the last half of
-/// every IP address; the panel masks again, but nothing leaves unmasked.
+/// Subscription tokens, passwords and keys (quoted or not), credentials in a
+/// link or an auth header, UUIDs, and the last half of every IP address; the panel masks again, but nothing leaves unmasked.
 String vpsMaskSecrets(String text) {
   var s = text.replaceAll(_subPath, '/s/***');
-  s = s.replaceAllMapped(_secretPair, (m) => '${m[1]}${m[2]}***');
+  s = s.replaceAllMapped(_userInfo, (m) => '${m[1]}***@');
+  s = s.replaceAllMapped(_authHeader, (m) => '${m[1]}***');
+  s = s.replaceAllMapped(_secretPair, (m) => '${m[1]}***');
   s = s.replaceAll(_uuid, '<uuid>');
   s = s.replaceAllMapped(_ipv4, (m) => '${m[1]}.${m[2]}.x.x');
   s = s.replaceAllMapped(_ipv6, (m) {
@@ -335,10 +345,10 @@ final vpsFeedbackSyncProvider = Provider.autoDispose<void>((ref) {
               )
             : tr(
                 context,
-                '之前保存的反馈没能发送（${_why(context, answer)}），可以在「我的」→「反馈问题」里复制后发给服务提供者',
-                'The note you saved could not be sent '
-                    '(${_why(context, answer)}); copy it from Me > '
-                    'Feedback and send it to your provider',
+                '之前保存的反馈发送失败（${_why(context, answer)}），可以在「设置」→「反馈问题」中复制，然后发给管理员',
+                'The feedback you saved could not be sent '
+                    '(${_why(context, answer)}); copy it from Settings > '
+                    'Feedback and send it to the admin',
               ),
       );
     }),
@@ -357,8 +367,8 @@ final vpsFeedbackSyncProvider = Provider.autoDispose<void>((ref) {
     dialogs.showBanner(
       tr(
         context,
-        '管理员回复了你的反馈，到「我的」→「反馈问题」查看',
-        'The admin answered your note; see Me > Feedback',
+        '管理员回复了你的反馈，请到「设置」→「反馈问题」查看',
+        'The admin replied to your feedback; see Settings > Feedback',
       ),
     );
   }());
@@ -538,11 +548,14 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
     String label,
     bool value,
     ValueChanged<bool> on,
-  ) => Row(
-    children: [
-      Expanded(child: Text(label, style: vpsText(p, size: 13))),
-      VpsSwitch(value: value, onChanged: on),
-    ],
+  ) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 5),
+    child: Row(
+      children: [
+        Expanded(child: Text(label, style: vpsText(p, size: 13))),
+        VpsSwitch(value: value, onChanged: on),
+      ],
+    ),
   );
 
   @override
@@ -578,7 +591,7 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
       ],
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520, maxHeight: 520),
-        child: SingleChildScrollView(
+        child: VpsFadingScroll(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,

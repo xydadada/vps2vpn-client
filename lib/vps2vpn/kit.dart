@@ -3,12 +3,19 @@
 // Everything simple mode draws comes from here, so the look stays one system.
 
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:fl_clash/ui/fonts.dart';
 import 'package:prism_ui/prism_ui.dart'
-    show AppRadius, AppShape, BuildContextExtension, SpringCurve;
+    show
+        AppRadius,
+        AppShape,
+        BuildContextExtension,
+        InputDecoration,
+        SpringCurve,
+        TextField;
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -17,6 +24,10 @@ const vpsCoral = Color(0xFFFF6F61);
 const vpsCoralSoft = Color(0xFFFF8A70);
 const vpsCoralDeep = Color(0xFFE63E5C);
 const vpsViolet = Color(0xFF8B5CF6);
+
+/// The English verb for pressing: "click" with a pointer, "tap" on a phone.
+String vpsClick({bool start = false}) =>
+    Platform.isAndroid ? (start ? 'Tap' : 'tap') : (start ? 'Click' : 'click');
 
 /// The logo keeps the brand colours whatever theme colour is picked.
 const vpsBrandGradient = LinearGradient(
@@ -365,6 +376,11 @@ TextStyle vpsText(
   letterSpacing: spacing,
   fontFeatures: tabular ? const [FontFeature.tabularFigures()] : null,
 );
+
+/// One line box of [size] for Latin and CJK alike, so mixed labels in a row
+/// share a baseline.
+StrutStyle vpsStrut(double size, {double height = 1.3}) =>
+    StrutStyle(fontSize: size, height: height, forceStrutHeight: true);
 
 /// The rounded surface every block sits on: glass in dark, paper in light.
 class VpsCard extends StatefulWidget {
@@ -948,6 +964,185 @@ class VpsButton extends StatelessWidget {
   }
 }
 
+/// A text field as tall as a [VpsButton] beside it, in its type size, its
+/// edge neutral until it has focus.
+class VpsField extends StatefulWidget {
+  const VpsField({
+    super.key,
+    required this.controller,
+    this.focusNode,
+    this.hint,
+    this.error,
+    this.errorMaxLines = 2,
+    this.keyboardType,
+    this.textInputAction,
+    this.minLines,
+    this.maxLines = 1,
+    this.onChanged,
+    this.onSubmitted,
+  });
+
+  final TextEditingController controller;
+  final FocusNode? focusNode;
+  final String? hint;
+  final String? error;
+  final int errorMaxLines;
+  final TextInputType? keyboardType;
+  final TextInputAction? textInputAction;
+  final int? minLines;
+  final int? maxLines;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+
+  @override
+  State<VpsField> createState() => _VpsFieldState();
+}
+
+class _VpsFieldState extends State<VpsField> {
+  FocusNode? _own;
+
+  FocusNode get _focus => widget.focusNode ?? (_own ??= FocusNode());
+
+  void _changed() => setState(() {});
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_changed);
+  }
+
+  @override
+  void didUpdateWidget(VpsField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final old = oldWidget.focusNode ?? _own;
+    if (old != _focus) {
+      old?.removeListener(_changed);
+      _focus.addListener(_changed);
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus.removeListener(_changed);
+    _own?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = VpsPalette.of(context);
+    final error = widget.error;
+    final focused = _focus.hasFocus;
+    final edge = error != null
+        ? p.bad
+        : focused
+        ? p.accent
+        : p.line;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AnimatedContainer(
+          duration: VpsMotion.fast,
+          curve: VpsMotion.settle,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: ShapeDecoration(
+            color: p.card,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(VpsRadius.medium),
+              side: BorderSide(color: edge),
+            ),
+            shadows: [
+              BoxShadow(
+                color: edge.withValues(alpha: focused ? 0.16 : 0),
+                spreadRadius: 3,
+              ),
+            ],
+          ),
+          child: TextField(
+            controller: widget.controller,
+            focusNode: _focus,
+            keyboardType: widget.keyboardType,
+            textInputAction: widget.textInputAction,
+            autocorrect: false,
+            minLines: widget.minLines,
+            maxLines: widget.maxLines,
+            onChanged: widget.onChanged,
+            onSubmitted: widget.onSubmitted,
+            cursorColor: p.accent,
+            style: vpsText(p, size: 13.5),
+            decoration: InputDecoration.collapsed(
+              hintText: widget.hint ?? '',
+              hintStyle: vpsText(p, size: 13.5, color: p.muted),
+            ),
+          ),
+        ),
+        if (error != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+            child: Text(
+              error,
+              maxLines: widget.errorMaxLines,
+              overflow: TextOverflow.ellipsis,
+              style: vpsText(p, size: 12, color: p.bad),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Scrolls [child]; an edge with more beyond it fades out, so a line is never
+/// cut in half there.
+class VpsFadingScroll extends StatefulWidget {
+  const VpsFadingScroll({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<VpsFadingScroll> createState() => _VpsFadingScrollState();
+}
+
+class _VpsFadingScrollState extends State<VpsFadingScroll> {
+  var _top = false;
+  var _bottom = false;
+
+  bool _sync(ScrollMetrics m) {
+    final top = m.extentBefore > 0.5;
+    final bottom = m.extentAfter > 0.5;
+    if (top != _top || bottom != _bottom) {
+      setState(() {
+        _top = top;
+        _bottom = bottom;
+      });
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const edge = 28.0;
+    const solid = Color(0xFF000000);
+    const clear = Color(0x00000000);
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (r) => LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [_top ? clear : solid, solid, solid, _bottom ? clear : solid],
+        stops: [0, edge / r.height, 1 - edge / r.height, 1],
+      ).createShader(r),
+      child: NotificationListener<ScrollMetricsNotification>(
+        onNotification: (n) => n.depth == 0 && _sync(n.metrics),
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (n) => n.depth == 0 && _sync(n.metrics),
+          child: SingleChildScrollView(child: widget.child),
+        ),
+      ),
+    );
+  }
+}
+
 /// A smooth custom switch.
 class VpsSwitch extends StatelessWidget {
   const VpsSwitch({super.key, required this.value, required this.onChanged});
@@ -1377,6 +1572,14 @@ enum VpsIcon {
   sparkle,
   plus,
   chevron,
+  tick,
+  close,
+  power,
+  gauge,
+  wifi,
+  network,
+  tray,
+  qr,
 }
 
 class VpsIconView extends StatelessWidget {
@@ -1628,6 +1831,75 @@ class _IconPainter extends CustomPainter {
           ]),
           p,
         );
+      case VpsIcon.tick:
+        canvas.drawPath(
+          poly([
+            [5, 12.5],
+            [10, 17.5],
+            [19, 7],
+          ]),
+          p..strokeWidth = 2.6 * u,
+        );
+      case VpsIcon.close:
+        canvas
+          ..drawLine(o(6.5, 6.5), o(17.5, 17.5), p)
+          ..drawLine(o(17.5, 6.5), o(6.5, 17.5), p);
+      case VpsIcon.power:
+        canvas
+          ..drawArc(
+            Rect.fromCircle(center: o(12, 13), radius: 7.5 * u),
+            -math.pi / 2 + 0.65,
+            math.pi * 2 - 1.3,
+            false,
+            p,
+          )
+          ..drawLine(o(12, 3.5), o(12, 11), p);
+      case VpsIcon.gauge:
+        canvas
+          ..drawArc(
+            Rect.fromCircle(center: o(12, 14), radius: 8.5 * u),
+            math.pi * 0.8,
+            math.pi * 1.4,
+            false,
+            p,
+          )
+          ..drawLine(o(12, 14), o(16.5, 8.5), p)
+          ..drawCircle(o(12, 14), 1.2 * u, Paint()..color = color);
+      case VpsIcon.wifi:
+        for (final r in const [4.5, 9.0, 13.5]) {
+          canvas.drawArc(
+            Rect.fromCircle(center: o(12, 19.5), radius: r * u),
+            -math.pi * 0.75,
+            math.pi * 0.5,
+            false,
+            p,
+          );
+        }
+        canvas.drawCircle(o(12, 19.5), 1.2 * u, Paint()..color = color);
+      case VpsIcon.network:
+        canvas
+          ..drawRSuperellipse(rr(9, 3.5, 15, 8.5, 1.5), p)
+          ..drawRSuperellipse(rr(3.5, 15.5, 9.5, 20.5, 1.5), p)
+          ..drawRSuperellipse(rr(14.5, 15.5, 20.5, 20.5, 1.5), p)
+          ..drawLine(o(12, 8.5), o(12, 12), p)
+          ..drawLine(o(6.5, 12), o(17.5, 12), p)
+          ..drawLine(o(6.5, 12), o(6.5, 15.5), p)
+          ..drawLine(o(17.5, 12), o(17.5, 15.5), p);
+      case VpsIcon.tray:
+        canvas
+          ..drawRSuperellipse(rr(3.5, 4.5, 20.5, 19.5, 2.5), p)
+          ..drawLine(o(3.5, 14.5), o(20.5, 14.5), p)
+          ..drawLine(o(15.5, 17), o(17.5, 17), p);
+      case VpsIcon.qr:
+        final fill = Paint()..color = color;
+        canvas
+          ..drawRSuperellipse(rr(4, 4, 10.5, 10.5, 1.5), p)
+          ..drawRSuperellipse(rr(13.5, 4, 20, 10.5, 1.5), p)
+          ..drawRSuperellipse(rr(4, 13.5, 10.5, 20, 1.5), p)
+          ..drawRect(Rect.fromLTRB(13.5 * u, 13.5 * u, 16 * u, 16 * u), fill)
+          ..drawRect(Rect.fromLTRB(17.5 * u, 17.5 * u, 20 * u, 20 * u), fill)
+          ..drawRect(Rect.fromLTRB(17.5 * u, 13.5 * u, 20 * u, 16 * u), fill)
+          ..drawRect(Rect.fromLTRB(13.5 * u, 17.5 * u, 16 * u, 20 * u), fill);
     }
   }
 
@@ -1845,6 +2117,7 @@ class VpsRow extends StatelessWidget {
     required this.icon,
     required this.title,
     this.subtitle,
+    this.info,
     this.trailing,
     this.onTap,
   });
@@ -1852,6 +2125,9 @@ class VpsRow extends StatelessWidget {
   final VpsIcon icon;
   final String title;
   final String? subtitle;
+
+  /// The whole story behind [subtitle], in a "?" beside the title.
+  final String? info;
   final Widget? trailing;
   final VoidCallback? onTap;
 
@@ -1880,10 +2156,28 @@ class VpsRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title,
-                  style: vpsText(p, size: 14.5, weight: FontWeight.w500),
-                ),
+                if (info == null)
+                  Text(
+                    title,
+                    style: vpsText(p, size: 14.5, weight: FontWeight.w500),
+                  )
+                else
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          title,
+                          style: vpsText(
+                            p,
+                            size: 14.5,
+                            weight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      VpsInfoTip(info!),
+                    ],
+                  ),
                 if (subtitle != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),

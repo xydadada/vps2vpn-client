@@ -15,6 +15,7 @@ import 'package:fl_clash/vps2vpn/home.dart';
 import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/local_network.dart';
 import 'package:fl_clash/vps2vpn/mine.dart';
+import 'package:fl_clash/vps2vpn/notice.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
 import 'package:fl_clash/vps2vpn/servers.dart';
 import 'package:flutter/widgets.dart';
@@ -392,7 +393,7 @@ class _SideStatus extends ConsumerWidget {
             if (hasProfile && line != null) ...[
               const SizedBox(height: 6),
               Text(
-                friendlyLineName(context, line),
+                vpsNodeLabel(context, friendlyLineName(context, line)),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: vpsText(p, size: 12, color: p.soft),
@@ -414,7 +415,7 @@ class _SideStatus extends ConsumerWidget {
                           children: [
                             Expanded(
                               child: Text(
-                                '↓ ${now.down.traffic.show}/s',
+                                '↓ ${now.down.traffic.spaced}/s',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: small,
@@ -422,7 +423,7 @@ class _SideStatus extends ConsumerWidget {
                             ),
                             Expanded(
                               child: Text(
-                                '↑ ${now.up.traffic.show}/s',
+                                '↑ ${now.up.traffic.spaced}/s',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: small,
@@ -640,6 +641,18 @@ class VpsPage extends StatelessWidget {
       builder: (context, c) {
         final wide = c.maxWidth >= 600;
         final side = wide ? 36.0 : 16.0;
+        // Narrow, the actions keep the title's row and the subtitle runs the
+        // full width under both.
+        final under = !wide && action != null && subtitle != null;
+        final note = subtitle == null
+            ? null
+            : Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  subtitle!,
+                  style: vpsText(p, size: 14, color: p.soft),
+                ),
+              );
         return SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(
             side,
@@ -655,7 +668,9 @@ class VpsPage extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+                    crossAxisAlignment: under
+                        ? CrossAxisAlignment.center
+                        : CrossAxisAlignment.end,
                     children: [
                       Expanded(
                         child: Column(
@@ -670,21 +685,16 @@ class VpsPage extends StatelessWidget {
                                 spacing: -0.7,
                               ),
                             ),
-                            if (subtitle != null)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 4),
-                                child: Text(
-                                  subtitle!,
-                                  style: vpsText(p, size: 14, color: p.soft),
-                                ),
-                              ),
+                            if (!under) ?note,
                           ],
                         ),
                       ),
                       ?action,
                     ],
                   ),
+                  if (under) ?note,
                   const SizedBox(height: 22),
+                  const VpsErrorNotice(),
                   // Blocks arrive one after another, top to bottom.
                   for (final (i, child) in children.indexed)
                     VpsEnter(index: i, child: child),

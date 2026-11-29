@@ -5,8 +5,11 @@
 // the app on Windows, the system package installer on Android.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
+import 'package:crypto/crypto.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/release_asset.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -14,6 +17,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
+import 'package:fl_clash/vps2vpn/ui_trace.dart';
 import 'package:fl_clash/vps2vpn/update_signing.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -121,6 +125,49 @@ final _autoTried = <String>{};
 @visibleForTesting
 void resetVpsAutoUpdate() => _autoTried.clear();
 
+/// Reads the installer at [path] and its `.sig` again, hashing the same bytes
+/// it counts. A link, a folder or a file changed since the download fails.
+Future<bool> vpsInstallerVerified(
+  String path, {
+  String publicKeyHex = vpsUpdatePublicKeyHex,
+}) async {
+  final sigPath = '$path.sig';
+  for (final entry in [path, sigPath]) {
+    final type = await FileSystemEntity.type(entry, followLinks: false);
+    if (type != FileSystemEntityType.file) return false;
+  }
+  try {
+    final signature = await File(
+      sigPath,
+    ).openRead(0, 1024).transform(utf8.decoder).join();
+    final (sha256Hex, size) = await Isolate.run(() => _hashFile(path));
+    return vpsVerifyUpdate(
+      fileName: File(path).uri.pathSegments.last,
+      sha256Hex: sha256Hex,
+      size: size,
+      signatureText: signature,
+      publicKeyHex: publicKeyHex,
+    );
+  } on FileSystemException {
+    return false;
+  } on FormatException {
+    return false;
+  }
+}
+
+Future<(String, int)> _hashFile(String path) async {
+  var size = 0;
+  final digest = await sha256
+      .bind(
+        File(path).openRead().map((chunk) {
+          size += chunk.length;
+          return chunk;
+        }),
+      )
+      .first;
+  return (digest.toString(), size);
+}
+
 Future<(String, File)?> vpsReadyInstaller(
   Directory dir,
   String current, {
@@ -132,21 +179,13 @@ Future<(String, File)?> vpsReadyInstaller(
     if (entry is! File) continue;
     final name = entry.uri.pathSegments.last;
     final version = vpsUpdateFileVersion(name);
-    final sig = File('${entry.path}.sig');
     if (!name.endsWith('-setup.exe') ||
         version == null ||
         !vpsVersionNewer(version, current) ||
-        (best != null && !vpsVersionNewer(version, best.$1)) ||
-        !await sig.exists()) {
+        (best != null && !vpsVersionNewer(version, best.$1))) {
       continue;
     }
-    if (vpsVerifyUpdate(
-      fileName: name,
-      sha256Hex: await fileSha256(entry.path),
-      size: await entry.length(),
-      signatureText: await sig.readAsString(),
-      publicKeyHex: publicKeyHex,
-    )) {
+    if (await vpsInstallerVerified(entry.path, publicKeyHex: publicKeyHex)) {
       best = (version, entry);
     }
   }
@@ -272,6 +311,7 @@ Future<_Got> _downloadUpdate(
             }
           : null,
     );
+    vpsUiTrace('update downloaded ${release.version}');
     if (install) {
       download.value = UpdateReady(tag, file.path);
       _banner(
@@ -280,7 +320,7 @@ Future<_Got> _downloadUpdate(
             c,
             '新版本 ${release.version} 已下载并校验签名，点这里安装（会自动重启 vps2vpn）',
             'Version ${release.version} is downloaded and its signature '
-                'checked. Tap to install it (vps2vpn restarts)',
+                'checked. ${vpsClick(start: true)} to install it (vps2vpn restarts)',
           ),
           ?vpsReleaseSummary(release.notes, zh: vpsZh(c)),
         ].join('\n'),
@@ -307,6 +347,7 @@ Future<_Got> _downloadUpdate(
     }
     return _Got.done;
   } on VpsUpdateRejected catch (e) {
+    vpsUiTrace('update refused ${release.version} ${e.reason}');
     if (install) download.value = before;
     if (!last) return _Got.refused;
     _banner(
@@ -332,6 +373,7 @@ Future<_Got> _downloadUpdate(
     );
     return _Got.refused;
   } catch (error) {
+    vpsUiTrace('update failed ${release.version}');
     if (install) download.value = before;
     commonPrint.log(
       'Client update download failed: ${compactError(error)}',
@@ -514,6 +556,10 @@ Future<void> vpsAutoUpdateCheck(
   final container = ProviderScope.containerOf(ref.context, listen: false);
   try {
     final check = await _check(container, current);
+    vpsUiTrace(
+      'update ${check.status.name} '
+      '${check.releases.map((r) => r.version).join(',')}',
+    );
     if (check.status != VpsUpdateStatus.available) return;
     final newest = check.releases.first;
     if (!_autoTried.add(newest.version)) return;
@@ -526,7 +572,7 @@ Future<void> vpsAutoUpdateCheck(
         (c) => tr(
           c,
           '有新版本 ${newest.version}，点这里下载（会先校验签名）',
-          'Version ${newest.version} is out. Tap to download it '
+          'Version ${newest.version} is out. ${vpsClick(start: true)} to download it '
               '(its signature is checked first)',
         ),
         BannerLevel.info,

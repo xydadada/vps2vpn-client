@@ -14,6 +14,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/ui.dart' show QrCodeView;
 import 'package:fl_clash/vps2vpn/kit.dart';
+import 'package:fl_clash/vps2vpn/notice.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -472,12 +473,13 @@ final vpsKickResumeProvider = Provider.autoDispose<void>((ref) {
     }
     unawaited(
       dialogs.showQrCode(
-        title: tr(now, '其他设备已踢掉，本机已换上新链接', 'Others signed out; new link here'),
+        title: tr(now, '其他设备已下线，本机已换上新链接', 'Other devices signed out'),
         data: link,
         message: tr(
           now,
-          '其他设备要用的话，扫码或复制这条新链接重新导入。',
-          'Scan or copy this new link on any other device you still use.',
+          '其他设备如需继续使用，请扫码或复制这条新链接重新导入。',
+          'This device is on a new link. Scan or copy it on any other device '
+              'you still use.',
         ),
       ),
     );
@@ -581,10 +583,7 @@ final vpsDeviceSyncProvider = Provider.autoDispose<void>((ref) {
         );
       },
     );
-    if (!told) return;
-    final context = globalState.navigatorKey.currentContext;
-    if (context == null || !context.mounted) return;
-    dialogs.showBanner(vpsRemovedText(context));
+    if (told) vpsRemovedDismissed.value = null;
   }
 
   unawaited(beat());
@@ -596,7 +595,10 @@ final vpsDeviceSyncProvider = Provider.autoDispose<void>((ref) {
 });
 
 String vpsRemovedText(BuildContext context) =>
-    tr(context, '这台设备已被账号主人移除', 'The account owner removed this device');
+    tr(context, '此设备已被账号所有者移除', 'This device was removed by the account owner');
+
+/// The profile whose removed notice was closed with ×.
+final vpsRemovedDismissed = ValueNotifier<int?>(null);
 
 String _ago(BuildContext context, DateTime? at) {
   if (at == null) return '';
@@ -616,7 +618,7 @@ String _outcomeText(BuildContext context, VpsDeviceOutcome outcome) =>
       VpsDeviceOutcome.ok => '',
       VpsDeviceOutcome.featureOff => tr(
         context,
-        '账号主人没有打开设备管理',
+        '账号所有者没有开启设备管理',
         'The account owner has device management off',
       ),
       VpsDeviceOutcome.notFound => tr(
@@ -663,7 +665,11 @@ Future<void> _copyRestoreNote(BuildContext context) async {
   );
   if (!context.mounted) return;
   dialogs.showBanner(
-    tr(context, '已复制，发给账号主人请他恢复', 'Copied; send it to the account owner'),
+    tr(
+      context,
+      '已复制，请发给账号所有者恢复此设备',
+      'Copied; send it to the owner to restore this device',
+    ),
   );
 }
 
@@ -678,54 +684,36 @@ class VpsDeviceRemovedNotice extends ConsumerWidget {
       return const SizedBox.shrink();
     }
     final p = VpsPalette.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: VpsCard(
-        highlight: true,
-        padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                VpsIconView(VpsIcon.shield, size: 19, color: p.bad),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    vpsRemovedText(context),
-                    style: vpsText(p, size: 14, weight: FontWeight.w600),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              tr(
-                context,
-                '这个订阅在本机已停用。账号主人恢复后再连接即可。',
-                'This subscription is off on this device until the owner '
-                    'restores it; then connect again.',
-              ),
-              style: vpsText(p, size: 13, color: p.soft, height: 1.5),
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                VpsButton(
-                  label: tr(context, '联系主人恢复', 'Ask the owner to restore'),
-                  filled: true,
-                  onTap: () => unawaited(_copyRestoreNote(context)),
-                ),
-                VpsButton(
-                  label: tr(context, '移除这个订阅', 'Remove this subscription'),
-                  onTap: () => unawaited(_removeProfile(ref, profile.id)),
-                ),
-              ],
-            ),
-          ],
-        ),
+    return ValueListenableBuilder<int?>(
+      valueListenable: vpsRemovedDismissed,
+      builder: (context, dismissed, child) =>
+          dismissed == profile.id ? const SizedBox.shrink() : child!,
+      child: VpsNotice(
+        color: p.bad,
+        lines: [
+          vpsRemovedText(context),
+          tr(
+            context,
+            '这个订阅在本机已停用，账号所有者恢复后即可重新连接。'
+                '如果你就是账号所有者，请在会员中心或管理面板的设备列表里点击「恢复」。',
+            'This subscription is off here until the account owner restores '
+                "it. If that's you, ${vpsClick()} "
+                '"Restore" in the device list of the member center or admin '
+                'panel.',
+          ),
+        ],
+        actions: [
+          VpsButton(
+            label: tr(context, '复制求助信息', 'Copy a note for the owner'),
+            filled: true,
+            onTap: () => unawaited(_copyRestoreNote(context)),
+          ),
+          VpsButton(
+            label: tr(context, '移除这个订阅', 'Remove this subscription'),
+            onTap: () => unawaited(_removeProfile(ref, profile.id)),
+          ),
+        ],
+        onDismiss: () => vpsRemovedDismissed.value = profile.id,
       ),
     );
   }
@@ -740,37 +728,27 @@ Future<void> _removeProfile(WidgetRef ref, int profileId) async {
 
 Future<bool> vpsAskRemoveProfile(BuildContext context) async =>
     await dialogs.showMessage(
-      title: tr(context, '移除这个订阅', 'Remove this subscription'),
+      title: tr(context, '移除这个订阅？', 'Remove this subscription?'),
       message: TextSpan(
         text: tr(
           context,
-          '只从本机删掉这个订阅，账号本身不受影响。',
-          'Only this device forgets the subscription; the account stays.',
+          '只删除本机上的这个订阅，账号不受影响。',
+          'Only this device forgets the subscription; the account is not '
+              'affected.',
         ),
       ),
+      confirmText: tr(context, '移除', 'Remove'),
       destructive: true,
     ) ==
     true;
 
-Future<void> vpsShowDevices() =>
-    dialogs.showCommonDialog<void>(child: const _DevicesDialog());
-
-Future<bool> vpsAskKick(BuildContext context) async =>
-    await dialogs.showMessage(
-      context: context,
-      title: tr(context, '踢掉其他所有设备', 'Sign out every other device'),
-      message: TextSpan(
-        text: tr(
-          context,
-          '你的其他所有设备（包括手机上用别的软件的）都会立刻断开，要用的话得重新导入新链接。',
-          'Every other device (phones using other apps too) disconnects at '
-              'once, and has to import the new link to come back.',
-        ),
-      ),
-      confirmText: tr(context, '踢掉', 'Sign them out'),
-      destructive: true,
-    ) ==
-    true;
+/// [sample] stands in for the panel's answer in screenshots.
+Future<void> vpsShowDevices({
+  bool confirmKick = false,
+  VpsDeviceList? sample,
+}) => dialogs.showCommonDialog<void>(
+  child: _DevicesDialog(confirmKick: confirmKick, sample: sample),
+);
 
 class VpsDevicesRow extends ConsumerWidget {
   const VpsDevicesRow({super.key});
@@ -806,7 +784,10 @@ class VpsDevicesRow extends ConsumerWidget {
 }
 
 class _DevicesDialog extends ConsumerStatefulWidget {
-  const _DevicesDialog();
+  const _DevicesDialog({this.confirmKick = false, this.sample});
+
+  final bool confirmKick;
+  final VpsDeviceList? sample;
 
   @override
   ConsumerState<_DevicesDialog> createState() => _DevicesDialogState();
@@ -815,6 +796,8 @@ class _DevicesDialog extends ConsumerStatefulWidget {
 class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
   Future<VpsDeviceList>? _list;
   var _busy = false;
+  var _listed = false;
+  late var _confirming = widget.confirmKick;
   String? _error;
   VpsKickResult? _kicked;
 
@@ -830,9 +813,22 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
   }
 
   void _reload() {
+    if (widget.sample case final sample?) {
+      _list = Future.value(sample);
+      _listed = true;
+      return;
+    }
     final call = _call();
     if (call == null) return;
-    _list = vpsDeviceId().then((id) => vpsListDevices(call, id));
+    final list = _list = vpsDeviceId().then((id) => vpsListDevices(call, id));
+    _listed = false;
+    unawaited(
+      list.then((l) {
+        if (mounted && _list == list) {
+          setState(() => _listed = l.outcome == VpsDeviceOutcome.ok);
+        }
+      }),
+    );
   }
 
   Future<void> _run(Future<String?> Function() action) async {
@@ -863,7 +859,7 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
   });
 
   Future<void> _kick() async {
-    if (!await vpsAskKick(context) || !mounted) return;
+    setState(() => _confirming = false);
     await _run(() async {
       final profile = ref.read(currentProfileProvider);
       final base = vpsApiBase(profile?.url ?? '');
@@ -923,16 +919,18 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
           kicked.switched
               ? tr(
                   context,
-                  '其他设备都已断开，本机已换上新链接。其他设备要用的话，把新链接重新导入。',
-                  'Every other device is out and this one is on the new '
-                      'link. Import the new link on any device you still use.',
+                  '其他设备都已下线，本机已换上新链接。其他设备如需继续使用，请重新导入新链接。',
+                  'Every other device is signed out and this one is on the '
+                      'new link. Import the new link on any device you still '
+                      'use.',
                 )
               : tr(
                   context,
-                  '其他设备都已断开，本机已换上新链接，但新订阅还没下载下来（网络不通）。点"重试"。',
-                  'Every other device is out and this one is on the new '
-                      'link, but the new subscription has not downloaded yet '
-                      '(no network). Tap Retry.',
+                  '其他设备都已下线，本机已换上新链接，但新订阅还没下载下来（网络不通）。请点击「重试」。',
+                  'Every other device is signed out and this one is on the '
+                      'new link, but the new subscription has not downloaded '
+                      'yet (no network). ${vpsClick(start: true)} '
+                      '"Retry".',
                 ),
           style: vpsText(p, size: 13, color: p.soft, height: 1.5),
         ),
@@ -977,10 +975,10 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
   Widget _deviceRow(VpsPalette p, VpsDevice d) {
     final meta = [
       vpsPlatformLabel(d.platform),
-      if (d.version.isNotEmpty) 'v${d.version}',
+      if (d.version.isNotEmpty) d.version.replaceFirst(RegExp('^v'), ''),
       if (d.ip.isNotEmpty) d.ip,
-      _ago(context, d.lastSeen),
     ].where((s) => s.isNotEmpty).join(' · ');
+    final seen = _ago(context, d.lastSeen);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
@@ -1000,7 +998,14 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
                     style: vpsText(p, size: 14, weight: FontWeight.w600),
                   ),
                   const SizedBox(height: 2),
-                  Text(meta, style: vpsText(p, size: 12, color: p.muted)),
+                  Text(
+                    meta,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: vpsText(p, size: 12, color: p.muted),
+                  ),
+                  if (seen.isNotEmpty)
+                    Text(seen, style: vpsText(p, size: 12, color: p.muted)),
                 ],
               ),
             ),
@@ -1017,12 +1022,80 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
     );
   }
 
+  Widget _skeleton(VpsPalette p) {
+    Widget bar(double width, double height) => Container(
+      width: width,
+      height: height,
+      decoration: ShapeDecoration(
+        color: p.track,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(height / 2),
+        ),
+      ),
+    );
+    return Semantics(
+      label: tr(context, '正在读取', 'Loading'),
+      child: VpsBreathe(
+        active: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final width in const [150.0, 120.0, 170.0])
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          bar(width, 14),
+                          const SizedBox(height: 6),
+                          bar(width + 60, 10),
+                        ],
+                      ),
+                    ),
+                    bar(52, 30),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
     final kicked = _kicked;
+    if (_confirming && kicked == null) {
+      return AlertDialog(
+        title: tr(context, '让其他设备下线？', 'Sign out other devices?'),
+        destructive: true,
+        actions: [
+          TextButton(
+            onPressed: () => setState(() => _confirming = false),
+            child: Text(tr(context, '取消', 'Cancel')),
+          ),
+          TextButton(
+            onPressed: () => unawaited(_kick()),
+            child: Text(tr(context, '下线', 'Sign out')),
+          ),
+        ],
+        child: Text(
+          tr(
+            context,
+            '其他设备（包括手机上的其他软件）会立即断开，需要重新导入新链接才能继续使用。',
+            'Every other device, other apps on phones included, disconnects '
+                'at once and needs the new link imported to keep working.',
+          ),
+        ),
+      );
+    }
     return AlertDialog(
       title: tr(context, '设备管理', 'Devices'),
+      destructive: kicked == null,
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
@@ -1030,8 +1103,10 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
         ),
         if (kicked == null)
           TextButton(
-            onPressed: _busy ? null : () => unawaited(_kick()),
-            child: Text(tr(context, '踢掉其他所有设备', 'Sign out other devices')),
+            onPressed: _busy || !_listed
+                ? null
+                : () => setState(() => _confirming = true),
+            child: Text(tr(context, '让其他设备下线', 'Sign out other devices')),
           ),
       ],
       child: ConstrainedBox(
@@ -1052,15 +1127,7 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
                   future: _list,
                   builder: (context, snap) {
                     final list = snap.data;
-                    if (list == null) {
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        child: Text(
-                          tr(context, '正在读取…', 'Loading…'),
-                          style: vpsText(p, size: 13, color: p.muted),
-                        ),
-                      );
-                    }
+                    if (list == null) return _skeleton(p);
                     if (list.outcome != VpsDeviceOutcome.ok) {
                       return Text(
                         _outcomeText(context, list.outcome),
@@ -1075,8 +1142,8 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
                           Text(
                             tr(
                               context,
-                              '在线 IP ${list.onlineIps} / 最多 ${list.maxIps}',
-                              'Online IPs ${list.onlineIps} of ${list.maxIps}',
+                              '同时在线 ${list.onlineIps} / 上限 ${list.maxIps}',
+                              'Online now ${list.onlineIps} / limit ${list.maxIps}',
                             ),
                             style: vpsText(p, size: 13, color: p.soft).copyWith(
                               fontFeatures: const [

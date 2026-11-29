@@ -22,6 +22,7 @@ import 'package:fl_clash/vps2vpn/flags.dart';
 import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/local_network.dart';
 import 'package:fl_clash/vps2vpn/node_status.dart';
+import 'package:fl_clash/vps2vpn/notice.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
 import 'package:fl_clash/vps2vpn/screenshots.dart';
 import 'package:fl_clash/vps2vpn/servers.dart';
@@ -64,6 +65,91 @@ const _countryZh = {
   'TR': '土耳其',
 };
 
+const _countryEn = {
+  'SG': 'Singapore',
+  'US': 'United States',
+  'JP': 'Japan',
+  'HK': 'Hong Kong',
+  'TW': 'Taiwan',
+  'KR': 'South Korea',
+  'DE': 'Germany',
+  'GB': 'United Kingdom',
+  'FR': 'France',
+  'NL': 'Netherlands',
+  'AU': 'Australia',
+  'CA': 'Canada',
+  'IN': 'India',
+  'MY': 'Malaysia',
+  'TH': 'Thailand',
+  'VN': 'Vietnam',
+  'PH': 'Philippines',
+  'ID': 'Indonesia',
+  'RU': 'Russia',
+  'CN': 'China',
+  'MO': 'Macao',
+  'TR': 'Türkiye',
+};
+
+const _placeEn = {
+  '洛杉矶': 'Los Angeles',
+  '圣何塞': 'San Jose',
+  '硅谷': 'Silicon Valley',
+  '西雅图': 'Seattle',
+  '旧金山': 'San Francisco',
+  '纽约': 'New York',
+  '芝加哥': 'Chicago',
+  '达拉斯': 'Dallas',
+  '迈阿密': 'Miami',
+  '阿什本': 'Ashburn',
+  '东京': 'Tokyo',
+  '大阪': 'Osaka',
+  '首尔': 'Seoul',
+  '春川': 'Chuncheon',
+  '台北': 'Taipei',
+  '伦敦': 'London',
+  '法兰克福': 'Frankfurt',
+  '巴黎': 'Paris',
+  '阿姆斯特丹': 'Amsterdam',
+  '悉尼': 'Sydney',
+  '墨尔本': 'Melbourne',
+  '多伦多': 'Toronto',
+  '温哥华': 'Vancouver',
+  '孟买': 'Mumbai',
+  '吉隆坡': 'Kuala Lumpur',
+  '曼谷': 'Bangkok',
+  '胡志明市': 'Ho Chi Minh City',
+  '河内': 'Hanoi',
+  '马尼拉': 'Manila',
+  '雅加达': 'Jakarta',
+  '莫斯科': 'Moscow',
+  '伊斯坦布尔': 'Istanbul',
+  '迪拜': 'Dubai',
+  '圣保罗': 'São Paulo',
+};
+
+const _countryShortEn = {'US': 'US', 'GB': 'UK', 'KR': 'Korea'};
+
+/// English for the place a node's name starts with ("洛杉矶 Reality").
+String vpsPlaceEn(String name) {
+  final m = RegExp(r'^(\S+)(.*)$', dotAll: true).firstMatch(name);
+  if (m == null) return name;
+  final head = m[1]!;
+  final code = _countryZh.entries
+      .where((e) => e.value == head)
+      .map((e) => e.key)
+      .firstOrNull;
+  final rest = m[2]!;
+  // Before a protocol or a number, the short form keeps the card's one line.
+  final en =
+      _placeEn[head] ??
+      (code == null
+          ? null
+          : rest.trim().isEmpty
+          ? _countryEn[code]
+          : _countryShortEn[code] ?? _countryEn[code]);
+  return en == null ? name : '$en$rest';
+}
+
 /// The country a node's name points at ("新加坡 Hysteria2", "US-2", "jp
 /// reality"), as a two-letter code, or null.
 final _flagPair = RegExp(r'[\u{1F1E6}-\u{1F1FF}]{2}', unicode: true);
@@ -77,13 +163,21 @@ final _rateTail = RegExp(
   caseSensitive: false,
 );
 
+// Our panel puts the protocol after the rate: "Tokyo ×2 Hysteria2".
+final _protocolTail = RegExp(
+  r'\s+(?:hysteria2?|hy2|reality|vless|tuic|trojan|vmess|ss|anytls|wireguard|wg)$',
+  caseSensitive: false,
+);
+
 ({String name, double? rate}) vpsNodeName(String raw) {
   var name = raw;
   double? rate;
-  final m = _rateTail.firstMatch(name);
+  final tail = _protocolTail.firstMatch(name);
+  final head = tail == null ? name : name.substring(0, tail.start);
+  final m = _rateTail.firstMatch(head);
   if (m != null && m.start > 0) {
     rate = double.tryParse(m[1] ?? m[2] ?? m[3]!);
-    name = name.substring(0, m.start);
+    name = head.substring(0, m.start) + (tail?[0] ?? '');
   }
   name = name.replaceAll(_flagPair, '').trim();
   return (name: name.isEmpty ? raw : name, rate: rate);
@@ -113,9 +207,48 @@ String? vpsGuessCountry(String name) {
 
 const _alsoEnglishWords = {'IN', 'MY', 'ID'};
 
+final _codeHead = RegExp(r'^([A-Za-z]{2})(?:[\s_|·-]+|(?=[^\x00-\x7F]))');
+
+/// "us 洛杉矶 · 5.0x" reads "洛杉矶 · 5×": the flag already names the country.
+String vpsNodeLabel(BuildContext context, String raw) {
+  final (:name, :rate) = vpsNodeTitle(context, raw);
+  return rate == null ? name : '$name · ${vpsRateText(rate)}';
+}
+
+/// A node's name without its country code, and its rate unless 1×. A code
+/// followed only by a number ("US-2") keeps the country, spelled out.
+({String name, double? rate}) vpsNodeTitle(BuildContext context, String raw) {
+  final shown = vpsNodeShown(raw);
+  final code = shown.code;
+  final name = code == null
+      ? shown.name
+      : shown.name.isEmpty
+      ? countryName(context, code)
+      : RegExp(r'^\d+$').hasMatch(shown.name)
+      ? '${countryName(context, code)} ${shown.name}'
+      : vpsZh(context)
+      ? shown.name
+      : vpsPlaceEn(shown.name);
+  return (name: name, rate: shown.rate == 1 ? null : shown.rate);
+}
+
+/// [vpsNodeName] less a leading country code; empty when the code was all.
+({String name, String? code, double? rate}) vpsNodeShown(String raw) {
+  final parsed = vpsNodeName(raw);
+  final code = vpsGuessCountry(raw);
+  var name = parsed.name;
+  final head = _codeHead.firstMatch(name);
+  if (code != null && head != null && head[1]!.toUpperCase() == code) {
+    name = name.substring(head.end).trim();
+  }
+  if (code != null && name.toUpperCase() == code) name = '';
+  if (code == null && name.isEmpty) name = parsed.name;
+  return (name: name, code: code, rate: parsed.rate);
+}
+
 String countryName(BuildContext context, String code) {
   final c = code.toUpperCase();
-  return vpsZh(context) ? (_countryZh[c] ?? c) : c;
+  return (vpsZh(context) ? _countryZh : _countryEn)[c] ?? c;
 }
 
 /// What [group] uses now, past the smart line's hidden rate tiers.
@@ -139,6 +272,27 @@ String friendlyLineName(BuildContext context, String name) => switch (name) {
   _ => name,
 };
 
+const _panelGroupsEn = {
+  '节点选择': 'Proxy',
+  '自动选择': 'Auto',
+  'AI服务': 'AI',
+  '国内服务': 'China',
+  '漏网之鱼': 'Final',
+};
+final _panelGroupsZh = {for (final e in _panelGroupsEn.entries) e.value: e.key};
+
+final _emojiLead = RegExp(r'^([^\p{L}\p{N}\s]+\s*)(.+)$', unicode: true);
+
+/// A group's name in the reader's language; a leading emoji, as in
+/// "🚀 节点选择", stays and the rest is looked up.
+String vpsGroupLabel(BuildContext context, String name) {
+  final line = friendlyLineName(context, name);
+  if (line != name) return line;
+  final lead = _emojiLead.firstMatch(name);
+  if (lead != null) return '${lead[1]}${vpsGroupLabel(context, lead[2]!)}';
+  return (vpsZh(context) ? _panelGroupsZh : _panelGroupsEn)[name] ?? name;
+}
+
 const _builtinOutbounds = {
   'DIRECT',
   'REJECT',
@@ -152,6 +306,8 @@ bool vpsBuiltinOutbound(String name) =>
 
 String _rateText(double rate) =>
     rate == rate.roundToDouble() ? '${rate.round()}' : '$rate';
+
+String vpsRateText(double rate) => '${_rateText(rate)}×';
 
 /// The first selectable group whose first choice is a proxy, as the Core's
 /// smart line picks it: what "the server you use" means here.
@@ -222,8 +378,8 @@ class VpsHomePage extends ConsumerWidget {
                     items: const [Mode.rule, Mode.global],
                     value: mode == Mode.direct ? Mode.rule : mode,
                     labelOf: (m) => m == Mode.rule
-                        ? tr(context, '规则模式', 'Rule')
-                        : tr(context, '全局模式', 'Global'),
+                        ? tr(context, '规则模式', 'Rule mode')
+                        : tr(context, '全局模式', 'Global mode'),
                     onChanged: (m) =>
                         ref.read(setupActionProvider.notifier).changeMode(m),
                   ),
@@ -249,7 +405,7 @@ class VpsHomePage extends ConsumerWidget {
                         tr(
                           context,
                           '系统代理：设置系统代理，浏览器及遵循系统设置的应用生效，轻量、无需管理员权限。\n虚拟网卡（TUN）：在网络层接管全部流量，终端、游戏等不读取代理设置的程序同样生效，需要管理员权限。',
-                          'System proxy: sets the system proxy; browsers and apps that honour it. No admin needed.\nTUN: a virtual adapter takes over all traffic at the network layer, terminals and games included. Needs admin.',
+                          'System proxy: browsers and apps that use the system proxy. No admin rights needed.\nVirtual adapter (TUN): takes over all traffic, terminals and games included. Needs admin rights.',
                         ),
                       ),
                     ],
@@ -356,9 +512,15 @@ class _HeroState extends ConsumerState<_Hero> {
       final recent =
           last != null &&
           DateTime.now().difference(last.at) < const Duration(seconds: 30);
-      _failure = recent
-          ? last.text
-          : tr(context, '请再试一次。', 'Please try again.');
+      _failure = !recent
+          ? tr(context, '请再试一次。', 'Please try again.')
+          : vpsPageError.value == last.text
+          ? tr(
+              context,
+              '原因见上方提示，处理好后再连接。',
+              'The note above says why; connect again once it is sorted.',
+            )
+          : last.text;
     }
     _tappedConnect = false;
     _tappedStop = false;
@@ -429,8 +591,8 @@ class _HeroState extends ConsumerState<_Hero> {
     final line = picked == null
         ? null
         : server != null && on
-        ? '${friendlyLineName(context, picked)} · $server'
-        : friendlyLineName(context, picked);
+        ? '${friendlyLineName(context, picked)} · ${vpsNodeLabel(context, server)}'
+        : vpsNodeLabel(context, friendlyLineName(context, picked));
     final dearRate =
         on &&
             picked == vpsSmartGroupName &&
@@ -476,10 +638,17 @@ class _HeroState extends ConsumerState<_Hero> {
         onSince != null &&
         DateTime.now().difference(onSince) < _connectWindow;
     final failure = isStart || !hasProfile ? null : _failure;
+    final profileId = ref.watch(currentProfileProvider.select((p) => p?.id));
+    final removed =
+        !isStart &&
+        profileId != null &&
+        ref.watch(vpsRemovedProvider).contains(profileId);
     final (status, statusColor) = !hasProfile
         ? (tr(context, '未导入订阅', 'No subscription'), p.muted)
         : block != null
         ? (vpsAccountBlockReason(context, block), p.bad)
+        : removed
+        ? (tr(context, '此设备已被移除', 'Device removed'), p.bad)
         : failure != null
         ? (tr(context, '没连上', 'Not connected'), p.bad)
         : connecting
@@ -503,6 +672,8 @@ class _HeroState extends ConsumerState<_Hero> {
     // how well); otherwise what to do next.
     final title = !hasProfile
         ? tr(context, '导入订阅以开始', 'Import a subscription')
+        : !isStart && (block != null || removed)
+        ? tr(context, '暂时不能连接', "Can't connect for now")
         : failure != null
         ? tr(context, '这次没连上', 'That did not connect')
         : connecting
@@ -518,7 +689,7 @@ class _HeroState extends ConsumerState<_Hero> {
     // behind the window. Null is "not connected": the brand's own colour.
     final tone = !hasProfile
         ? null
-        : block != null || failure != null
+        : block != null || removed || failure != null
         ? p.bad
         : connecting
         ? null
@@ -539,9 +710,12 @@ class _HeroState extends ConsumerState<_Hero> {
               label: tr(context, '测速中…', 'Testing…'),
               color: p.muted,
             ),
-            < 0 => VpsChip(label: tr(context, '延迟 —', '— ms'), color: p.muted),
+            < 0 => VpsChip(
+              label: tr(context, '延迟 —', 'Latency —'),
+              color: p.muted,
+            ),
             final d => VpsChip(
-              label: tr(context, '延迟 $d', '$d'),
+              label: tr(context, '延迟 $d', 'Latency $d'),
               unit: 'ms',
               color: d < 200 ? p.good : (d < 500 ? p.warn : p.soft),
             ),
@@ -549,11 +723,14 @@ class _HeroState extends ConsumerState<_Hero> {
     final sub = !hasProfile
         ? tr(
             context,
-            '把订阅链接粘贴到下面的框里，再点"导入"',
-            'Paste your subscription link into the box below, then tap Import',
+            '把订阅链接粘贴到下面的框里，再点击「导入」',
+            'Paste your subscription link into the box below, then '
+                '${vpsClick()} "Import"',
           )
         : block != null
         ? vpsAccountBlockHint(context, block)
+        : removed
+        ? tr(context, '处理方法见上方提示。', 'The note above says what to do.')
         : failure ??
               (connecting
                   ? tr(
@@ -564,8 +741,9 @@ class _HeroState extends ConsumerState<_Hero> {
                   : suspended
                   ? tr(
                       context,
-                      '连接已暂停，恢复后自动继续，也可点击"断开"停止',
-                      'Connection paused; resumes automatically, or tap Disconnect',
+                      '连接已暂停，恢复后自动继续，也可点击「断开」停止',
+                      'Connection paused; resumes automatically, or '
+                          '${vpsClick()} "Disconnect"',
                     )
                   : netOff
                   ? tr(
@@ -616,8 +794,8 @@ class _HeroState extends ConsumerState<_Hero> {
                   : dearRate != null
                   ? tr(
                       context,
-                      '当前用的是 ×${_rateText(dearRate)} 计费线路（低倍率线路都连不上），流量按 ${_rateText(dearRate)} 倍扣',
-                      'On a line billed at ${_rateText(dearRate)}x (none of the '
+                      '当前用的是 ${vpsRateText(dearRate)} 计费线路（低倍率线路都连不上），流量按 ${_rateText(dearRate)} 倍扣',
+                      'On a line billed at ${vpsRateText(dearRate)} (none of the '
                           'cheaper lines answers); traffic counts '
                           '${_rateText(dearRate)} times',
                     )
@@ -635,8 +813,8 @@ class _HeroState extends ConsumerState<_Hero> {
                     )
                   : tr(
                       context,
-                      '轻点"连接"，即刻接入你的私有线路',
-                      'Tap Connect to use your private line',
+                      '点击「连接」接入你的私有网络',
+                      '${vpsClick(start: true)} "Connect" to use your private network',
                     ));
 
     return LayoutBuilder(
@@ -650,6 +828,7 @@ class _HeroState extends ConsumerState<_Hero> {
             tone: tone ?? p.good,
             add: !hasProfile,
             size: wide ? 148 : 132,
+            off: removed,
             label: !hasProfile
                 ? tr(context, '导入', 'Import')
                 : connecting && !tunWaiting
@@ -849,6 +1028,7 @@ class _PowerRing extends StatefulWidget {
     required this.label,
     required this.onTap,
     this.busy = false,
+    this.off = false,
   });
 
   final bool on;
@@ -860,6 +1040,9 @@ class _PowerRing extends StatefulWidget {
   final String label;
   final VoidCallback? onTap;
   final bool busy;
+
+  /// Nothing to connect to here: a grey face that does not press.
+  final bool off;
 
   @override
   State<_PowerRing> createState() => _PowerRingState();
@@ -961,8 +1144,9 @@ class _PowerRingState extends State<_PowerRing> with TickerProviderStateMixin {
     final s = widget.size;
     final arc = _arcNow;
     final tone = arc.withValues(alpha: 1);
+    final off = widget.off && !widget.on;
     return VpsPressable(
-      onTap: widget.onTap,
+      onTap: off ? null : widget.onTap,
       child: SizedBox(
         width: s,
         height: s,
@@ -972,26 +1156,27 @@ class _PowerRingState extends State<_PowerRing> with TickerProviderStateMixin {
           children: [
             // Outer glow in the state's colour (connected) or the brand's
             // (an invitation to connect).
-            FadeTransition(
-              opacity: _glow,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 600),
-                curve: VpsMotion.settle,
-                width: s,
-                height: s,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: (widget.on ? tone : p.seed).withValues(
-                        alpha: widget.on ? 0.32 : 0.22,
+            if (!off)
+              FadeTransition(
+                opacity: _glow,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 600),
+                  curve: VpsMotion.settle,
+                  width: s,
+                  height: s,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: (widget.on ? tone : p.seed).withValues(
+                          alpha: widget.on ? 0.32 : 0.22,
+                        ),
+                        blurRadius: widget.on ? 56 : 36,
                       ),
-                      blurRadius: widget.on ? 56 : 36,
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
             // One wave out from the button the moment it connects.
             AnimatedBuilder(
               animation: _ripple,
@@ -1038,8 +1223,12 @@ class _PowerRingState extends State<_PowerRing> with TickerProviderStateMixin {
               height: s * 0.7,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                gradient: widget.on ? null : p.accentGradient,
-                color: widget.on ? p.cardHi : null,
+                gradient: widget.on || off ? null : p.accentGradient,
+                color: widget.on
+                    ? p.cardHi
+                    : off
+                    ? p.track
+                    : null,
                 border: Border.all(
                   color: widget.on
                       ? tone.withValues(alpha: 0.45)
@@ -1078,7 +1267,13 @@ class _PowerRingState extends State<_PowerRing> with TickerProviderStateMixin {
                   else
                     CustomPaint(
                       size: Size.square(s * 0.2),
-                      painter: _PowerGlyph(widget.on ? tone : p.accentInk),
+                      painter: _PowerGlyph(
+                        widget.on
+                            ? tone
+                            : off
+                            ? p.muted
+                            : p.accentInk,
+                      ),
                     ),
                   SizedBox(height: s * 0.03),
                   Text(
@@ -1087,7 +1282,11 @@ class _PowerRingState extends State<_PowerRing> with TickerProviderStateMixin {
                       p,
                       size: 13,
                       weight: FontWeight.w600,
-                      color: widget.on ? p.text : p.accentInk,
+                      color: widget.on
+                          ? p.text
+                          : off
+                          ? p.muted
+                          : p.accentInk,
                     ),
                   ),
                 ],
@@ -1202,84 +1401,103 @@ class _Stats extends ConsumerWidget {
     // the account card in Settings never disagree.
     final member = ref.watch(vpsMemberProvider).value?.member;
     TrafficShow? left;
+    int? plan;
     String? expire;
+    DateTime? expireDate;
     if (member != null) {
       if (!member.unlimited) {
-        final quota = (math.max(0, member.quotaGb) * 1024 * 1024 * 1024)
-            .round();
-        left = math.max(0, quota - member.used).traffic;
+        plan = (math.max(0, member.quotaGb) * 1024 * 1024 * 1024).round();
+        left = math.max(0, plan - member.used).traffic;
       }
       expire = vpsMemberExpiryText(context, member);
+      expireDate = vpsMemberExpiryDate(member);
     } else {
       if (sub != null && sub.total > 0) {
+        plan = sub.total;
         final remain = math.max(0, sub.total - sub.upload - sub.download);
         left = remain.traffic;
       }
-      final expiry = sub?.expireDate;
-      if (expiry != null) {
-        expire = vpsExpiryText(context, expiry);
+      expireDate = sub?.expireDate;
+      if (expireDate != null) {
+        expire = vpsExpiryText(context, expireDate);
       }
     }
+    // A ring against a terabyte plan stays full and says nothing.
+    final hugePlan = plan != null && plan >= 1024 * 1024 * 1024 * 1024;
     final p = VpsPalette.of(context);
     final groups = ref.watch(currentGroupsStateProvider).value;
     final main = mainGroup(groups);
     if (main != null && on) vpsAutoTestOnce(ref, main);
     // Share of the plan still left, for the ring (null: unlimited/unknown).
     double? leftShare;
-    if (member != null && !member.unlimited) {
-      final quota = member.quotaGb * 1024 * 1024 * 1024;
-      leftShare = quota > 0 ? (1 - member.used / quota).clamp(0.0, 1.0) : 0.0;
-    } else if (member == null && sub != null && sub.total > 0) {
-      leftShare = (1 - (sub.upload + sub.download) / sub.total).clamp(0.0, 1.0);
+    if (plan != null && !hugePlan) {
+      final used = member != null ? member.used : sub!.upload + sub.download;
+      leftShare = plan > 0 ? (1 - used / plan).clamp(0.0, 1.0) : 0.0;
     }
-    final tiles = <Widget>[
-      // Down and up in one tile: one number big, the other its footnote.
-      _Stat(
-        icon: VpsIcon.arrowDown,
-        label: tr(context, '实时速度', 'Speed'),
-        value: on ? now.down.traffic.value : '—',
-        unit: on ? '${now.down.traffic.unit}/s' : null,
-        foot: on
-            ? '↑ ${now.up.traffic.value} ${now.up.traffic.unit}/s'
-            : tr(context, '连接后显示', 'Shown once connected'),
-        spark: on ? [for (final t in recent) t.down + t.up] : null,
-        sparkColor: p.good,
-      ),
-      _Stat(
-        icon: VpsIcon.sparkle,
-        label: tr(context, '本次流量', 'This session'),
-        value: on ? (total.up + total.down).traffic.value : '—',
-        unit: on ? (total.up + total.down).traffic.unit : null,
-      ),
-      if (left != null)
-        _Stat(
-          icon: VpsIcon.shield,
-          label: tr(context, '剩余流量', 'Data left'),
-          value: left.value,
-          unit: left.unit,
-          ring: leftShare,
-          ringColor: leftShare == null
-              ? p.accent
-              : leftShare < 0.1
-              ? p.bad
-              : leftShare < 0.25
-              ? p.warn
-              : p.good,
-        ),
-      if (expire != null)
-        _Stat(
-          icon: VpsIcon.info,
-          label: tr(context, '到期', 'Expires'),
-          value: expire,
-        ),
-      // Latency is not repeated here: the hero's capsule already shows it.
-    ];
     // Separate tiles with air between them (like iOS widgets), not one
     // table with rules: each number reads as its own thing.
     return LayoutBuilder(
       builder: (context, c) {
-        final cols = c.maxWidth >= 680 ? tiles.length : 2;
+        final count = 2 + (left == null ? 0 : 1) + (expire == null ? 0 : 1);
+        final cols = c.maxWidth >= 680 ? count : 2;
         const gap = 12.0;
+        final tiles = <Widget>[
+          // Down and up in one tile: one number big, the other its footnote.
+          _Stat(
+            icon: VpsIcon.arrowDown,
+            label: tr(context, '实时速度', 'Speed'),
+            value: on ? now.down.traffic.value : '—',
+            unit: on ? '${now.down.traffic.unit}/s' : null,
+            foot: on
+                ? '↑ ${now.up.traffic.value} ${now.up.traffic.unit}/s'
+                : tr(context, '连接后显示', 'Shown once connected'),
+            spark: on ? [for (final t in recent) t.down + t.up] : null,
+            sparkColor: p.good,
+            curveStrip: true,
+          ),
+          _Stat(
+            icon: VpsIcon.sparkle,
+            label: tr(context, '本次流量', 'This session'),
+            value: on ? (total.up + total.down).traffic.value : '—',
+            unit: on ? (total.up + total.down).traffic.unit : null,
+          ),
+          if (left != null)
+            _Stat(
+              icon: VpsIcon.shield,
+              label: tr(context, '剩余流量', 'Data left'),
+              value: left.value,
+              unit: left.unit,
+              foot: hugePlan
+                  ? tr(
+                      context,
+                      '共 ${plan!.traffic.value} ${plan.traffic.unit}',
+                      'of ${plan.traffic.value} ${plan.traffic.unit}',
+                    )
+                  : null,
+              ring: leftShare,
+              ringColor: leftShare == null
+                  ? p.accent
+                  : leftShare < 0.1
+                  ? p.bad
+                  : leftShare < 0.25
+                  ? p.warn
+                  : p.good,
+            ),
+          if (expire != null)
+            _Stat(
+              icon: VpsIcon.info,
+              label: tr(context, '到期', 'Expires'),
+              value: expire,
+              foot: expireDate == null
+                  ? null
+                  : tr(
+                      context,
+                      '${vpsDateText(context, expireDate)}到期',
+                      'Until ${vpsDateText(context, expireDate)}',
+                    ),
+            ),
+          // Latency is not repeated here: the hero's capsule already shows it.
+        ];
         final rows = <Widget>[];
         for (var i = 0; i < tiles.length; i += cols) {
           final slice = tiles.sublist(i, math.min(i + cols, tiles.length));
@@ -1322,6 +1540,7 @@ class _Stat extends StatelessWidget {
     this.sparkColor,
     this.ring,
     this.ringColor,
+    this.curveStrip = false,
   });
 
   final VpsIcon icon;
@@ -1338,53 +1557,89 @@ class _Stat extends StatelessWidget {
   final double? ring;
   final Color? ringColor;
 
+  /// A strip under the text for [spark], kept while there is nothing to
+  /// draw so the tiles keep their height on connect.
+  final bool curveStrip;
+
   @override
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
     final spark = this.spark;
     final ring = this.ring;
-    final text = Padding(
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-      child: Row(
-        children: [
-          Expanded(child: _text(p)),
-          if (ring != null) ...[
-            const SizedBox(width: 10),
-            TweenAnimationBuilder<double>(
-              tween: Tween(end: ring),
-              duration: const Duration(milliseconds: 1100),
-              curve: VpsMotion.settle,
-              builder: (_, v, _) => CustomPaint(
-                size: const Size.square(46),
-                painter: _RingGauge(
-                  value: v,
-                  color: ringColor ?? p.accent,
-                  track: p.line,
+    final body = Row(
+      children: [
+        Expanded(child: _text(p)),
+        if (ring != null) ...[
+          const SizedBox(width: 10),
+          TweenAnimationBuilder<double>(
+            tween: Tween(end: ring),
+            duration: const Duration(milliseconds: 1100),
+            curve: VpsMotion.settle,
+            builder: (_, v, _) => CustomPaint(
+              size: const Size.square(46),
+              painter: _RingGauge(
+                value: v,
+                color: ringColor ?? p.accent,
+                track: p.line,
+              ),
+              child: SizedBox.square(
+                dimension: 46,
+                child: Center(
+                  child: Text(
+                    '${(v * 100).round()}%',
+                    textScaler: TextScaler.noScaling,
+                    style: vpsText(
+                      p,
+                      size: 11,
+                      weight: FontWeight.w600,
+                      color: p.soft,
+                      tabular: true,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+    if (!curveStrip) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+        child: body,
+      );
+    }
+    // Full width under the text, 6 dp clear of the text and the card's edge.
+    return ClipRSuperellipse(
+      borderRadius: BorderRadius.circular(VpsRadius.large),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            body,
+            const SizedBox(height: 6),
+            Expanded(
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: SizedBox(
+                  height: 22,
+                  child: spark == null || spark.length < 2
+                      ? null
+                      : IgnorePointer(
+                          child: CustomPaint(
+                            size: Size.infinite,
+                            painter: _SparkPainter(
+                              spark,
+                              sparkColor ?? p.accent,
+                            ),
+                          ),
+                        ),
                 ),
               ),
             ),
           ],
-        ],
-      ),
-    );
-    return ClipRSuperellipse(
-      borderRadius: BorderRadius.circular(VpsRadius.large),
-      child: Stack(
-        children: [
-          if (spark != null && spark.length > 1)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 44,
-              child: IgnorePointer(
-                child: CustomPaint(
-                  painter: _SparkPainter(spark, sparkColor ?? p.accent),
-                ),
-              ),
-            ),
-          text,
-        ],
+        ),
       ),
     );
   }
@@ -1394,6 +1649,7 @@ class _Stat extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
             VpsIconView(icon, size: 14, color: p.muted),
             const SizedBox(width: 6),
@@ -1414,6 +1670,7 @@ class _Stat extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         Row(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.baseline,
           textBaseline: TextBaseline.alphabetic,
           children: [
@@ -1504,13 +1761,26 @@ class _SparkPainter extends CustomPainter {
   final List<num> values;
   final Color color;
 
+  // Nothing under 1 KB/s; a floor keeps a small blip off the top.
+  static const _quiet = 1024;
+  static const _floor = 16 * 1024;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final top = values.fold<num>(0, math.max);
-    if (top <= 0) return;
+    if (size.width < 40 || size.height < 20) return;
+    // About 3 dp a sample, so a narrow tile shows the last few seconds.
+    final keep = math.max(8, size.width ~/ 3);
+    final values = this.values.length > keep
+        ? this.values.sublist(this.values.length - keep)
+        : this.values;
+    final peak = values.fold<num>(0, math.max);
+    if (peak < _quiet) return;
+    final top = math.max(peak, _floor);
+    const stroke = 1.4;
+    final rise = size.height - stroke;
     final step = size.width / (values.length - 1);
     Offset at(int i) =>
-        Offset(i * step, size.height - size.height * 0.9 * (values[i] / top));
+        Offset(i * step, stroke / 2 + rise * (1 - values[i] / top));
     final line = Path()..moveTo(0, at(0).dy);
     for (var i = 1; i < values.length; i++) {
       final a = at(i - 1), b = at(i);
@@ -1521,22 +1791,43 @@ class _SparkPainter extends CustomPainter {
       ..lineTo(size.width, size.height)
       ..lineTo(0, size.height)
       ..close();
-    canvas.drawPath(
-      area,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [color.withValues(alpha: 0.14), color.withValues(alpha: 0)],
-        ).createShader(Offset.zero & size),
-    );
-    canvas.drawPath(
-      line,
-      Paint()
-        ..color = color.withValues(alpha: 0.55)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2,
-    );
+    final bounds = Offset.zero & size;
+    canvas
+      ..saveLayer(bounds, Paint())
+      ..drawPath(
+        area,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [color.withValues(alpha: 0.10), color.withValues(alpha: 0)],
+          ).createShader(bounds),
+      )
+      ..drawPath(
+        line,
+        Paint()
+          ..color = color.withValues(alpha: 0.6)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke,
+      )
+      // A smoothstep fade-in from the left edge: flat at both ends, no seam.
+      ..drawRect(
+        bounds,
+        Paint()
+          ..blendMode = BlendMode.dstIn
+          ..shader = const LinearGradient(
+            colors: [
+              Color(0x00000000),
+              Color(0x1B000000),
+              Color(0x5A000000),
+              Color(0xA5000000),
+              Color(0xE5000000),
+              Color(0xFF000000),
+            ],
+            stops: [0, 0.07, 0.14, 0.21, 0.28, 0.35],
+          ).createShader(bounds),
+      )
+      ..restore();
   }
 
   @override
@@ -1633,11 +1924,11 @@ class _AiStripState extends ConsumerState<_AiStrip> {
                     ),
                     Text(
                       ref.watch(isStartProvider)
-                          ? tr(context, '经由当前线路', 'Through the current line')
+                          ? tr(context, '经由当前节点', 'Through the current node')
                           : tr(
                               context,
-                              '未连接 · 当前为直连结果',
-                              'Not connected · direct results',
+                              '未连接 · 以下为直连结果',
+                              'Not connected · direct results below',
                             ),
                       style: vpsText(p, size: 12.5, color: p.soft),
                     ),

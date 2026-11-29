@@ -104,7 +104,7 @@ void main() {
       ),
     );
     expect(find.text('Ann'), findsOneWidget);
-    expect(find.text('Active'), findsOneWidget);
+    expect(find.text('Normal'), findsOneWidget);
     expect(find.textContaining('Used 2'), findsOneWidget);
     expect(find.text('12 days left'), findsOneWidget);
   });
@@ -125,8 +125,12 @@ void main() {
         ),
       ),
     );
-    String iso(DateTime d) =>
-        '${d.year}-${'${d.month}'.padLeft(2, '0')}-${'${d.day}'.padLeft(2, '0')}';
+    const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec';
+    String iso(DateTime d) {
+      final text = '${months.split(' ')[d.month - 1]} ${d.day}';
+      return d.year == now.year ? text : '$text, ${d.year}';
+    }
+
     expect(find.text('12 days left · until ${iso(day)}'), findsOneWidget);
     expect(
       find.text(
@@ -190,7 +194,7 @@ void main() {
       subscription: 'https://panel.example:8443/s/abcdefghijklmnop',
     );
     expect(button, findsOneWidget);
-    expect(find.text('Open member centre'), findsOneWidget);
+    expect(find.text('Open member center'), findsOneWidget);
     await _pump(
       tester,
       const VpsAccountCard(),
@@ -364,7 +368,7 @@ void main() {
 
   group('updates are no server needed for updates', () {
     Future<void> check(WidgetTester tester) async {
-      await tester.tap(find.text('Check now'));
+      await tester.tap(find.text('Check for updates'));
       await tester.pumpAndSettle();
     }
 
@@ -406,7 +410,7 @@ void main() {
       await _pump(tester, const VpsUpdateCard(currentVersion: '1.0.0'), null);
       await check(tester);
       expect(find.textContaining('Check failed'), findsOneWidget);
-      expect(find.text('Check now'), findsOneWidget);
+      expect(find.text('Check for updates'), findsOneWidget);
 
       await _pump(
         tester,
@@ -481,7 +485,13 @@ void main() {
         'assets': [
           {
             'name': 'vps2vpn-1.2.0-windows-amd64-setup.exe',
-            'browser_download_url': 'https://example.com/a/setup.exe',
+            'browser_download_url':
+                'https://github.com/$vpsReleaseRepository/releases/download/'
+                'v1.2.0/vps2vpn-1.2.0-windows-amd64-setup.exe?x=1',
+          },
+          {
+            'name': 'vps2vpn-1.2.0-windows-amd64-portable.zip',
+            'browser_download_url': 'https://example.com/a/portable.zip',
           },
         ],
       };
@@ -489,7 +499,8 @@ void main() {
       expect(installed.version, '1.2.0');
       expect(
         installed.files['windows'].toString(),
-        'https://example.com/a/setup.exe',
+        'https://github.com/$vpsReleaseRepository/releases/download/'
+        'v1.2.0/vps2vpn-1.2.0-windows-amd64-setup.exe?x=1',
       );
       final portable = vpsReleaseFromGitHub(json, installed: false)!;
       expect(

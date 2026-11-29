@@ -1808,6 +1808,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'This backup comes from a newer version of the app. Update the app before restoring it';
 
   @override
+  String get backupTooLarge =>
+      'The backup would hold more than 2,000 files or 256 MB, more than a restore takes. Remove some subscriptions or scripts and try again';
+
+  @override
   String get networkTimeoutError =>
       'The request timed out. Check your network or proxy, then try again';
 
@@ -3952,10 +3956,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get vMine => 'Me';
 
   @override
-  String get vSmartRouting => 'Smart routing';
+  String get vSmartRouting => 'Rule mode';
 
   @override
-  String get vProxyAll => 'Proxy everything';
+  String get vProxyAll => 'Global mode';
 
   @override
   String get vAdvancedMode => 'Advanced mode';
@@ -3970,7 +3974,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get vSettings => 'Settings';
 
   @override
-  String get vRouting => 'Routing';
+  String get vRouting => 'Proxy mode';
 
   @override
   String get subscriptionEmpty => 'The subscription returned an empty config';

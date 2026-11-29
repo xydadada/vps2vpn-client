@@ -22,7 +22,7 @@ import 'package:fl_clash/vps2vpn/subscription_notice.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:prism_ui/prism_ui.dart' show BannerLevel, ThemeMode;
+import 'package:prism_ui/prism_ui.dart' show BannerLevel, ThemeMode, Tooltip;
 
 /// vps2vpn: strict-route is on by default for the Windows TUN (see
 /// withWindowsStrictRoute in lib/common/migration.dart). This switch turns it
@@ -41,14 +41,19 @@ class _LanCompatibilityRow extends ConsumerWidget {
       ),
     );
     return VpsRow(
-      icon: VpsIcon.globe,
+      icon: VpsIcon.network,
       title: tr(context, '局域网兼容模式', 'LAN compatibility mode'),
       subtitle: tr(
         context,
-        '用虚拟网卡时，虚拟机（VirtualBox、Hyper-V）或局域网里的打印机、NAS 连不上，就打开它。代价是少量请求（域名查询、IPv6）可能不经过你的服务器',
+        '虚拟机或局域网里的打印机、NAS 连不上时打开',
+        'Turn on when VMs or printers and NAS on your network stop working',
+      ),
+      info: tr(
+        context,
+        '使用虚拟网卡时，如果虚拟机（VirtualBox、Hyper-V）或局域网中的打印机、NAS 无法连接，请打开此项。打开后，少量请求（域名查询、IPv6）可能不经过你的服务器。',
         'Turn on if, with the virtual adapter, VMs (VirtualBox, Hyper-V) or '
             'printers and NAS on your network stop working. Some lookups and '
-            'IPv6 traffic may then skip your server',
+            'IPv6 traffic may then skip your server.',
       ),
       trailing: VpsSwitch(
         value: !strictRoute,
@@ -139,7 +144,9 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
     final profiles = ref.watch(profilesProvider);
-    final hasRemoteProfiles = profiles.any((p) => p.type == ProfileType.url);
+    final remoteProfiles = profiles
+        .where((p) => p.type == ProfileType.url)
+        .length;
     final currentId = ref.watch(currentProfileIdProvider);
     final themeMode = ref.watch(
       themeSettingProvider.select((s) => s.themeMode),
@@ -163,7 +170,8 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
       children: [
         VpsSectionTitle(
           tr(context, '订阅', 'Subscriptions'),
-          trailing: !hasRemoteProfiles
+          // One subscription has its own refresh on its card.
+          trailing: remoteProfiles < 2
               ? null
               : VpsPressable(
                   onTap: _updating ? null : () => _updateProfiles(profiles),
@@ -187,7 +195,6 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
                   ),
                 ),
         ),
-        const VpsUpdateCard(),
         const VpsAccountCard(),
         for (final profile in profiles)
           Padding(
@@ -216,8 +223,9 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
               Text(
                 tr(
                   context,
-                  '粘贴或输入订阅链接后点"导入"，也可以导入本地配置文件',
-                  'Paste or type the link, then tap Import; or import a local config file',
+                  '粘贴或输入订阅链接后点击「导入」，也可以导入本地配置文件',
+                  'Paste or type the link, then ${vpsClick()} "Import"; or import '
+                      'a local config file',
                 ),
                 style: vpsText(p, size: 13, color: p.soft),
               ),
@@ -259,7 +267,7 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
               Container(height: 1, color: p.line),
               _ChoiceRow(
                 icon: VpsIcon.sparkle,
-                label: tr(context, '主题色', 'Theme colour'),
+                label: tr(context, '主题色', 'Accent color'),
                 child: const VpsAccentPicker(),
               ),
               Container(height: 1, color: p.line),
@@ -297,8 +305,9 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
                 title: tr(context, '智能线路', 'Smart line'),
                 subtitle: tr(
                   context,
-                  '自动用最快的服务器，不乱换出口 IP；AI 服务固定出口',
-                  'Fastest server, steady exit IP; steady exit for AI',
+                  '自动使用最快的节点，出口 IP 保持稳定；AI 服务使用固定出口',
+                  'Uses the fastest node and keeps the exit IP steady; AI '
+                      'services use a fixed exit',
                 ),
                 trailing: VpsSwitch(
                   value: smart,
@@ -316,18 +325,18 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
               if (smart) ...[
                 Container(height: 1, color: p.line),
                 VpsRow(
-                  icon: VpsIcon.bolt,
+                  icon: VpsIcon.gauge,
                   title: tr(
                     context,
-                    '智能线路可以用高倍率节点',
-                    'Smart line may use dearer nodes',
+                    '智能线路可使用高倍率节点',
+                    'Smart line may use higher-rate nodes',
                   ),
                   subtitle: tr(
                     context,
-                    '默认只在 1 倍及以下的节点里挑，都连不上才用高倍率的；打开后谁快用谁，可能多扣流量',
-                    'Off, it picks among nodes billed at 1x or less and uses '
-                        'dearer ones only when none answers; on, the fastest '
-                        'wins, which may use up more data',
+                    '默认只从 1 倍及以下的节点中选择，都无法连接时才使用高倍率节点；打开后优先使用最快的节点，可能消耗更多流量',
+                    'Off: picks only nodes billed at 1× or less, and '
+                        'higher-rate ones only when none answers. On: the '
+                        'fastest node wins, which may use more data',
                   ),
                   trailing: VpsSwitch(
                     value: ref.watch(
@@ -372,7 +381,7 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
                 ],
                 Container(height: 1, color: p.line),
                 VpsRow(
-                  icon: VpsIcon.sun,
+                  icon: VpsIcon.power,
                   title: tr(context, '开机自启', 'Launch at startup'),
                   trailing: VpsSwitch(
                     value: autoLaunch,
@@ -388,7 +397,7 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
                 title: tr(context, '高级模式', 'Advanced mode'),
                 subtitle: tr(
                   context,
-                  '显示全部页面与专业设置',
+                  '显示全部页面和专业设置',
                   'Show every page and expert setting',
                 ),
                 trailing: VpsSwitch(
@@ -405,12 +414,18 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
           ),
         ),
         const SizedBox(height: 24),
-        VpsSectionTitle(tr(context, '共享与工具', 'Sharing & tools')),
+        VpsSectionTitle(tr(context, '共享和工具', 'Sharing and tools')),
         const _ShareTools(),
         const SizedBox(height: 24),
-        const VpsCard(child: VpsFeedbackRow()),
-        const SizedBox(height: 24),
         const VpsDevicesRow(),
+        VpsSectionTitle(tr(context, '帮助', 'Help')),
+        const VpsCard(
+          padding: EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+          child: VpsFeedbackRow(),
+        ),
+        const SizedBox(height: 24),
+        VpsSectionTitle(tr(context, '关于', 'About')),
+        const VpsUpdateCard(),
         VpsCard(
           child: Row(
             children: [
@@ -420,13 +435,19 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(() {
-                      try {
-                        return 'vps2vpn  v${globalState.packageInfo.version}';
-                      } catch (_) {
-                        return 'vps2vpn';
-                      }
-                    }(), style: vpsText(p, size: 15, weight: FontWeight.w600)),
+                    Text.rich(
+                      TextSpan(
+                        text: 'vps2vpn',
+                        children: [
+                          if (_version() case final v?)
+                            TextSpan(
+                              text: ' $v',
+                              style: vpsText(p, size: 15, color: p.soft),
+                            ),
+                        ],
+                      ),
+                      style: vpsText(p, size: 15, weight: FontWeight.w600),
+                    ),
                     const SizedBox(height: 2),
                     Text(
                       tr(context, '你的私有网络客户端', 'Your private network client'),
@@ -441,6 +462,14 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
         const _LegalLine(),
       ],
     );
+  }
+}
+
+String? _version() {
+  try {
+    return globalState.packageInfo.version;
+  } catch (_) {
+    return null;
   }
 }
 
@@ -466,7 +495,7 @@ class _LegalLineState extends State<_LegalLine> {
         children: [
           VpsPressable(
             onTap: () => setState(() => _open = !_open),
-            child: Text(tr(context, '许可信息', 'Licences'), style: style),
+            child: Text(tr(context, '许可信息', 'Licenses'), style: style),
           ),
           AnimatedSize(
             duration: VpsMotion.medium,
@@ -480,8 +509,8 @@ class _LegalLineState extends State<_LegalLine> {
                         '本软件包含按 GPL-3.0 许可的开源组件（FlClash、mihomo），以及按 OFL 许可的字体（Inter、Noto Sans SC）。'
                             '全部许可文本位于安装目录 data/legal，可向发布方索取对应源代码。',
                         'Includes GPL-3.0 components (FlClash, mihomo) and OFL fonts '
-                            '(Inter, Noto Sans SC). All licences are in data/legal; '
-                            'source is available on request.',
+                            '(Inter, Noto Sans SC). All licenses are in data/legal; '
+                            'request the source from the publisher.',
                       ),
                       textAlign: TextAlign.center,
                       style: style,
@@ -556,7 +585,7 @@ class _ShareToolsState extends ConsumerState<_ShareTools> {
       child: Column(
         children: [
           VpsRow(
-            icon: VpsIcon.globe,
+            icon: VpsIcon.wifi,
             title: tr(context, '局域网共享', 'Share on LAN'),
             subtitle: allowLan && lanAddress != null
                 ? tr(
@@ -584,7 +613,7 @@ class _ShareToolsState extends ConsumerState<_ShareTools> {
               subtitle: tr(
                 context,
                 '复制命令到终端，让 git、npm、pip 等也走代理（本窗口有效）',
-                'Paste into a terminal so git, npm, pip use the proxy',
+                'Paste into a terminal so git, npm, pip use the proxy (this window only)',
               ),
             ),
             Padding(
@@ -609,11 +638,11 @@ class _ShareToolsState extends ConsumerState<_ShareTools> {
             ),
             Container(height: 1, color: p.line),
             VpsRow(
-              icon: VpsIcon.shield,
+              icon: VpsIcon.tray,
               title: tr(context, '关闭窗口时留在托盘', 'Keep running in tray'),
               subtitle: tr(
                 context,
-                '点 × 只隐藏窗口，连接不中断',
+                '点击 × 只隐藏窗口，连接不中断',
                 'Closing the window keeps the connection',
               ),
               trailing: VpsSwitch(
@@ -797,6 +826,7 @@ class _ProfileCard extends ConsumerStatefulWidget {
 
 class _ProfileCardState extends ConsumerState<_ProfileCard> {
   bool _replacing = false;
+  bool _qr = false;
 
   @override
   Widget build(BuildContext context) {
@@ -874,7 +904,7 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
                           tr(
                             context,
                             '上次更新：${_ago(context, updated)}',
-                            'updated ${_ago(context, updated)}',
+                            'Updated ${_ago(context, updated)}',
                           ),
                         if (!busy &&
                             health != null &&
@@ -898,7 +928,23 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
                   ],
                 ),
               ),
-              if (profile.url.isNotEmpty)
+              if (profile.url.isNotEmpty) ...[
+                Tooltip(
+                  message: tr(context, '手机扫码导入', 'Scan with a phone'),
+                  child: VpsPressable(
+                    onTap: () => setState(() => _qr = !_qr),
+                    selected: _qr,
+                    semanticLabel: tr(context, '手机扫码导入', 'Scan with a phone'),
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: VpsIconView(
+                        VpsIcon.qr,
+                        size: 18,
+                        color: _qr ? p.accent : p.soft,
+                      ),
+                    ),
+                  ),
+                ),
                 VpsPressable(
                   onTap: busy ? null : onUpdate,
                   semanticLabel: context.appLocalizations.update,
@@ -911,6 +957,7 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
                     ),
                   ),
                 ),
+              ],
             ],
           ),
           if (failing != null) ...[
@@ -966,8 +1013,8 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
                   Text(
                     tr(
                       context,
-                      '已用 ${used.traffic.show} / ${total.traffic.show}',
-                      '${used.traffic.show} of ${total.traffic.show} used',
+                      '已用 ${used.traffic.spaced} / ${total.traffic.spaced}',
+                      'Used ${used.traffic.spaced} of ${total.traffic.spaced}',
                     ),
                     style: vpsText(p, size: 12.5, color: p.soft),
                   ),
@@ -981,9 +1028,9 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
             const SizedBox(height: 14),
             VpsSubscriptionExtras(info: sub),
           ],
-          if (profile.url.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            VpsQrToggle(link: profile.url),
+          if (profile.url.isNotEmpty && _qr) ...[
+            const SizedBox(height: 14),
+            VpsQrPanel(link: profile.url),
           ],
         ],
       ),

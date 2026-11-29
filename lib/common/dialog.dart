@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/vps2vpn/ui_trace.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -15,6 +16,9 @@ class Dialogs {
 
   /// vps2vpn: lets simple mode dress an alert in its own accent.
   Widget Function(BuildContext context, Widget child)? dress;
+
+  /// vps2vpn: true when simple mode shows the error in the page instead.
+  bool Function(String text)? pinError;
 
   // Focus sits in the route the user acts in, so an alert raised from a form
   // sheet, or a page pushed inside one, opens over it, beside the navigation
@@ -40,12 +44,15 @@ class Dialogs {
     BuildContext? context,
     bool? dismissible,
   }) async {
+    vpsUiTrace('dialog ${child.runtimeType}');
     final dress = this.dress;
     return showFloatingDialog<T>(
       context: context ?? _context,
-      child: dress == null
-          ? child
-          : Builder(builder: (context) => dress(context, child)),
+      child: AlertScrimSource(
+        child: dress == null
+            ? child
+            : Builder(builder: (context) => dress(context, child)),
+      ),
       dismissible: dismissible ?? true,
     );
   }
@@ -84,11 +91,13 @@ class Dialogs {
   Future<void> showAlert({
     required InlineSpan message,
     String? title,
+    String? confirmText,
     bool? dismissible,
   }) {
     return _showMessage(
       message: message,
       title: title,
+      confirmText: confirmText,
       dismissible: dismissible,
       cancelable: false,
     );
@@ -239,8 +248,12 @@ class Dialogs {
       return;
     }
     commonPrint.log('banner: $text');
+    vpsUiTrace('banner ${level.name} $text');
     if (level == BannerLevel.error) {
       lastErrorBanner = (text: text, at: DateTime.now());
+      if (onTap == null && pinError?.call(text) == true) {
+        return;
+      }
     }
     final context = rootNavigatorKey.currentContext;
     if (context == null) {

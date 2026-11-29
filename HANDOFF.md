@@ -1,17 +1,109 @@
 # vps2vpn 客户端交接文档
 
-更新时间：2026-11-23。仓库：`xydadada/vps2vpn-client`，主分支 `vps2vpn`（上游 FlClash 的 `main` 不用来发布）。
+更新时间：2026-11-28。仓库：`xydadada/vps2vpn-client`，主分支 `vps2vpn`（上游 FlClash 的 `main` 不用来发布）。
 
-## 1. 当前版本
+到 2026-11-27 为止，有三个 Agent 分工：客户端会话维护本仓库，服务端会话维护 `xydadada/vps2vpn`，主会话负责协调。主会话的工作是审截图、核对发布后的 `.sig`、同步测试服务器。文中的「主会话」「管理员会话」都指它。换成一个 Agent 接手以后，这些事都由它自己做：审图标准见 `.agents/vps2vpn.md`，`.sig` 的核对方法见第 2 节第 4 步，测试服务器的同步见服务端仓库 HANDOFF 里的 clientsync。远端在本机的 checkout 里叫 `private`，新克隆的仓库里叫 `origin`。本机的会话笔记外部 Agent 看不到，只供参考；有用的结论都已写进本文件。
+
+## 0. 当前进度（2026-11-28，换人接手时的准确状态；当前状态和全部待办只在这里）
+
+只读这一节就能接着做。
+
+### 现在的状态
+
+- **Latest 是 v1.0.34**：tag 指向 `33f3dfbd84d3a0d8c7ceb43d64016fb3f56ac122`（2026-11-28 转正）。构建 45991088384，verify 45990858662，e2e gate 45993180507（install、legend 从真实 v1.0.27、upgrade 从 v1.0.33 全绿），coexist 45993187304，harsh 45993194233。SHA256SUMS 对，exe 和 zip 的 `.sig` 用服务端 `clientsync.signature_ok` 验过，加载标志 19 个文件 0 问题。
+- **测试服务器**：2026-11-28 先 `sudo vps2vpn backup`（`backups/vps2vpn-20261128.json`），再跑 `clientsync.sync`，客户端文件夹现在是 1.0.34，`setup.exe` 的 sha256 和发布一致（`74e50273…be6f`）。
+- `vps2vpn` 头上 `aa4763cf` 把 `e2e.yaml`、`coexist.yaml`、`harsh.yaml` 的默认 `tag` 改成了 v1.0.34。
+- 用户叫停时 1.0.35 **没有发**，版本号也没改。
+
+### 1.0.35 已写好、还没合的分支
+
+`p1-1035`（基于 `aa4763cf`，已推到 `private`）。每个提交都带测试，本地 `flutter analyze` 干净，`flutter test` 只在 CI 跑，**这个分支的 verify 还没跑完过**（run 46145663556 停在 `816dd9a7`，之后又推了两个提交）。接手后先看最新一次 verify：
+
+| 提交 | 内容 | 对应 |
+|---|---|---|
+| `12de9cb6` | 安全模式构建跳过 runner 启动时清理残留代理（CMake 从 `DART_DEFINES` 读 `SAFE_MODE=true`） | #101，替代 #172 |
+| `75b99893` | Test Lab 摘要和截屏标签里，XML 转义过的订阅链接也遮住；verify 的 dart job 跑 `.github/testlab/summary_test.py` | 替代 #157 |
+| `11bdc9a3` | 反馈里遮住带引号的密码、链接里的账号密码、Authorization 头 | 替代 #105 |
+| `c05d39aa` | 坏掉的偏好设置只记 `FormatException(原因)`，不记内容 | 替代 #108 |
+| `5a06f3c0` | MITM 资源下载失败的日志不写链接 | 替代 #135 |
+| `1bb6c9eb` | 出口 IP 探测拒绝更多保留 IPv6 段（3fff::/20、100::/64、100:0:0:1::/64、5f00::/16） | 替代 #90 |
+| `a733b9a5` | Protobuf 长度接近 2^63 时当成二进制，不再崩 | 替代 #133 |
+| `816dd9a7` | 所有 YAML 读取共用一个转换，超过 100 万个值或 256 层就拒绝（别名炸弹） | #137 |
+| `cc249bf5` | 备份超过恢复上限（2000 个文件或 256 MB）时不写，提示原因；新增文案 `backupTooLarge` | 替代 #109 |
+| `2dcd54bd` | **P0**：点「安装」时在 isolate 里重读安装包和 `.sig`，对同一份字节算 SHA256 和大小再验 Ed25519；链接、文件夹、改过的文件都拒绝并删掉；`.sig` 先写 `.sig.part` 再改名 | 替代 #167；#168 的原生交接部分没做 |
+
+另有 `wip-110-text-cap`（一个提交）：脚本、图标集、模块的文本下载限 32 MiB，超限报 `DownloadTooLargeException`。**没进 CI**，对应 #110。
+
+### 接下来（按顺序）
+
+1. 等 `p1-1035` 的 verify 变绿（挂了先修）。`2dcd54bd` 只在失败时弹一个对话框，不改界面，不用截图。
+2. 合进 `vps2vpn`（快进），等 verify 绿；单独提交 `chore: version 1.0.35`；按第 2 节发：`vps2vpn.yaml` → `e2e.yaml`（gate 含 legend）→ `coexist.yaml` → `harsh.yaml` → 自己验 SHA256、`.sig`、加载标志 → 转 Latest → 改工作流默认 tag → 测试服务器先 backup 再 `clientsync.sync`（命令：`sudo PYTHONPATH=/usr/local/lib/vps2vpn/app /usr/bin/python3 -c "from vps2vpn import clientsync, db; print(clientsync.sync(db.settings()))"`）。
+3. 关 PR 和 issue：#172 #157 #105 #108 #135 #90 #133 #109 #167 写明替代它的提交后关闭；#101 #137 修好后关；#168 留着（原生交接边界）。没处理的不要关。
+4. 剩下的待办按优先级见下面的「分拣全文」（P1 → P2 → P3）。P1 里还没做的：#92 + C10-01（崩溃后恢复系统代理快照，同时仍清掉指向本机死端口的残留代理）；B/C 包的心跳 `ok:true`、导入出错释放忙碌状态；#159 发布前源码校验和 `--enforce-lockfile`；#110（见上面的 wip 分支）；#158 分享链接；#91 #164/#174（安卓签名指纹）。2026-11-28 之后新增的 #173（只做调研）和 #175（failover 旧动作）还没看。
+5. 服务端审计带来的两项客户端工作，**等服务端那边做完再做**：R-13 的客户端部分（防抖、延迟切回、换服务器时提示），以及「显示的延迟不是 ping」的文案。
+6. #150（私下报告漏洞）是仓库设置，由用户决定。#74、#75 来自外部贡献者，先核实再回复。
+
+### 分拣全文（2026-11-27 外部审查，PR #89–#157、issue 和两个离线补丁包）
+
+#### P1：1.0.35 必做（安全、隐私、发布可信）
+
+| 来源 | 内容 | 处理 |
+|---|---|---|
+| #92 | Windows 崩溃后丢失连接前的 WinINet 快照 | 把快照持久化到磁盘，重启后按快照恢复。和 C10-01（清理死端口残留代理）合并考虑：没有快照时仍要清掉指向本机死端口的代理，不能直接变成 no-op（B/C 包的“无快照即不动”与此冲突，不照搬） |
+| #101 | SAFE_MODE 下 runner 在 Flutter 初始化前就调用 `flclash_clear_stale_proxy` | `windows/runner/main.cpp` 的 `ClearStaleProxyInBackground()` 在安全模式下跳过 |
+| B/C | 安装前复验：isolate 里流式 SHA256 加 Ed25519，拒绝符号链接和非普通文件 | 重写进 `update_file.dart`，点「安装」时再验一次磁盘上的字节。不动公钥和签名语句 |
+| B/C | `.sig` 先写临时文件再改名 | 同上 |
+| B/C | 心跳回复必须有 `ok:true` 和布尔 `revoked` | `devices.dart`，畸形 200 不再恢复设备 |
+| B/C | 导入或剪贴板出错后释放忙碌状态，保留输入，不把含 token 的原始异常放到界面 | `clipboard_import.dart`、`panel.dart` |
+| B/C | Windows/Android 发布先过源码校验；`pub get --enforce-lockfile` | workflow 修改 |
+| #157 | Test Lab 诊断里对 XML 转义过的订阅链接也脱敏 | 必做（订阅链接不得进日志） |
+| #105 #108 #135 | 反馈里遮住引号内的密码和认证头；坏配置内容不进日志；MITM 下载日志不写私有 URL | 隐私，重写并加测试 |
+| #91 #90 #133 #137 #109 #110 | 分享链接不悄悄改 TLS 策略；探测排除非公网 IPv6；Protobuf 长度溢出；YAML 别名展开上限；备份恢复上限；脚本和图标下载限长 | 输入边界，逐个核对后重写 |
+
+#### P2：简洁模式正确性（1.0.35 尽量做，做不完顺延）
+
+- 设备和订阅：#104 #113 #114 #115 #116 #117 #98，以及 B/C 的“UUID 并发首次创建合并”“过期 scope 取消连接”。
+- 诊断和反馈：#96 #97 #99 #118（长状态标签不出卡片，要先截图核对）。
+- 生命周期：#102 #106 #131。#123（Android 生命周期串行化）风险大，需要真机，放到 Test Lab 配额恢复后再做。
+- 界面：B/C 的“减少动态效果”和“大字号布局”。按现有外观改，要遵守帧预算并补截图，不重画首页。
+- #93：macOS/Linux 断开时恢复连接前的设置。与 #92 同一类，等 #92 做完后再做。
+- #130 #144 #149：迟到的写入覆盖新数据。核对后再定。
+
+#### P3：上游高级模式、编辑器、文档（不阻塞 1.0.35）
+
+#89 #94 #95 #107 #111 #112 #119 #120 #121 #124 #125 #132 #134 #136 #138–#143 #145–#147 #151–#153 #156；文档类 #100 #126 #127 #128 #148 #154 #155；issue #122 #129。
+#152 改了 Test Lab driver 的权限，合并前要确认没有放宽到不需要的范围。
+
+#### 不采纳
+
+- B 包的 `tool/restore_source_assets.py` 和 `source_assets.json`：字体已经在仓库里，不需要。
+- `SOURCE_REVIEW.md`、`docs/review-2026-11-26.md`：内容并进 HANDOFF，不另开文件。
+- 发布前缀 `rs-` 和 `dev-`：先确认这些前缀真的存在再处理，不按包里的说法直接改。
+- #150（私下报告漏洞的渠道）：交给用户决定。
+
+### 其他待办（原第 7 节，已并到这里）
+
+- **安卓正式 APK（暂停，2026-11-23 用户定）**：模拟器上连上 VPN 约 1 秒后整机冻住（第 5 节）。真机测试走 Firebase Test Lab，配额恢复后还欠一次真机运行。testlab 测试账号要在服务端开启，并更新 secret `TESTLAB_SUB_URL`（这个值不能出现在日志里）。真机全部通过之前，APK 不转正，服务端也先不配 `files.android`。
+- **`users` 场景**：还剩「第二个账户有自己的端口」，看 `users.ps1` 的端口归属诊断结果再判断。
+- **C-12**：macOS 网络监听和唤醒监听是桩实现。不发 macOS 版，暂缓。
+- **功能计划**见 `ROADMAP.md`；界面打磨见 `DESIGN.md`，以它顶部的说明为准：外观以 1.0.27 为准，只抠细节。
+- **清理**：删掉第 3 节里标了可以删的分支；清掉不用的 arb 文案（`disclaimerAcknowledgeTitle`、`disclaimerAcknowledgeTip`）。
+
+### 合并的规矩
+
+- 一次合一个：分支上 `git fetch private && git rebase private/vps2vpn`，推分支（`--force-with-lease`），等分支 verify 绿，`git push private <分支>:vps2vpn` 快进，等 `vps2vpn` verify 绿再合下一个。
+- 动到界面的改动要用 `screenshots.yaml` 拍改前改后（中英、深浅、宽、默认、最窄、legend 形状），外观以 1.0.27 为准（`.agents/vps2vpn.md`）。
+
+## 1. 版本记录（当前状态只看第 0 节）
 
 | 项目 | 值 |
 |---|---|
-| 最新正式版（Latest） | **v1.0.33**，commit `9b2456ca0454990e4ee63fb6ca3a87d66f92caf1`（2026-11-25 发布；首页标题在智能线路切换时不再来回跳，窄窗口页面底部不再被底部导航栏挡住，标题栏和宽窗口侧边栏顶边与背景连成一片；升级测试 66、共存测试 94、harsh 309 全部通过，背景粗糙度 2.8；等服务端核对 SHA256 和 `.sig` 并同步 clientsync） |
+| 最新正式版（Latest） | **v1.0.34**，commit `33f3dfbd84d3a0d8c7ceb43d64016fb3f56ac122`（2026-11-28 转正；节点页、对话框、检测页、设置页的细节和文案统一；gate、coexist、harsh 全绿，测试服务器已同步，见第 0 节） |
 | 上一版 | v1.0.32，commit `3439ae243eb79de536a9bacabc6f9ca29bc8d083`（修 1.0.31 背景雪花噪点）。v1.0.31 因背景雪花已撤回为预发布 |
-| `vps2vpn` 分支头 | `77f7274c`（v1.0.32 之后只加了截图背景粗糙度检查） |
+| `vps2vpn` 分支头 | 不在这里记，以 `git log private/vps2vpn` 为准。下一版 1.0.35 的修复在分支 `p1-1035`（第 0 节） |
 | 安卓 | 还没有正式 APK，服务端 `files.android` 仍未配置。模拟器上连上 VPN 约 1 秒后整机冻住（第 5 节）。真机测试结果见第 5 节"Firebase Test Lab"。预发布 `test-android-1.0.26` 只当预发布，不转正 |
 
-**English summary.** Latest client is v1.0.33 (the Home title holds the exit country while the smart line settles, narrow pages end above the floating tab bar, the title bar and the wide sidebar's top edge blend into the backdrop; upgrade test from v1.0.32 66 PASS, coexist 94 PASS, harsh 309 PASS with no FAIL, background roughness 2.8; the server still has to re-check SHA256 and `.sig`). v1.0.32 fixed the background static of 1.0.31. v1.0.31 was pulled back to a prerelease because the page background was covered in static (grain pixels not premultiplied); 1.0.32 fixes that and `screenshots.yaml` now fails when the background outside the cards is rough. 1.0.29 and 1.0.30 were never released on their own: harsh dirty caught a takeover regression in 1.0.30 (a bare core on the system proxy port could be spared when the takeover read the system proxy after ours was on), and the fix shipped in 1.0.31 with the smart line by billing rate, node status, config_version refetch, expiry days, local-network checks, feedback and device management. Android has no release: the emulator freezes about a second after connecting; real phones are tested through Firebase Test Lab (`android-testlab.yaml`, secret `TESTLAB_SUB_URL`); see section 5. `files.android` on the server is still unset. The test server's details are only in the local file `C:\Users\<user>\.claude\CLAUDE.md` on the user's PC (test-server section), never in this repo.
+**English summary.** Latest client is v1.0.34; section 0 has its runs and where 1.0.35 stopped (branch p1-1035). Before that, v1.0.33 (the Home title holds the exit country while the smart line settles, narrow pages end above the floating tab bar, the title bar and the wide sidebar's top edge blend into the backdrop; upgrade test from v1.0.32 66 PASS, coexist 94 PASS, harsh 309 PASS with no FAIL, background roughness 2.8; the server still has to re-check SHA256 and `.sig`). v1.0.32 fixed the background static of 1.0.31. v1.0.31 was pulled back to a prerelease because the page background was covered in static (grain pixels not premultiplied); 1.0.32 fixes that and `screenshots.yaml` now fails when the background outside the cards is rough. 1.0.29 and 1.0.30 were never released on their own: harsh dirty caught a takeover regression in 1.0.30 (a bare core on the system proxy port could be spared when the takeover read the system proxy after ours was on), and the fix shipped in 1.0.31 with the smart line by billing rate, node status, config_version refetch, expiry days, local-network checks, feedback and device management. Android has no release: the emulator freezes about a second after connecting; real phones are tested through Firebase Test Lab (`android-testlab.yaml`, secret `TESTLAB_SUB_URL`); see section 5. `files.android` on the server is still unset. The test server's details are only in the local file `C:\Users\<user>\.claude\CLAUDE.md` on the user's PC (test-server section), never in this repo.
 
 | 版本 | 内容 | 构建 | 升级测试 | 共存测试 | 源码检查 |
 |---|---|---|---|---|---|
@@ -34,22 +126,26 @@
    ```
    gh workflow run vps2vpn.yaml --ref vps2vpn -f publish=true
    ```
-   会生成预发布 `test-<版本>`，带安装包、便携 zip、每个文件的 `.sig`、`SHA256SUMS.txt`。签名私钥只在 GitHub secret `UPDATE_SIGNING_KEY` 里用。构建日志里要看到 `Core controller patch applied and verified`（Mihomo 补丁，见第 9 节 C8-02）。
+   会生成预发布 `test-<版本>`（同名的 `test-*` 预发布会被这次替换掉；同名的不是预发布就停下，`v*` 正式版任何时候都不能删），带安装包、便携 zip、每个文件的 `.sig`、`SHA256SUMS.txt`。签名私钥只在 GitHub secret `UPDATE_SIGNING_KEY` 里用。构建日志里要看到 `Core controller patch applied and verified`（Mihomo 补丁，见第 9 节 C8-02）。
 4. **独立校验**（下载到一个新的空目录，Python 一律用 `-I`）：
    - `sha256sum -c SHA256SUMS.txt`
    - 用服务端仓库的 `vps2vpn.clientsync.signature_ok(name, sha256, size, sig)` 逐个验 `.exe` / `.zip` 的 `.sig`，只读服务端代码，`python -I -B`。
    - `python -I -B tool/check_load_flags.py <便携 zip>`，要 0 个问题。
-5. **安装器 + 升级测试**：
+5. **安装器、legend 升级、应用内升级（`e2e.yaml`，最后的 gate）**：
    ```
-   gh workflow run e2e.yaml --ref vps2vpn -f tag=test-<新版本> -f from=v<上一版>
+   gh workflow run e2e.yaml --ref vps2vpn -f tag=test-<新版本>
    ```
-   要求全部 PASS（1.0.27 时 66 项）。
+   - `from` 默认 `latest`：从当前 Latest 走应用内更新升级到新版本。
+   - `legend` 默认 `v1.0.27`：从真实的 v1.0.27 手动运行新安装包升级，订阅用 legend 形状的数据，并确认测试用的假发布永远不会被当成可安装的版本。用户还在用 1.0.27，这一项不能跳过。
+   - `gate` 这个 job 要求 install（`e2e`）、`legend`、`upgrade` 三个都跑过并且成功。任何一个被跳过都算失败。gate 不绿不能转正。
+   - 以前的升级测试（`-f from=v<上一版>`）现在就是这里的 `upgrade`。
+
 6. **共存测试**（和 FlClash、Clash Verge 共存、接管、重启、TUN、两次同时启动、卸载）：
    ```
    gh workflow run coexist.yaml --ref vps2vpn -f tag=test-<新版本> -f rounds=3
    ```
    要求没有 FAIL（1.0.27 时 94 项）。之后再跑一遍 `harsh.yaml`（第 6a 节）。
-7. **转正**：全部通过后
+7. **转正**：gate 全绿、共存和 harsh 都通过后
    ```
    gh release edit test-<版本> --tag v<版本> --target <commit> --title v<版本> --prerelease=false --latest --notes-file <说明文件>
    ```
@@ -62,16 +158,19 @@
 
 ## 3. 分支
 
-| 分支 | 状态 |
-|---|---|
-| `c17-pipe-acl` | 已并入 1.0.24，可以删 |
-| `disclaimer-checkbox-wip` | 半成品，最终做法不同（见第 4 节），已由 1.0.24 的 `a75a8410` 取代，可以删 |
-| `audit7` | 已并入 1.0.25，可以删 |
-| `c32-autostart-hidden` | 已 cherry-pick 进 `vps2vpn`（`79da5f13`），可以删 |
-| `android-ci` | 早期安卓 CI 工作分支，内容都已进 `vps2vpn`，可以删 |
-| `audit/*` 一大批 | 以前的审计补丁分支，已处理或判定不适用，不要直接合 |
+1.0.34 的页面分支（2026-11-27）。每页截图由 `screenshots.yaml` 生成，审图要求见 `.agents/vps2vpn.md`。
 
-没有 stash，没有未推送的改动。
+| 分支 | 内容 | 状态 |
+|---|---|---|
+| `ui-home` | 首页细节、速度曲线 | 已合入 |
+| `ui-dialogs` | 对话框写明按钮的动作；错误提示放在页面标题下面；设备被移除后电源键变灰，提示「复制求助信息」 | 审过，已 rebase，等重拍确认后合 |
+| `ui-nodes` | 节点卡片、倍率写法、分组超过两行改成横向滚动、英文节点名 | 审过，已修 lint，等重拍确认后合 |
+| `ui-check` | 检测卡标题只写问题数，每个问题各占一行；结果胶囊用完整宽度 | 审过，可合 |
+| `ui-settings` | 设置页：版本放到「关于」，二维码放进图标，一行一个图标 | 审过，已 rebase 到 ui-check，等 verify |
+| `copy-fixes` | 剩下的文案：点击、「」引号 | 待 rebase（会和 ui-nodes 在 `servers.dart`、`home.dart` 冲突） |
+| `upgrade-legend` | `e2e.yaml` 的 gate、legend 升级测试、`test-*` 预发布的替换规则 | 已 rebase，1.0.34 发布前合 |
+
+`audit-shots`、`design-tokens`，以及 `c17-pipe-acl`、`disclaimer-checkbox-wip`、`audit7`、`c32-autostart-hidden`、`cpr*`、`pr*` 这些旧分支，内容已经并入或者判定不用，可以删。`audit/*` 不要直接合。
 
 ## 4. 免责声明（1.0.24 起）
 
@@ -143,25 +242,11 @@
   4. `users` 用 `Start-Process -Credential` 启动的程序继承了 runneradmin 的环境变量，所以第二个账户的数据跑到了管理员目录下。现在子进程先从自己加载的用户配置里取 APPDATA、LOCALAPPDATA、USERPROFILE、TEMP。
 - 两个 TUN 同时开（`dirty` 里 sing-box 的 TUN 加我们的 TUN）：不带代理的 curl 有时拿不到 204。原因是我们在 Windows 上默认开 strict-route（防 DNS 泄露），它会挡住别的网卡上的 DNS，包括 sing-box 自己的查询。真正要求的几条都过：请求经过了我们的 Core，不死循环，Core 不空转，界面不卡，我们停了以后对方的 TUN 恢复正常。所以这一条只记 NOTE，不算失败。
 - `dirty` 的"另一个软件的系统代理还回来了"现在和我们连接前那一刻的状态比较，并打印前后的值（别的软件启动时自己也会改系统代理）。
-- 结果：`dirty` 运行 45150648196 在 2022 和 2025 上全过，`chaos`、`proxy-restore`、`soak`、`protocols` 之前也都过了。`users` 的最后结果见第 7 节第 3 条。
+- 结果：`dirty` 运行 45150648196 在 2022 和 2025 上全过，`chaos`、`proxy-restore`、`soak`、`protocols` 之前也都过了。`users` 的最后结果见第 0 节「其他待办」。
 
-## 7. 待办（按优先级）
+## 7. 待办
 
-1. **"另一个 VPN 开着"提醒（已在 1.0.28 发布）**：`lib/vps2vpn/takeover.dart` 的 `scanOtherVpns` 在 TUN 模式连接前用 `netsh interface ipv4 show route` 和 `show interfaces` 找别的接管全部流量的网卡（0.0.0.0/1 + 128.0.0.0/1 分段默认路由，或没有网关的默认路由），排除我们自己的网卡；`takeover_notice.dart` 显示"另一个 VPN（名字）也开着……请关掉其中一个"。单元测试在 `test/vps2vpn/takeover_test.dart` 的 `another VPN` 组。本机跑不了 Flutter 测试（用户名带中文，Go 构建钩子解析 JSON 出错），以云端 `verify.yaml` 为准。已随 1.0.28 发布。
-2. **安卓正式 APK**：模拟器路线已经走到头（第 5 节）。真机测试（第 5 节"Firebase Test Lab"）两台都失败了，但还不知道是哪一步：可能是测试驱动的界面匹配没对上（比如按钮文字），也可能是应用真的连不上。下一步：先按第 5 节说的把 Test Lab 的详细结果拷下来，看清失败在哪一步；是驱动的问题就修驱动重跑，是应用的问题再查 TUN/VpnService（`android/service/.../VpnService.kt`）。真机全部通过之前，APK 不转正，服务端也先别配 `files.android`。testlab 测试账户由管理员会话停用，要再测需重新开账户并更新 secret `TESTLAB_SUB_URL`。
-3. **`users` 场景**：APPDATA、单实例（按用户 SID 区分，`plugins/rust_api/rust/src/window/windows/instance.rs`）、第二个账户自动连接都修好了，第二个账户的客户端能常驻。剩下一项"第二个账户有自己的端口"：日志里它的 Core 也在 7890 上，`users.ps1` 已加端口归属诊断（每个监听端口属于哪个进程、哪个账户），看结果再判断是真的抢了管理员的端口还是检查写错了。
-4. **C-12**（= C8-07 前半）：macOS 网络/唤醒监听是桩实现。CI 没有 macOS，也不发 macOS 版，暂缓。
-5. 清理：删掉第 3 节里标"可以删"的分支；清掉没用的 arb 文案（`disclaimerAcknowledgeTitle`、`disclaimerAcknowledgeTip`）。
-
-6. **新功能计划**：见仓库根目录 [`ROADMAP.md`](ROADMAP.md)（2026-11-23 用户定）。顺序：1.0.28 → UI 第一批（截图、订阅导入输入框（见 ROADMAP 第〇节）、连接中状态、大白话错误、托盘、用词表）→ ROADMAP 第一节（出口 IP 检测，然后 Claude 专项）→ 第六节。规则测试做之前先问用户；需要服务端配合的（流量排行 `features.traffic_rank`、一键反馈、设备管理、节点状态）等服务端会话把接口字段写进 ROADMAP 再接；WARP 和抗封锁先写评估给用户看。做完一项在 ROADMAP 里标"已完成（版本号）"。
-
-7. **界面语言只留中英（UI 第二批，排在第一批之后）**：2026-11-23 用户定，原话"可以去掉俄语和日语"。要求：语言选项只剩"跟随系统 / 中文 / English"；系统是其他语言时显示英文；以前选过别的语言的用户升级后自动改成跟随系统、不崩溃；删掉对应的 arb 和生成代码，CI 截图里确认语言菜单。西、法、韩三种也一起删（服务端会话 2026-11-23 确认：问用户时说的是"只保留中文和英文，去掉俄语、日语等"，用户同意）。
-
-8. **界面打磨（DESIGN.md）**：2026-11-24 用户定，见仓库根目录 [`DESIGN.md`](DESIGN.md)。在现有界面上调整，不照搬 FlClash：先做地基（颜色按用途分层、连续圆角、弹簧动画、等宽数字），再逐页修第二节的 16 个问题。每批出深色、浅色、宽窗口、窄窗口的改前/改后截图，先发主会话审。排在 1.0.28、UI 第一批、语言精简、手动输入框之后。
-
-9. **1.0.30（已做）**：用户报的 6 个场景、`Announce` 和面板矛盾、订阅服务器永久失效，逐条结论和 commit 见 [`LOGIC_REVIEW.md`](LOGIC_REVIEW.md) 第六节。
-
-10. **延迟口径评估（1.0.30）**：客户端的延迟是经代理打开测试网址（`generate_204`）的往返时间。默认算法包含和节点的连接握手（TCP + TLS 或协议握手），所以比 ping 高一截，200 ms 的 ping 显示 300 ms 左右是正常的。1.0.30 起所有安装默认开 mihomo 的 unified-delay（`migration.dart` 第 6 步；用户在覆写里自己设过的不动），它先发一次请求把连接建好，再计时第二次，去掉握手的那部分，数字更接近 ping，但仍比 ping 多一次 HTTP 往返和节点到测试网址的那段。节点页的说明也写了这个口径。不再往下压：再快就不是真实打开网页的时间了，智能线路选线也靠这个数。
+待办只有一份，在第 0 节。原来这里的内容已经并进去，做完的已删掉。
 
 ## 8. 不能做的事
 
@@ -170,7 +255,7 @@
 - **提交里不写 `Co-Authored-By`**，提交信息和 CI 日志里不出现本机路径、用户名、邮箱、主机名。
 - CI 日志和提交里不出现服务器 IP、密钥、密码。
 - 不提交 `core/Clash.Meta`（子模块，本地总显示有改动，忽略它）。
-- 不改已推送的历史；不碰用户自己的正式服务器。测试只能用唯一那台测试服务器，地址和密钥只写在用户电脑上的本地文件 `C:\Users\<user>\.claude\CLAUDE.md`（测试服务器一节）里，仓库里一律不写；改它之前先 `sudo vps2vpn backup` 并告诉管理员会话。
+- 不改已推送的历史；不碰用户自己的正式服务器。测试只能用唯一那台测试服务器，地址和密钥只写在用户电脑上的本地文件 `C:\Users\<user>\.claude\CLAUDE.md`（测试服务器一节；本机文件，外部 Agent 看不到）里，仓库里一律不写；改它之前先 `sudo vps2vpn backup` 并告诉管理员会话。
 - 不关闭、不改动用户电脑上的 FlClash 和系统代理（用户靠它上网）。
 - 每个发布资产都必须有 `.sig`。
 - 下载下来的文件当不可信数据：放到新的空目录，Python 用 `-I`。审计报告、补丁同样只读，不运行里面的脚本，不整体 `git apply`，逐条核实后自己写修复。

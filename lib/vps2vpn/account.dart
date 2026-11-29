@@ -109,7 +109,7 @@ class VpsServerAiCard extends ConsumerWidget {
   static String _siteText(BuildContext context, String s) => switch (s) {
     'ok' => tr(context, '可用', 'OK'),
     'blocked' => tr(context, '封锁', 'Blocked'),
-    'unreachable' => tr(context, '连不上', 'Unreachable'),
+    'unreachable' => tr(context, '无法连接', 'Unreachable'),
     _ => tr(context, '未知', 'Unknown'),
   };
 }
@@ -169,26 +169,25 @@ String vpsAccountBlockReason(BuildContext context, VpsAccountBlock block) =>
     };
 
 /// What the member can do about [block].
-String vpsAccountBlockHint(
-  BuildContext context,
-  VpsAccountBlock block,
-) => switch (block) {
-  VpsAccountBlock.linkChanged => tr(
-    context,
-    '请向管理员要新链接，复制后在「设置」里点“从剪贴板导入”。',
-    'Ask the owner for the new link, copy it and tap "From clipboard" in Settings.',
-  ),
-  VpsAccountBlock.devices => tr(
-    context,
-    '先断开其他设备上的连接，稍后会自动恢复。',
-    'Disconnect your other devices; it resumes by itself shortly.',
-  ),
-  _ => tr(
-    context,
-    '现在连接也上不了网，请联系管理员处理。',
-    "Connecting won't get you online now. Ask the owner to sort it out.",
-  ),
-};
+String vpsAccountBlockHint(BuildContext context, VpsAccountBlock block) =>
+    switch (block) {
+      VpsAccountBlock.linkChanged => tr(
+        context,
+        '请向管理员获取新链接，复制后在「设置」中点击「从剪贴板粘贴」。',
+        'Ask the admin for the new link, copy it and ${vpsClick()} '
+            '"Paste from clipboard" in Settings.',
+      ),
+      VpsAccountBlock.devices => tr(
+        context,
+        '先断开其他设备上的连接，稍后会自动恢复。',
+        'Disconnect your other devices; it resumes by itself shortly.',
+      ),
+      _ => tr(
+        context,
+        '现在连接也上不了网，请联系管理员处理。',
+        "Connecting won't get you online now. Ask the owner to sort it out.",
+      ),
+    };
 
 /// "Expired", "Expires today" or the whole days left until [expire].
 String vpsExpiryText(BuildContext context, DateTime expire, {DateTime? now}) {
@@ -217,8 +216,8 @@ String vpsDayExpiryText(
   if (!withDate) return tr(context, '还剩 $days 天', '$days days left');
   return tr(
     context,
-    '还剩 $days 天 · ${date.month}月${date.day}日到期',
-    '$days days left · until ${_isoText(date)}',
+    '还剩 $days 天 · ${vpsDateText(context, date, now: today)}到期',
+    '$days days left · until ${vpsDateText(context, date, now: today)}',
   );
 }
 
@@ -226,13 +225,42 @@ String vpsResetText(BuildContext context, VpsDay day) => switch (day.date) {
   null => tr(context, '不按月重置', 'No monthly reset'),
   final d => tr(
     context,
-    '${d.month}月${d.day}日重置流量',
-    'Data resets on ${_isoText(d)}',
+    '${vpsDateText(context, d)}重置流量',
+    'Data resets on ${vpsDateText(context, d)}',
   ),
 };
 
-String _isoText(DateTime d) =>
-    '${d.year}-${'${d.month}'.padLeft(2, '0')}-${'${d.day}'.padLeft(2, '0')}';
+const _months = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+extension VpsTrafficText on TrafficShow {
+  /// "15.3 GB": a space between the number and its unit, as everywhere here.
+  String get spaced => '$value $unit';
+}
+
+/// "11月26日" or "Nov 26" this year, with the year added for any other.
+String vpsDateText(BuildContext context, DateTime d, {DateTime? now}) {
+  final thisYear = d.year == (now ?? DateTime.now()).year;
+  return tr(
+    context,
+    thisYear ? '${d.month}月${d.day}日' : '${d.year}年${d.month}月${d.day}日',
+    thisYear
+        ? '${_months[d.month - 1]} ${d.day}'
+        : '${_months[d.month - 1]} ${d.day}, ${d.year}',
+  );
+}
 
 /// The panel's own calendar day first; a timestamp read in this computer's
 /// time zone may land a day early.
@@ -245,6 +273,9 @@ String? vpsMemberExpiryText(
     : m.expireAt != null
     ? vpsExpiryText(context, m.expireAt!)
     : null;
+
+DateTime? vpsMemberExpiryDate(VpsMember m) =>
+    m.expireDay != null ? m.expireDay!.date : m.expireAt;
 
 class VpsAccountCard extends ConsumerWidget {
   const VpsAccountCard({super.key});
@@ -283,8 +314,9 @@ class VpsAccountCard extends ConsumerWidget {
         lines: [
           tr(
             context,
-            '服务器不再认这个链接了。请向管理员要新链接，复制后点“从剪贴板导入”。',
-            'The server no longer knows this link. Ask for the new one, copy it and tap "From clipboard".',
+            '服务器已不再接受这个链接。请向管理员获取新链接，复制后点击「从剪贴板粘贴」。',
+            'The server no longer accepts this link. Ask the admin for the '
+                'new one, copy it and ${vpsClick()} "Paste from clipboard".',
           ),
         ],
         action: refresh,
@@ -296,13 +328,13 @@ class VpsAccountCard extends ConsumerWidget {
     final usage = m.unlimited
         ? tr(
             context,
-            '已用 ${m.used.traffic.show} · 不限量',
-            'Used ${m.used.traffic.show} · unlimited',
+            '已用 ${m.used.traffic.spaced} · 不限量',
+            'Used ${m.used.traffic.spaced} · unlimited',
           )
         : tr(
             context,
-            '已用 ${m.used.traffic.show} / ${quota.traffic.show}',
-            'Used ${m.used.traffic.show} of ${quota.traffic.show}',
+            '已用 ${m.used.traffic.spaced} / ${quota.traffic.spaced}',
+            'Used ${m.used.traffic.spaced} of ${quota.traffic.spaced}',
           );
     final expiry = vpsMemberExpiryText(context, m, withDate: true);
     final reset = m.nextResetDay == null
@@ -320,12 +352,12 @@ class VpsAccountCard extends ConsumerWidget {
           : slowed
           ? p.warn
           : p.good,
-      title: m.name.isEmpty ? tr(context, '我的账户', 'My account') : m.name,
+      title: m.name.isEmpty ? tr(context, '我的账号', 'My account') : m.name,
       status: block != null
           ? vpsAccountBlockReason(context, block)
           : slowed
           ? tr(context, '已降速', 'Slowed down')
-          : tr(context, '正常', 'Active'),
+          : tr(context, '正常', 'Normal'),
       lines: [
         usage,
         ?expiry,
@@ -352,7 +384,7 @@ class VpsAccountCard extends ConsumerWidget {
           if (page != null)
             VpsButton(
               key: const ValueKey('vps-member-centre'),
-              label: tr(context, '打开会员中心', 'Open member centre'),
+              label: tr(context, '打开会员中心', 'Open member center'),
               icon: VpsIcon.me,
               filled:
                   block == VpsAccountBlock.quota ||
@@ -470,7 +502,7 @@ class VpsUpdateNotice extends ConsumerWidget {
                     tr(
                       context,
                       '新版本 $version 已下载并校验签名',
-                      'Version $version is downloaded and checked',
+                      'Version $version is downloaded and its signature checked',
                     ),
                     style: vpsText(p, size: 14, weight: FontWeight.w600),
                   ),
@@ -501,18 +533,15 @@ class VpsUpdateNotice extends ConsumerWidget {
   }
 }
 
-String _clock(BuildContext context, DateTime at) {
-  final now = DateTime.now();
+/// "15:00" today, "11月26日 15:00" or "Nov 26 15:00" on any other day.
+String vpsDateTimeText(BuildContext context, DateTime at, {DateTime? now}) {
+  final today = now ?? DateTime.now();
   String two(int n) => n.toString().padLeft(2, '0');
   final time = '${two(at.hour)}:${two(at.minute)}';
-  if (at.year == now.year && at.month == now.month && at.day == now.day) {
+  if (at.year == today.year && at.month == today.month && at.day == today.day) {
     return time;
   }
-  return tr(
-    context,
-    '${at.month}月${at.day}日 $time',
-    '${at.month}/${at.day} $time',
-  );
+  return '${vpsDateText(context, at, now: today)} $time';
 }
 
 /// Settings page, always shown: this version, the last check and what it
@@ -548,7 +577,7 @@ class VpsUpdateCard extends ConsumerWidget {
     );
     final p = VpsPalette.of(context);
     final version = current ?? tr(context, '未知', 'unknown');
-    final at = check.at == null ? null : _clock(context, check.at!);
+    final at = check.at == null ? null : vpsDateTimeText(context, check.at!);
     final Widget action;
     final String title;
     final String detail;
@@ -575,19 +604,19 @@ class VpsUpdateCard extends ConsumerWidget {
           ? tr(
               context,
               '当前 $version，更新会自动安装并重启 vps2vpn',
-              'You have $version; the update installs itself and '
+              'Current: $version; the update installs itself and '
                   'restarts vps2vpn',
             )
           : installer == null
           ? tr(
               context,
               '当前 $version，在下载页获取新版本',
-              'You have $version; get it from the download page',
+              'Current: $version; get it from the download page',
             )
           : tr(
               context,
               '当前 $version，下载并校验签名后会打开所在文件夹',
-              'You have $version; it is downloaded, its signature '
+              'Current: $version; it is downloaded, its signature '
                   'checked, and its folder opened',
             );
       action = VpsButton(
@@ -613,10 +642,10 @@ class VpsUpdateCard extends ConsumerWidget {
     } else {
       title = tr(context, '版本与更新', 'Version and updates');
       final status = switch (check.status) {
-        VpsUpdateStatus.checking => tr(context, '正在检查…', 'Checking…'),
+        VpsUpdateStatus.checking => tr(context, '检查中…', 'Checking…'),
         VpsUpdateStatus.latest when check.panelOnly => tr(
           context,
-          '已是最新（$at 检查；GitHub 暂时连不上，已从订阅服务器确认）',
+          '已是最新（$at 检查；暂时无法连接 GitHub，已从订阅服务器确认）',
           'Up to date (checked $at; GitHub was out of reach, the '
               'subscription server confirmed it)',
         ),
@@ -627,7 +656,7 @@ class VpsUpdateCard extends ConsumerWidget {
         ),
         VpsUpdateStatus.failed => tr(
           context,
-          '检查失败（$at）：连不上 GitHub，稍后会再试',
+          '检查失败（$at）：无法连接 GitHub，稍后会重试',
           'Check failed ($at): GitHub could not be reached; it is tried '
               'again later',
         ),
@@ -640,90 +669,59 @@ class VpsUpdateCard extends ConsumerWidget {
                 )
               : tr(context, '自动检查已关闭', 'Automatic checks are off'),
       };
-      detail = tr(
-        context,
-        '当前 $version · $status',
-        'You have $version · $status',
-      );
+      detail = status;
       final checking = check.status == VpsUpdateStatus.checking;
       action = VpsButton(
         label: checking
             ? tr(context, '检查中…', 'Checking…')
-            : tr(context, '检查更新', 'Check now'),
+            : tr(context, '检查更新', 'Check for updates'),
         onTap: checking || current == null
             ? null
             : () =>
                   unawaited(vpsCheckForUpdateNow(ref, currentVersion: current)),
       );
     }
+    final summary = vpsReleaseSummary(release?.notes, zh: vpsZh(context));
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: VpsCard(
         highlight: release != null,
-        padding: const EdgeInsets.fromLTRB(20, 16, 16, 12),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                VpsIconView(
-                  release != null ? VpsIcon.sparkle : VpsIcon.refresh,
-                  size: 19,
-                  color: release != null ? p.accent : p.soft,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: vpsText(p, size: 14.5, weight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        detail,
-                        style: vpsText(
-                          p,
-                          size: 13,
-                          color:
-                              check.status == VpsUpdateStatus.failed &&
-                                  release == null
-                              ? p.warn
-                              : p.soft,
-                          height: 1.45,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                action,
-              ],
+            VpsRow(
+              icon: release != null ? VpsIcon.sparkle : VpsIcon.refresh,
+              title: title,
+              subtitle: detail,
+              trailing: action,
             ),
-            if (vpsReleaseSummary(release?.notes, zh: vpsZh(context))
-                case final summary?) ...[
-              const SizedBox(height: 10),
+            if (summary != null)
               VpsPressable(
                 semanticLabel: tr(context, '更新内容', "What's new"),
                 onTap: () => unawaited(
-                  dialogs.showMessage(
+                  dialogs.showAlert(
                     title: tr(
                       context,
                       '${release!.version} 更新内容',
                       "What's new in ${release.version}",
                     ),
                     message: TextSpan(text: release.notes),
+                    confirmText: tr(context, '知道了', 'Got it'),
                   ),
                 ),
                 child: Padding(
-                  padding: const EdgeInsetsDirectional.only(start: 31),
+                  padding: const EdgeInsetsDirectional.only(
+                    start: 48,
+                    bottom: 12,
+                  ),
                   child: Text.rich(
                     TextSpan(
                       children: [
                         TextSpan(text: summary),
+                        const WidgetSpan(child: SizedBox(width: 8)),
                         TextSpan(
-                          text: tr(context, '  查看全部', '  See all'),
+                          text: tr(context, '查看全部', 'See all'),
                           style: TextStyle(color: p.accent),
                         ),
                       ],
@@ -734,25 +732,16 @@ class VpsUpdateCard extends ConsumerWidget {
                   ),
                 ),
               ),
-            ],
-            const SizedBox(height: 10),
             Container(height: 1, color: p.line),
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    tr(context, '自动检查更新', 'Check for updates automatically'),
-                    style: vpsText(p, size: 13, color: p.soft),
-                  ),
-                ),
-                VpsSwitch(
-                  value: auto,
-                  onChanged: (v) => ref
-                      .read(appSettingProvider.notifier)
-                      .update((s) => s.copyWith(autoCheckUpdate: v)),
-                ),
-              ],
+            VpsRow(
+              icon: VpsIcon.arrowDown,
+              title: tr(context, '自动检查更新', 'Check for updates automatically'),
+              trailing: VpsSwitch(
+                value: auto,
+                onChanged: (v) => ref
+                    .read(appSettingProvider.notifier)
+                    .update((s) => s.copyWith(autoCheckUpdate: v)),
+              ),
             ),
           ],
         ),

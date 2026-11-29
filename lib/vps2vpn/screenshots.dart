@@ -3,16 +3,25 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:fl_clash/common/constant.dart' show defaultPrimaryColor;
+import 'package:fl_clash/common/app_localizations.dart'
+    show currentAppLocalizations, userFacingErrorMessage;
+import 'package:fl_clash/common/constant.dart'
+    show defaultPrimaryColor, trafficSampleLength;
 import 'package:fl_clash/common/dialog.dart' show dialogs;
+import 'package:fl_clash/common/fixed.dart' show FixedList;
+import 'package:fl_clash/models/models.dart' show SubscriptionInfo, Traffic;
 import 'package:prism_ui/banner.dart' show BannerLevel;
 import 'package:prism_ui/navigator.dart' show rootNavigatorKey;
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/vps2vpn/devices.dart';
 import 'package:fl_clash/vps2vpn/feedback.dart';
+import 'package:fl_clash/vps2vpn/home.dart' show mainGroup;
 import 'package:fl_clash/vps2vpn/mine.dart' show vpsThemeColors;
+import 'package:fl_clash/vps2vpn/notice.dart' show vpsPageError;
 import 'package:fl_clash/vps2vpn/panel.dart';
 import 'package:fl_clash/vps2vpn/shell.dart';
+import 'package:fl_clash/vps2vpn/takeover.dart'
+    show VpsTakeoverReport, vpsTakeoverReport;
 import 'package:fl_clash/vps2vpn/takeover_notice.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -24,7 +33,8 @@ import 'package:rust_api/window.dart';
 /// Test hook for CI: with VPS2VPN_SHOT_DIR set, vps2vpn photographs every page
 /// in each theme, language and window size into that folder, before and after
 /// connecting, then quits. VPS2VPN_SHOT_SUB (loopback only) is the
-/// subscription it imports after the empty first screen.
+/// subscription it imports after the empty first screen; legend.yaml beside
+/// it is a third-party panel's, shot last.
 final String? _shotDir = Platform.environment['VPS2VPN_SHOT_DIR'];
 
 final _boundary = GlobalKey();
@@ -61,6 +71,7 @@ class _ShotRun {
   final ProviderContainer container;
   final Directory dir;
   final _log = StringBuffer();
+  final _holds = <ProviderSubscription<Object?>>[];
 
   Future<void> run() async {
     try {
@@ -82,6 +93,7 @@ class _ShotRun {
 
       await _keyframes('connect');
       await _until(() => container.read(isStartProvider), 60);
+      _holdSpeed();
       await _settle(15000);
       await _breath();
       await _round('connected', tabs: _tabs.keys.toList());
@@ -105,12 +117,18 @@ class _ShotRun {
       container
           .read(themeSettingProvider.notifier)
           .update((s) => s.copyWith(primaryColor: defaultPrimaryColor));
+      if (sub != null) {
+        await _legend(sub.replaceFirst('sub.yaml', 'legend.yaml'));
+      }
 
+      _releaseSpeed();
       await _keyframes('disconnect');
       await _until(() => !container.read(isStartProvider), 30);
+      await _banners();
     } catch (e, s) {
       _log.writeln('failed: $e\n$s');
     } finally {
+      _releaseSpeed();
       await File(join(dir.path, 'shots.log')).writeAsString(_log.toString());
       await container.read(systemActionProvider.notifier).handleExit(false);
     }
@@ -228,6 +246,21 @@ class _ShotRun {
     }
   }
 
+  BuildContext? _find(String type) {
+    BuildContext? found;
+    void visit(Element e) {
+      if (found != null) return;
+      if (e.widget.runtimeType.toString() == type) {
+        found = e;
+        return;
+      }
+      e.visitChildren(visit);
+    }
+
+    _boundary.currentContext?.visitChildElements(visit);
+    return found;
+  }
+
   ScrollableState? _scroller() {
     ScrollableState? best;
     void visit(Element e) {
@@ -291,33 +324,206 @@ class _ShotRun {
         await shot('feedback', vpsShowFeedback);
         await close();
         await shot('devices', vpsShowDevices);
-        await shot('kick', () => vpsAskKick(here()));
         await close();
+        final now = DateTime.now();
+        await shot(
+          'devices-loaded',
+          () => vpsShowDevices(
+            sample: (
+              outcome: VpsDeviceOutcome.ok,
+              onlineIps: 2,
+              maxIps: 3,
+              devices: [
+                VpsDevice(
+                  id: '0f3c9a1e',
+                  name: 'DESKTOP-SHOTS',
+                  platform: 'windows',
+                  version: '1.0.34',
+                  lastSeen: now,
+                  ip: '203.0.113.24',
+                  thisDevice: true,
+                ),
+                VpsDevice(
+                  id: '7b21d4c8',
+                  name: 'Pixel 8',
+                  platform: 'android',
+                  version: '1.0.33',
+                  lastSeen: now.subtract(const Duration(minutes: 12)),
+                  ip: '198.51.100.7',
+                ),
+                VpsDevice(
+                  id: 'c94e0b37',
+                  name: 'MacBook Air',
+                  platform: 'macos',
+                  lastSeen: now.subtract(const Duration(days: 9)),
+                  revoked: true,
+                ),
+              ],
+            ),
+          ),
+        );
+        await close();
+        await shot('kick', () => vpsShowDevices(confirmKick: true));
         await close();
         await shot('remove-subscription', () => vpsAskRemoveProfile(here()));
         await close();
         await shot(
           'whats-new',
-          () => dialogs.showMessage(
+          () => dialogs.showAlert(
             title: '1.0.33 更新内容',
             message: const TextSpan(
               text: '首页标题在智能线路切换时不再来回跳；导航栏、标题栏和侧边栏的细节修整。',
             ),
+            confirmText: '知道了',
           ),
         );
         await close();
-        dialogs.showBanner(
-          '订阅内容读不懂，可能链接不完整或服务器返回了错误页面。请向管理员确认链接。',
-          level: BannerLevel.error,
-        );
-        await _settle(1200);
-        await _shoot('audit-banner-error-$tag');
-        dialogs.showBanner(vpsRemovedText(here()));
-        await _settle(1200);
-        await _shoot('audit-banner-removed-$tag');
-        await _settle(6000);
       }
     }
+  }
+
+  /// Shot disconnected, as both leave the app.
+  Future<void> _banners() async {
+    final id = container.read(currentProfileProvider)?.id;
+    for (final size in const ['default', 'wide']) {
+      await desktopWindow.setSize(_sizes[size]!);
+      for (final theme in const [ThemeMode.light, ThemeMode.dark]) {
+        _theme(theme);
+        for (final locale in const ['zh', 'en']) {
+          _locale(locale);
+          vpsTab.value = vpsTabHome;
+          await _settle(1200);
+          final tag = '$size-${theme.name}-$locale';
+          dialogs.showBanner(
+            userFacingErrorMessage(
+              Exception('yaml: unmarshal errors'),
+              currentAppLocalizations,
+            ),
+            level: BannerLevel.error,
+          );
+          await _settle(1200);
+          await _shoot('audit-banner-error-$tag');
+          vpsPageError.value = null;
+          if (id == null) continue;
+          container.read(vpsRemovedProvider.notifier).mark(id, true);
+          await _settle(1200);
+          await _shoot('audit-banner-removed-$tag');
+          container.read(vpsRemovedProvider.notifier).mark(id, false);
+        }
+      }
+    }
+  }
+
+  /// Terabytes left, most of a year to go, a 5x node picked by hand.
+  Future<void> _legend(String link) async {
+    final before = container.read(profilesProvider).length;
+    await container
+        .read(profilesActionProvider.notifier)
+        .addProfileFromLink(link);
+    await _until(() => container.read(profilesProvider).length > before, 60);
+    final profile = container.read(currentProfileProvider);
+    if (profile == null) return;
+    const tb = 1024 * 1024 * 1024 * 1024;
+    final expire = DateTime.now().add(const Duration(days: 328));
+    container
+        .read(profilesActionProvider.notifier)
+        .putProfile(
+          profile.copyWith(
+            subscriptionInfo: SubscriptionInfo(
+              upload: (0.4 * tb).round(),
+              download: (8.7 * tb).round(),
+              total: 100 * tb,
+              expire: expire.millisecondsSinceEpoch ~/ 1000,
+            ),
+          ),
+          select: true,
+        );
+    await _settle(15000);
+    final main = mainGroup(container.read(currentGroupsStateProvider).value);
+    const dear = 'us 洛杉矶 · 5.0x';
+    if (main != null && main.all.any((p) => p.name == dear)) {
+      await container
+          .read(proxiesActionProvider.notifier)
+          .changeProxy(groupName: main.name, proxyName: dear);
+    }
+    vpsTakeoverReport.value = const VpsTakeoverReport(closed: ['FlClash']);
+    await _settle(8000);
+    await _round(
+      'legend',
+      tabs: _tabs.keys.toList(),
+      sizes: const ['wide', 'default'],
+    );
+    // The default window shows the tiles only once scrolled to them.
+    await desktopWindow.setSize(_sizes['default']!);
+    vpsTab.value = vpsTabHome;
+    for (final theme in const [ThemeMode.light, ThemeMode.dark]) {
+      _theme(theme);
+      for (final locale in const ['zh', 'en']) {
+        _locale(locale);
+        await _settle(1200);
+        final tiles = _find('_Stats');
+        if (tiles != null && tiles.mounted) {
+          await Scrollable.ensureVisible(tiles, alignment: 0.3);
+        }
+        await _settle(500);
+        await _shoot('legend-home-default-${theme.name}-$locale-tiles');
+        _scroller()?.position.jumpTo(0);
+      }
+    }
+  }
+
+  /// CI idles at 0 B/s: a still minute of browsing, about 14.7 KB/s.
+  void _holdSpeed() {
+    final rand = math.Random(7);
+    const bursts = {
+      14: 1.5,
+      15: 2.6,
+      16: 1.7,
+      33: 1.9,
+      34: 1.4,
+      49: 1.4,
+      50: 2.3,
+      51: 2.9,
+      52: 1.8,
+      53: 1.3,
+    };
+    final samples = [
+      for (var i = 0; i < trafficSampleLength - 1; i++)
+        Traffic(
+          down: ((11 + rand.nextDouble() * 7) * 1024 * (bursts[i] ?? 1))
+              .round(),
+          up: ((1.2 + rand.nextDouble() * 1.2) * 1024).round(),
+        ),
+      const Traffic(down: 15053, up: 1946),
+    ];
+    const total = Traffic(down: 1288490189, up: 42991616);
+    final speed = container.read(trafficsProvider.notifier);
+    final sum = container.read(totalTrafficProvider.notifier);
+    void hold() =>
+        speed.value = FixedList(trafficSampleLength, list: [...samples]);
+    hold();
+    sum.value = total;
+    _holds
+      ..add(
+        container.listen<FixedList<Traffic>>(trafficsProvider, (_, next) {
+          final list = next.list;
+          if (list.length != samples.length || list.last != samples.last) {
+            hold();
+          }
+        }),
+      )
+      ..add(
+        container.listen<Traffic>(totalTrafficProvider, (_, next) {
+          if (next != total) sum.value = total;
+        }),
+      );
+  }
+
+  void _releaseSpeed() {
+    for (final hold in _holds) {
+      hold.close();
+    }
+    _holds.clear();
   }
 
   void _locale(String locale) => container

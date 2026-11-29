@@ -270,7 +270,7 @@ List<VpsFinding> vpsExitFindings(
         tr(context, 'IP 类型', 'IP type'),
         [
           type,
-          if (flagged) tr(context, '被标记为代理', 'flagged as a proxy'),
+          if (flagged) tr(context, '被标记为代理', 'proxy-flagged'),
           if (risky) tr(context, '有滥用记录', 'abuse on record'),
         ].join(tr(context, '，', ', ')),
         risky
@@ -302,17 +302,17 @@ List<VpsFinding> vpsExitFindings(
             ? tr(
                 context,
                 '直连出去了，没走节点',
-                'goes out directly, not through the node',
+                'Goes out directly, not through the node',
               )
             : v6 != null
             ? countryName(context, v6.countryCode)
             : local != null
             ? tr(
                 context,
-                '节点不走 IPv6，本机 IPv6 未外泄',
-                'node has no IPv6; yours stays home',
+                '节点不支持 IPv6，本机 IPv6 未外泄',
+                'The node has no IPv6; yours is not exposed',
               )
-            : tr(context, '本机没有 IPv6', 'no IPv6 here'),
+            : tr(context, '本机没有 IPv6', 'No IPv6 here'),
         leaks
             ? VpsFindingLevel.bad
             : elsewhere
@@ -386,17 +386,31 @@ List<VpsFinding> vpsExitFindings(
   return rows;
 }
 
+List<String> _problems(List<VpsFinding> rows) => [
+  for (final r in rows)
+    if (r.problem != null) r.problem!,
+];
+
+/// The card's heading: "一切正常" or "2 项有问题".
+String vpsExitHeading(BuildContext context, List<VpsFinding> rows) {
+  final count = _problems(rows).length;
+  if (count == 0) return tr(context, '一切正常', 'All good');
+  return tr(
+    context,
+    '$count 项有问题',
+    '$count ${count == 1 ? 'issue' : 'issues'}',
+  );
+}
+
 /// The verdict line: "一切正常" or "2 项有问题：…".
 String vpsExitVerdict(BuildContext context, List<VpsFinding> rows) {
-  final problems = [
-    for (final r in rows)
-      if (r.problem != null) r.problem!,
-  ];
+  final problems = _problems(rows);
   if (problems.isEmpty) return tr(context, '一切正常', 'All good');
   return tr(
     context,
     '${problems.length} 项有问题：${problems.join('；')}',
-    '${problems.length} to look at: ${problems.join('; ')}',
+    '${problems.length} ${problems.length == 1 ? 'issue' : 'issues'}: '
+        '${problems.join('; ')}',
   );
 }
 
@@ -475,8 +489,8 @@ class VpsFindingCard extends StatelessWidget {
                   active: !settled,
                   child: Text(
                     settled
-                        ? vpsExitVerdict(context, rows)
-                        : tr(context, '体检中…', 'Checking…'),
+                        ? vpsExitHeading(context, rows)
+                        : tr(context, '检测中…', 'Checking…'),
                     style: vpsText(
                       p,
                       size: 15,
@@ -494,7 +508,7 @@ class VpsFindingCard extends StatelessWidget {
               ),
               const SizedBox(width: 12),
               VpsButton(
-                label: tr(context, '复制结果', 'Copy'),
+                label: tr(context, '复制结果', 'Copy results'),
                 onTap: !settled
                     ? null
                     : () async {
@@ -510,6 +524,15 @@ class VpsFindingCard extends StatelessWidget {
               ),
             ],
           ),
+          if (settled)
+            for (final problem in _problems(rows))
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  '${problem[0].toUpperCase()}${problem.substring(1)}',
+                  style: vpsText(p, size: 13.5, color: p.soft, height: 1.45),
+                ),
+              ),
           const SizedBox(height: 8),
           for (final (i, r) in rows.indexed) ...[
             if (i > 0) Container(height: 1, color: p.line),
@@ -524,16 +547,14 @@ class VpsFindingCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 12),
-                  Flexible(
-                    child: VpsChip(
-                      label: r.value,
-                      color: switch (r.level) {
-                        VpsFindingLevel.good => p.good,
-                        VpsFindingLevel.warn => p.warn,
-                        VpsFindingLevel.bad => p.bad,
-                        VpsFindingLevel.none => p.soft,
-                      },
-                    ),
+                  VpsChip(
+                    label: r.value,
+                    color: switch (r.level) {
+                      VpsFindingLevel.good => p.good,
+                      VpsFindingLevel.warn => p.warn,
+                      VpsFindingLevel.bad => p.bad,
+                      VpsFindingLevel.none => p.soft,
+                    },
                   ),
                 ],
               ),

@@ -4,6 +4,7 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/window.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/vps2vpn/kit.dart';
+import 'package:fl_clash/vps2vpn/notice.dart';
 import 'package:fl_clash/vps2vpn/takeover.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,15 +22,15 @@ Future<VpsTakeoverAnswer?> vpsShowTakeoverAsk(List<String> names) async {
         final p = VpsPalette.of(context);
         final list = names.join(tr(context, '、', ', '));
         return AlertDialog(
-          title: tr(context, '先关闭其他代理软件？', 'Close the other proxy apps?'),
+          title: tr(context, '先退出其他代理软件？', 'Quit the other proxy apps first?'),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: Text(tr(context, '不关闭，直接连接', 'Connect without')),
+              child: Text(tr(context, '不退出，直接连接', 'Connect anyway')),
             ),
             TextButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: Text(tr(context, '关闭并连接', 'Close and connect')),
+              child: Text(tr(context, '退出并连接', 'Quit and connect')),
             ),
           ],
           child: Column(
@@ -39,34 +40,37 @@ Future<VpsTakeoverAnswer?> vpsShowTakeoverAsk(List<String> names) async {
               Text(
                 tr(
                   context,
-                  '$list 正在运行，它们会和 vps2vpn 抢系统代理和端口。关闭前请先保存它们里面没保存的设置。'
-                      '选"不关闭"也能连接，只是可能互相冲突。',
-                  '$list is running and will fight vps2vpn over the system '
-                      'proxy and ports. Save anything unsaved in it first. '
-                      'Connecting without closing works too, but they may '
-                      'get in each other\'s way.',
+                  '$list 正在运行，会和 vps2vpn 争用系统代理和端口。退出前请先保存它们中未保存的设置。'
+                      '选择「不退出」也能连接，但可能互相冲突。',
+                  '$list is running and will compete with vps2vpn for the '
+                      'system proxy and ports. Save anything unsaved in it '
+                      'first. "Connect anyway" works too, but they may get '
+                      'in each other\'s way.',
                 ),
-                style: vpsText(p, size: 13.5, height: 1.5),
+                style: vpsText(p, size: 13.5, color: p.soft, height: 1.5),
               ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Checkbox(
-                    value: remember,
-                    onChanged: (v) => setState(() => remember = v ?? false),
-                  ),
-                  Expanded(
-                    child: Text(
-                      tr(
-                        context,
-                        '记住我的选择（可在"设置"里的"连接时自动接管"改）',
-                        'Remember my choice (change it under Take over on '
-                            'Connect in Settings)',
-                      ),
-                      style: vpsText(p, size: 12.5, color: p.soft),
+              const SizedBox(height: 4),
+              // The box sits 15 dp inside its 48 dp target.
+              Transform.translate(
+                offset: const Offset(-15, 0),
+                child: Row(
+                  children: [
+                    Checkbox(
+                      value: remember,
+                      onChanged: (v) => setState(() => remember = v ?? false),
                     ),
-                  ),
-                ],
+                    Expanded(
+                      child: Text(
+                        tr(
+                          context,
+                          '记住我的选择（可在设置里修改）',
+                          'Remember my choice (change it in Settings)',
+                        ),
+                        style: vpsText(p, size: 12.5, color: p.soft),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -137,9 +141,9 @@ class _VpsTakeoverNoticeState extends ConsumerState<VpsTakeoverNotice> {
         final en = <String>[];
         var warn = false;
         if (r.closed.isNotEmpty) {
-          zh.add('已为你关闭 ${r.closed.join('、')}，网络已由 vps2vpn 接管');
+          zh.add('已为你退出 ${r.closed.join('、')}，网络已由 vps2vpn 接管');
           en.add(
-            'Closed ${r.closed.join(', ')}; vps2vpn now runs your network',
+            '${r.closed.join(', ')} closed. vps2vpn now runs your network',
           );
         }
         if (r.stillRunning.isNotEmpty) {
@@ -225,67 +229,16 @@ class _VpsTakeoverNoticeState extends ConsumerState<VpsTakeoverNotice> {
         }
         final color = warn ? p.warn : p.good;
         final canQuit = r.running.isNotEmpty && !r.dryRun && !takeover;
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 16),
-          child: VpsCard(
-            padding: const EdgeInsets.fromLTRB(18, 14, 12, 14),
-            child: Row(
-              crossAxisAlignment: zh.length == 1
-                  ? CrossAxisAlignment.center
-                  : CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: EdgeInsets.only(top: zh.length == 1 ? 0 : 5),
-                  child: Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: color,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (final (i, line) in zh.indexed)
-                        Padding(
-                          padding: EdgeInsets.only(top: i == 0 ? 0 : 4),
-                          child: Text(
-                            tr(context, line, en[i]),
-                            style: vpsText(
-                              p,
-                              size: 13,
-                              color: i == 0 ? p.text : p.soft,
-                              height: 1.45,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                if (canQuit)
-                  VpsButton(
-                    label: tr(context, '一键退出', 'Quit them'),
-                    onTap: _busy ? null : _quit,
-                  )
-                else
-                  VpsPressable(
-                    onTap: () => setState(() => _dismissed = r),
-                    child: Padding(
-                      padding: const EdgeInsets.all(6),
-                      child: Text(
-                        '×',
-                        style: vpsText(p, size: 16, color: p.muted),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
+        return VpsNotice(
+          color: color,
+          lines: [for (final (i, line) in zh.indexed) tr(context, line, en[i])],
+          action: canQuit
+              ? VpsButton(
+                  label: tr(context, '一键退出', 'Quit them'),
+                  onTap: _busy ? null : _quit,
+                )
+              : null,
+          onDismiss: () => setState(() => _dismissed = r),
         );
       },
     );

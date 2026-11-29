@@ -14,8 +14,7 @@ final class Redaction {
         for (String secret : secrets) {
             text = text.replace(secret, "<hidden>").replace(decodeEntities(secret), "<hidden>");
         }
-        return text.replaceAll("\\b\\d{1,3}(\\.\\d{1,3}){3}\\b", "x.x.x.x")
-                .replaceAll("(?i)\\b[0-9a-f]{1,4}(:[0-9a-f]{0,4}){2,7}\\b", "x:x::x");
+        return AddressRedactor.redact(text);
     }
 
     private static String decodeEntities(String text) {

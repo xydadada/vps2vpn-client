@@ -30,18 +30,24 @@ Widget vpsDressAlert(BuildContext context, Widget child) {
   final theme = Theme.of(context);
   return Theme(
     data: theme.copyWith(
+      // Alerts sit on the cards' own surface, not the seed's tinted one.
       colorScheme: theme.colorScheme.copyWith(
         primary: p.accent,
         onPrimary: p.accentInk,
+        surfaceBright: p.card,
+        surfaceContainer: p.dark ? theme.colorScheme.surfaceContainer : p.track,
+        surfaceContainerHigh: p.dark
+            ? p.card
+            : theme.colorScheme.surfaceContainerHigh,
+        surfaceContainerHighest: p.dark ? p.thumb : p.track,
       ),
     ),
     child: child,
   );
 }
 
-/// "Outbound mode" in advanced mode, "How you go online" in simple mode.
-String outboundModeTitle(BuildContext context) =>
-    vps2vpnAdvancedMode || vps2vpnUpstreamUi
+/// "Proxy mode" in vps2vpn's modes, upstream's "Outbound mode" otherwise.
+String outboundModeTitle(BuildContext context) => vps2vpnUpstreamUi
     ? context.appLocalizations.outboundMode
     : context.appLocalizations.vRouting;
 

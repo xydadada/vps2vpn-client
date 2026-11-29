@@ -2,6 +2,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/vps2vpn/flags.dart';
 import 'package:fl_clash/vps2vpn/home.dart';
+import 'package:fl_clash/vps2vpn/servers.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -13,6 +14,16 @@ void main() {
     expect(vpsGuessCountry('AI JP'), 'JP');
     expect(vpsGuessCountry('AI-SG-01'), 'SG');
     expect(vpsGuessCountry('IN Mumbai'), 'IN');
+  });
+
+  test('English names the place a node name starts with', () {
+    expect(vpsPlaceEn('洛杉矶'), 'Los Angeles');
+    expect(vpsPlaceEn('日本 Reality'), 'Japan Reality');
+    expect(vpsPlaceEn('首尔 2'), 'Seoul 2');
+    expect(vpsPlaceEn('美国'), 'United States');
+    expect(vpsPlaceEn('美国 Hysteria2'), 'US Hysteria2');
+    expect(vpsPlaceEn('洛杉矶高速'), '洛杉矶高速');
+    expect(vpsPlaceEn('自动选择'), '自动选择');
   });
 
   test('no country when the name does not say one', () {
@@ -41,6 +52,36 @@ void main() {
     expect(vpsNodeName('新加坡2'), (name: '新加坡2', rate: null));
     expect(vpsNodeName('Box2'), (name: 'Box2', rate: null));
     expect(vpsNodeName('🇯🇵'), (name: '🇯🇵', rate: null));
+  });
+
+  test('a node reads without its country code, its rate as ×', () {
+    expect(vpsNodeShown('us 洛杉矶 · 5.0x'), (name: '洛杉矶', code: 'US', rate: 5.0));
+    expect(vpsNodeShown('US-LA'), (name: 'LA', code: 'US', rate: null));
+    expect(vpsNodeShown('jp东京 1x'), (name: '东京', code: 'JP', rate: 1.0));
+    expect(vpsNodeShown('🇺🇸 洛杉矶'), (name: '洛杉矶', code: 'US', rate: null));
+    expect(vpsNodeShown('sg'), (name: '', code: 'SG', rate: null));
+    expect(vpsNodeShown('Hysteria2'), (
+      name: 'Hysteria2',
+      code: null,
+      rate: null,
+    ));
+  });
+
+  test("our panel's rate before the protocol comes off too", () {
+    expect(vpsNodeName('美国 ×2 Hysteria2'), (name: '美国 Hysteria2', rate: 2.0));
+    expect(vpsNodeName('Tokyo ×0.5 Reality'), (
+      name: 'Tokyo Reality',
+      rate: 0.5,
+    ));
+    expect(vpsNodeName('日本 TUIC'), (name: '日本 TUIC', rate: null));
+  });
+
+  test('a name that says its protocol', () {
+    expect(vpsNameSaysProtocol('日本 Hysteria2', 'hysteria2'), isTrue);
+    expect(vpsNameSaysProtocol('JP · Reality', 'vless'), isTrue);
+    expect(vpsNameSaysProtocol('SG-HY2', 'hysteria2'), isTrue);
+    expect(vpsNameSaysProtocol('新加坡 01', 'tuic'), isFalse);
+    expect(vpsNameSaysProtocol('Russia', 'ss'), isFalse);
   });
 
   test('nodes of one region stay apart', () {

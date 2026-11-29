@@ -5,14 +5,17 @@ import 'package:fl_clash/common/service_probe.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/vps2vpn/account.dart' show vpsDateTimeText;
 import 'package:fl_clash/vps2vpn/home.dart';
 import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/node_status.dart';
 import 'package:fl_clash/vps2vpn/profile_health.dart';
 import 'package:fl_clash/vps2vpn/shell.dart';
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:prism_ui/prism_ui.dart' show BannerLevel;
+import 'package:prism_ui/prism_ui.dart'
+    show BannerLevel, PopupAnchor, PopupMenu, PopupMenuItem, Tooltip;
 
 /// Protocol names a non-expert can read.
 String protocolLabel(BuildContext context, String type) {
@@ -27,6 +30,12 @@ String protocolLabel(BuildContext context, String type) {
     'ss' || 'shadowsocks' => 'Shadowsocks',
     'anytls' => 'AnyTLS',
     'wireguard' => 'WireGuard',
+    'ssr' => 'ShadowsocksR',
+    'snell' => 'Snell',
+    'mieru' => 'Mieru',
+    'ssh' => 'SSH',
+    'http' => 'HTTP',
+    'socks5' => 'SOCKS5',
     'direct' => tr(context, '直连', 'Direct'),
     'reject' => tr(context, '拦截', 'Block'),
     'selector' => tr(context, '手动选择', 'Manual'),
@@ -35,6 +44,33 @@ String protocolLabel(BuildContext context, String type) {
     'loadbalance' => tr(context, '负载均衡', 'Balanced'),
     _ => type,
   };
+}
+
+const _protocolWords = {
+  'hysteria2': {'HYSTERIA2', 'HY2', 'HYSTERIA'},
+  'hysteria': {'HYSTERIA', 'HY'},
+  'vless': {'VLESS', 'REALITY'},
+  'tuic': {'TUIC'},
+  'trojan': {'TROJAN'},
+  'vmess': {'VMESS'},
+  'ss': {'SS', 'SHADOWSOCKS'},
+  'shadowsocks': {'SS', 'SHADOWSOCKS'},
+  'ssr': {'SSR', 'SHADOWSOCKSR'},
+  'anytls': {'ANYTLS'},
+  'wireguard': {'WIREGUARD', 'WG'},
+  'snell': {'SNELL'},
+  'mieru': {'MIERU'},
+  'ssh': {'SSH'},
+  'http': {'HTTP', 'HTTPS'},
+  'socks5': {'SOCKS5', 'SOCKS'},
+};
+
+/// Whether a node's name already says its protocol ("SG · Hysteria2",
+/// "JP Reality").
+bool vpsNameSaysProtocol(String name, String type) {
+  final words = _protocolWords[type.toLowerCase()];
+  return words != null &&
+      name.toUpperCase().split(RegExp('[^A-Z0-9]+')).any(words.contains);
 }
 
 class VpsServersPage extends ConsumerStatefulWidget {
@@ -91,6 +127,14 @@ int _rank(int? d) => switch (d) {
 
 bool _isPinned(String name) =>
     name == vpsSmartGroupName || name == vpsAIGroupName;
+
+bool _isGroupType(String type) => const {
+  'selector',
+  'urltest',
+  'fallback',
+  'loadbalance',
+  'relay',
+}.contains(type.toLowerCase());
 
 class _VpsServersPageState extends ConsumerState<VpsServersPage> {
   String? _groupName;
@@ -193,7 +237,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
       tr(
         context,
         '测速完成：${nodes.length} 个节点里 $ok 个能用',
-        'Tested: $ok of ${nodes.length} servers answer',
+        'Tested: $ok of ${nodes.length} nodes answer',
       ),
       level: ok > 0 ? BannerLevel.success : BannerLevel.warning,
     );
@@ -235,8 +279,8 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
                 Text(
                   tr(
                     context,
-                    '在「设置」中导入订阅后，节点将显示在这里',
-                    'Import a subscription in Settings and its nodes appear here',
+                    '导入订阅后，节点会显示在这里',
+                    'Import a subscription and its nodes show up here',
                   ),
                   textAlign: TextAlign.center,
                   style: vpsText(p, size: 13.5, color: p.soft),
@@ -324,9 +368,9 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
       subtitle: selectable
           ? tr(
               context,
-              '点击切换节点。延迟是经这条线路打开测试网址的往返时间，会比 ping 略高',
-              'Tap to switch. Latency is the round trip to a test page '
-                  'through the line, a little above ping',
+              '点击切换节点 · 延迟为打开测试网址的往返时间',
+              '${vpsClick(start: true)} to switch · latency '
+                  'to a test page',
             )
           : tr(
               context,
@@ -361,28 +405,17 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
           children: [
             Expanded(
               child: groups.length > 1
-                  ? Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final g in groups)
-                          _GroupTab(
-                            label: friendlyLineName(context, g.name),
-                            selected: g.name == group.name,
-                            onTap: () => setState(() => _groupName = g.name),
-                          ),
-                      ],
+                  ? _GroupTabs(
+                      names: [for (final g in groups) g.name],
+                      selected: group.name,
+                      onSelect: (name) => setState(() => _groupName = name),
                     )
                   : const SizedBox.shrink(),
             ),
             const SizedBox(width: 12),
-            _GroupTab(
-              // Says how the list is sorted now; a tap switches it.
-              label: byLatency
-                  ? tr(context, '排序：延迟从低到高', 'Sort: fastest first')
-                  : tr(context, '排序：订阅原顺序', 'Sort: as subscribed'),
-              selected: false,
-              onTap: () => setState(() => _byLatency.value = !_byLatency.value),
+            _SortPill(
+              byLatency: byLatency,
+              onChanged: (v) => setState(() => _byLatency.value = v),
             ),
           ],
         ),
@@ -425,21 +458,254 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
   }
 }
 
+class _SortPill extends StatelessWidget {
+  const _SortPill({required this.byLatency, required this.onChanged});
+
+  final bool byLatency;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = VpsPalette.of(context);
+    final latency = tr(context, '延迟从低到高', 'Fastest first');
+    final listed = tr(context, '订阅原顺序', 'As subscribed');
+    return PopupAnchor(
+      targetBuilder: (open) => VpsPressable(
+        onTap: open,
+        semanticLabel: tr(context, '排序', 'Sort'),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 6, 9, 6),
+          decoration: ShapeDecoration(
+            color: p.track,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(VpsRadius.pill),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                byLatency ? latency : listed,
+                style: vpsText(
+                  p,
+                  size: 12.5,
+                  weight: FontWeight.w500,
+                  color: p.soft,
+                ),
+              ),
+              const SizedBox(width: 3),
+              RotatedBox(
+                quarterTurns: 1,
+                child: VpsIconView(VpsIcon.chevron, size: 13, color: p.muted),
+              ),
+            ],
+          ),
+        ),
+      ),
+      popupBuilder: (_) => PopupMenu(
+        items: [
+          PopupMenuItem(
+            label: latency,
+            checked: byLatency,
+            onPressed: () => onChanged(true),
+          ),
+          PopupMenuItem(
+            label: listed,
+            checked: !byLatency,
+            onPressed: () => onChanged(false),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The group tabs wrap onto two rows at most; past that they become one row
+/// that scrolls sideways, fades at the edge that has more, and keeps the
+/// selected tab in view.
+class _GroupTabs extends StatefulWidget {
+  const _GroupTabs({
+    required this.names,
+    required this.selected,
+    required this.onSelect,
+  });
+
+  final List<String> names;
+  final String selected;
+  final ValueChanged<String> onSelect;
+
+  @override
+  State<_GroupTabs> createState() => _GroupTabsState();
+}
+
+class _GroupTabsState extends State<_GroupTabs> {
+  static const _gap = 8.0;
+  static const _maxRows = 2;
+  final _scroll = ScrollController();
+  final _selectedKey = GlobalKey();
+  var _fadeStart = false;
+  var _fadeEnd = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_edges);
+    _reveal();
+  }
+
+  @override
+  void didUpdateWidget(_GroupTabs old) {
+    super.didUpdateWidget(old);
+    if (old.selected != widget.selected) _reveal();
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _reveal() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _selectedKey.currentContext;
+      if (!mounted || target == null || !_scroll.hasClients) return;
+      Scrollable.ensureVisible(
+        target,
+        alignment: 0.5,
+        duration: VpsMotion.medium,
+        curve: VpsMotion.settle,
+      );
+      _edges();
+    });
+  }
+
+  void _edges() {
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final start = pos.pixels > 1;
+    final end = pos.pixels < pos.maxScrollExtent - 1;
+    if (start != _fadeStart || end != _fadeEnd) {
+      setState(() {
+        _fadeStart = start;
+        _fadeEnd = end;
+      });
+    }
+  }
+
+  /// Rows a greedy wrap of [widths] takes in [max].
+  static int _rows(List<double> widths, double max) {
+    var rows = 1;
+    var line = 0.0;
+    for (final w in widths) {
+      final next = line == 0 ? w : line + _gap + w;
+      if (next > max && line > 0) {
+        rows++;
+        line = w;
+      } else {
+        line = next;
+      }
+    }
+    return rows;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = VpsPalette.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final labels = [for (final n in widget.names) vpsGroupLabel(context, n)];
+    final widths = [
+      for (final label in labels)
+        (TextPainter(
+              text: TextSpan(
+                text: label,
+                style: vpsText(p, size: 13.5, weight: FontWeight.w600),
+              ),
+              textScaler: scaler,
+              textDirection: TextDirection.ltr,
+              maxLines: 1,
+            )..layout()).width +
+            30,
+    ];
+    Widget tab(int i) => _GroupTab(
+      key: widget.names[i] == widget.selected ? _selectedKey : null,
+      label: labels[i],
+      tooltip: widget.names[i],
+      selected: widget.names[i] == widget.selected,
+      onTap: () => widget.onSelect(widget.names[i]),
+    );
+    return LayoutBuilder(
+      builder: (context, c) {
+        if (_rows(widths, c.maxWidth) <= _maxRows) {
+          return Wrap(
+            spacing: _gap,
+            runSpacing: _gap,
+            children: [for (var i = 0; i < labels.length; i++) tab(i)],
+          );
+        }
+        WidgetsBinding.instance.addPostFrameCallback((_) => _edges());
+        final row = Listener(
+          // A mouse wheel moves the row sideways.
+          onPointerSignal: (e) {
+            if (e is! PointerScrollEvent || !_scroll.hasClients) return;
+            final pos = _scroll.position;
+            final delta = e.scrollDelta.dy != 0
+                ? e.scrollDelta.dy
+                : e.scrollDelta.dx;
+            _scroll.jumpTo(
+              (pos.pixels + delta).clamp(0.0, pos.maxScrollExtent),
+            );
+          },
+          child: SingleChildScrollView(
+            controller: _scroll,
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (var i = 0; i < labels.length; i++) ...[
+                  if (i > 0) const SizedBox(width: _gap),
+                  tab(i),
+                ],
+              ],
+            ),
+          ),
+        );
+        return ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (rect) => LinearGradient(
+            colors: [
+              Color(_fadeStart ? 0x00000000 : 0xFF000000),
+              const Color(0xFF000000),
+              const Color(0xFF000000),
+              Color(_fadeEnd ? 0x00000000 : 0xFF000000),
+            ],
+            stops: [0, 24 / rect.width, 1 - 32 / rect.width, 1],
+          ).createShader(rect),
+          child: row,
+        );
+      },
+    );
+  }
+}
+
 class _GroupTab extends StatelessWidget {
   const _GroupTab({
+    super.key,
     required this.label,
+    required this.tooltip,
     required this.selected,
     required this.onTap,
   });
 
   final String label;
+
+  /// The group's own name, shown on hover when [label] renames it.
+  final String tooltip;
   final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
-    return VpsPressable(
+    final tab = VpsPressable(
       onTap: onTap,
       selected: selected,
       child: AnimatedContainer(
@@ -457,6 +723,7 @@ class _GroupTab extends StatelessWidget {
         ),
         child: Text(
           label,
+          strutStyle: vpsStrut(13.5),
           style: vpsText(
             p,
             size: 13.5,
@@ -466,6 +733,7 @@ class _GroupTab extends StatelessWidget {
         ),
       ),
     );
+    return tooltip == label ? tab : Tooltip(message: tooltip, child: tab);
   }
 }
 
@@ -512,10 +780,16 @@ class _ProxyCard extends ConsumerWidget {
           );
     final down = status?.state == VpsNodeState.maintenance;
     final busy = status?.state == VpsNodeState.congested;
-    final shown = pinned
-        ? (name: friendlyLineName(context, proxy.name), rate: null)
-        : vpsNodeName(proxy.name);
+    final label = vpsGroupLabel(context, proxy.name);
+    final named = pinned || (_isGroupType(proxy.type) && label != proxy.name);
+    final shown = named
+        ? (name: label, rate: null)
+        : vpsNodeTitle(context, proxy.name);
     final rate = shown.rate;
+    final using = selected && !pinned;
+    final protocol = vpsNameSaysProtocol(proxy.name, proxy.type)
+        ? null
+        : protocolLabel(context, proxy.type);
     final (delayText, delayColor) = switch (delay) {
       null => ('—', p.muted),
       0 => ('…', p.soft),
@@ -524,6 +798,8 @@ class _ProxyCard extends ConsumerWidget {
       < 500 => ('$delay ms', p.warn),
       _ => ('$delay ms', p.soft),
     };
+    final subtitle = _subtitle(context, p, status, protocol, rate, using);
+    final tagged = down || busy || fresh || fastest || bestForAi || ai != null;
     return VpsCard(
       onTap: onTap,
       highlight: selected,
@@ -544,90 +820,65 @@ class _ProxyCard extends ConsumerWidget {
             const SizedBox(width: 12),
             Expanded(
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          shown.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: vpsText(p, size: 14, weight: FontWeight.w600),
-                        ),
-                      ),
-                      if (rate != null && rate != 1) ...[
-                        const SizedBox(width: 8),
-                        _Tag(
-                          '${rate == rate.truncateToDouble() ? rate.toInt() : rate}x',
-                          rate >= 2 ? p.warn : p.soft,
-                        ),
-                      ],
-                      if (down) ...[
-                        const SizedBox(width: 8),
-                        _Tag(tr(context, '维护中', 'Maintenance'), p.muted),
-                      ] else if (busy) ...[
-                        const SizedBox(width: 8),
-                        _Tag(tr(context, '拥挤', 'Busy'), p.warn),
-                      ],
-                      if (fresh) ...[
-                        const SizedBox(width: 8),
-                        _Tag(tr(context, '新', 'New'), p.accent),
-                      ],
-                      if (fastest) ...[
-                        const SizedBox(width: 8),
-                        _Tag(tr(context, '最快', 'Fastest'), p.good),
-                      ],
-                      if (bestForAi) ...[
-                        const SizedBox(width: 8),
-                        _Tag(tr(context, '适合 AI', 'Best for AI'), p.accent),
-                      ] else if (ai != null) ...[
-                        const SizedBox(width: 8),
-                        _Tag(
-                          ai!
-                              ? tr(context, 'AI 可用', 'AI works')
-                              : tr(context, 'AI 不可用', 'No AI'),
-                          ai! ? p.accent : p.muted,
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 2),
                   Text(
-                    status != null && status.note.isNotEmpty
-                        ? status.note +
-                              (status.until == null
-                                  ? ''
-                                  : tr(
-                                      context,
-                                      ' · 预计 ${vpsClock(status.until!)} 恢复',
-                                      ' · back about ${vpsClock(status.until!)}',
-                                    ))
-                        : proxy.name == vpsSmartGroupName
-                        ? tr(
-                            context,
-                            '推荐 · 自动用最快的服务器',
-                            'Recommended · uses the fastest server',
-                          )
-                        : proxy.name == vpsAIGroupName
-                        ? tr(context, 'AI 服务固定出口', 'Steady exit for AI')
-                        : protocolLabel(context, proxy.type) +
-                              (proxy.name.toUpperCase().contains('REALITY') &&
-                                      proxy.type.toLowerCase() == 'vless'
-                                  ? ' · REALITY'
-                                  : ''),
+                    shown.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: vpsText(
-                      p,
-                      size: 12,
-                      color: busy
-                          ? p.warn
-                          : proxy.name == vpsSmartGroupName
-                          ? p.accent
-                          : p.soft,
-                    ),
+                    style: vpsText(p, size: 14, weight: FontWeight.w600),
                   ),
+                  if (tagged || subtitle.toPlainText().isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text.rich(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: vpsText(
+                              p,
+                              size: 12,
+                              color: busy
+                                  ? p.warn
+                                  : proxy.name == vpsSmartGroupName || using
+                                  ? p.accent
+                                  : p.soft,
+                            ),
+                          ),
+                        ),
+                        if (down) ...[
+                          const SizedBox(width: 8),
+                          _Tag(tr(context, '维护中', 'Maintenance'), p.muted),
+                        ] else if (busy) ...[
+                          const SizedBox(width: 8),
+                          _Tag(tr(context, '拥挤', 'Busy'), p.warn),
+                        ],
+                        if (fresh) ...[
+                          const SizedBox(width: 8),
+                          _Tag(tr(context, '新', 'New'), p.accent),
+                        ],
+                        if (fastest) ...[
+                          const SizedBox(width: 8),
+                          _Tag(tr(context, '最快', 'Fastest'), p.good),
+                        ],
+                        if (bestForAi) ...[
+                          const SizedBox(width: 8),
+                          _Tag(tr(context, '适合 AI', 'Best for AI'), p.accent),
+                        ] else if (ai != null) ...[
+                          const SizedBox(width: 8),
+                          _Tag(
+                            ai!
+                                ? tr(context, 'AI 可用', 'AI works')
+                                : tr(context, 'AI 不可用', 'No AI'),
+                            ai! ? p.accent : p.muted,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -657,6 +908,61 @@ class _ProxyCard extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+extension on _ProxyCard {
+  /// Under the name: a notice, what the line does, or the protocol the name
+  /// does not already say and the billing rate, after "In use" when chosen.
+  TextSpan _subtitle(
+    BuildContext context,
+    VpsPalette p,
+    VpsNodeStatus? status,
+    String? protocol,
+    double? rate,
+    bool using,
+  ) {
+    if (status != null && status.note.isNotEmpty) {
+      final until = status.until;
+      return TextSpan(
+        text:
+            status.note +
+            (until == null
+                ? ''
+                : tr(
+                    context,
+                    ' · 预计 ${vpsDateTimeText(context, until)} 恢复',
+                    ' · back about ${vpsDateTimeText(context, until)}',
+                  )),
+      );
+    }
+    if (proxy.name == vpsSmartGroupName) {
+      return TextSpan(
+        text: using
+            ? tr(context, '使用中 · 自动选最快', 'In use · auto')
+            : tr(context, '推荐 · 自动选最快', 'Picks the fastest'),
+      );
+    }
+    if (proxy.name == vpsAIGroupName) {
+      return TextSpan(text: tr(context, 'AI 服务固定出口', 'Steady exit for AI'));
+    }
+    final parts = <InlineSpan>[
+      if (using) TextSpan(text: tr(context, '使用中', 'In use')),
+      if (protocol != null) TextSpan(text: protocol),
+      if (rate != null)
+        TextSpan(
+          text: vpsRateText(rate),
+          style: rate >= 2 ? TextStyle(color: p.warn) : null,
+        ),
+    ];
+    return TextSpan(
+      children: [
+        for (final (i, part) in parts.indexed) ...[
+          if (i > 0) const TextSpan(text: ' · '),
+          part,
+        ],
+      ],
     );
   }
 }
@@ -711,7 +1017,7 @@ class _DelayCellState extends State<_DelayCell> {
       onExit: (_) => setState(() => _hover = false),
       child: VpsPressable(
         onTap: widget.testing ? null : widget.onRetest,
-        semanticLabel: tr(context, '重测这个节点', 'Test this server again'),
+        semanticLabel: tr(context, '重测这个节点', 'Test this node again'),
         child: SizedBox(
           width: 52,
           height: 28,
@@ -786,7 +1092,39 @@ class _NodeTile extends StatelessWidget {
       ),
       child: label == null
           ? VpsIconView(VpsIcon.sparkle, size: 17, color: ink)
-          : VpsFlag(label!),
+          : Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.center,
+              children: [
+                VpsFlag(label!),
+                Positioned(
+                  right: -8,
+                  bottom: -8,
+                  child: AnimatedScale(
+                    scale: selected ? 1 : 0,
+                    duration: VpsMotion.medium,
+                    curve: VpsMotion.settle,
+                    child: Container(
+                      width: 17,
+                      height: 17,
+                      alignment: Alignment.center,
+                      decoration: ShapeDecoration(
+                        gradient: p.accentGradient,
+                        shape: RoundedSuperellipseBorder(
+                          borderRadius: BorderRadius.circular(VpsRadius.pill),
+                          side: BorderSide(color: p.card, width: 1.5),
+                        ),
+                      ),
+                      child: VpsIconView(
+                        VpsIcon.tick,
+                        size: 11,
+                        color: p.accentInk,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }

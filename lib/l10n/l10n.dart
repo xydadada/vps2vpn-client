@@ -3344,6 +3344,12 @@ abstract class AppLocalizations {
   /// **'This backup comes from a newer version of the app. Update the app before restoring it'**
   String get backupFromNewerVersion;
 
+  /// No description provided for @backupTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'The backup would hold more than 2,000 files or 256 MB, more than a restore takes. Remove some subscriptions or scripts and try again'**
+  String get backupTooLarge;
+
   /// No description provided for @networkTimeoutError.
   ///
   /// In en, this message translates to:
@@ -6923,13 +6929,13 @@ abstract class AppLocalizations {
   /// No description provided for @vSmartRouting.
   ///
   /// In en, this message translates to:
-  /// **'Smart routing'**
+  /// **'Rule mode'**
   String get vSmartRouting;
 
   /// No description provided for @vProxyAll.
   ///
   /// In en, this message translates to:
-  /// **'Proxy everything'**
+  /// **'Global mode'**
   String get vProxyAll;
 
   /// No description provided for @vAdvancedMode.
@@ -6959,7 +6965,7 @@ abstract class AppLocalizations {
   /// No description provided for @vRouting.
   ///
   /// In en, this message translates to:
-  /// **'Routing'**
+  /// **'Proxy mode'**
   String get vRouting;
 
   /// No description provided for @subscriptionEmpty.
