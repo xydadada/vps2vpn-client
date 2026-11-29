@@ -81,6 +81,47 @@ void main() {
     expect(currentSsid(), 'Home');
   });
 
+  testWidgets('keeps the full Wi-Fi name for rules but out of diagnostics', (
+    tester,
+  ) async {
+    final messages = <String>[];
+    final originalPrint = debugPrint;
+    debugPrint = (message, {wrapWidth}) {
+      if (message != null) messages.add(message);
+    };
+    addTearDown(() => debugPrint = originalPrint);
+    const ssid = 'REDACTED 网络 name\nREDACTED_SECOND_LINE';
+    await pumpManager(tester, readSsid: () async => ssid, excludeSSIDs: [ssid]);
+
+    connectivity.add(_wifi);
+    await tester.pumpAndSettle();
+
+    expect(currentSsid(), ssid);
+    expect(messages.join('\n'), contains('Wi-Fi name available'));
+    expect(messages.join('\n'), isNot(contains('REDACTED')));
+    expect(messages.join('\n'), isNot(contains('网络')));
+  });
+
+  testWidgets('Wi-Fi reader errors keep only their type', (tester) async {
+    final messages = <String>[];
+    final originalPrint = debugPrint;
+    debugPrint = (message, {wrapWidth}) {
+      if (message != null) messages.add(message);
+    };
+    addTearDown(() => debugPrint = originalPrint);
+    await pumpManager(
+      tester,
+      readSsid: () async => throw const FormatException('REDACTED_MESSAGE'),
+    );
+
+    connectivity.add(_wifi);
+    await tester.pumpAndSettle();
+
+    expect(currentSsid(), isNull);
+    expect(messages.join('\n'), contains('FormatException'));
+    expect(messages.join('\n'), isNot(contains('REDACTED')));
+  });
+
   testWidgets('clears the SSID when Wi-Fi drops', (tester) async {
     await pumpManager(tester, readSsid: () async => 'Home');
 

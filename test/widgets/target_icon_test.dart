@@ -72,6 +72,58 @@ void main() {
 
     tearDown(() => readRemoteIcon = null);
 
+    testWidgets('failed displayed icons omit URL and exception contents', (
+      tester,
+    ) async {
+      final messages = <String>[];
+      final originalPrint = debugPrint;
+      debugPrint = (message, {wrapWidth}) {
+        if (message != null) messages.add(message);
+      };
+      addTearDown(() => debugPrint = originalPrint);
+      readRemoteIcon = (_) => Stream.error(
+        const FormatException('REDACTED_MESSAGE', 'REDACTED_SOURCE'),
+      );
+      await _pump(
+        tester,
+        const CommonTargetIcon(
+          src:
+              'https://REDACTED:REDACTED@example.com/REDACTED?credential=REDACTED',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byGlyph(AppGlyphs.photos), findsOne);
+      expect(
+        messages.join('\n'),
+        contains('Failed to read icon (FormatException)'),
+      );
+      expect(messages.join('\n'), isNot(contains('REDACTED')));
+      expect(messages.join('\n'), isNot(contains('example.com')));
+      expect(tester.takeException(), isNull);
+    });
+
+    test('failed precaching omits URL and exception contents', () async {
+      final messages = <String>[];
+      final originalPrint = debugPrint;
+      debugPrint = (message, {wrapWidth}) {
+        if (message != null) messages.add(message);
+      };
+      addTearDown(() => debugPrint = originalPrint);
+      readRemoteIcon = (_) => Stream.error(StateError('REDACTED_MESSAGE'));
+
+      await precacheTargetIcons([
+        'https://REDACTED:REDACTED@example.com/REDACTED?credential=REDACTED',
+      ]);
+
+      expect(
+        messages.join('\n'),
+        contains('Failed to precache icon (StateError)'),
+      );
+      expect(messages.join('\n'), isNot(contains('REDACTED')));
+      expect(messages.join('\n'), isNot(contains('example.com')));
+    });
+
     testWidgets('loads at once on a page that sits still', (tester) async {
       const src = 'https://example.com/still.png';
       await _pump(tester, const CommonTargetIcon(src: src));

@@ -161,7 +161,7 @@ class Preferences {
       return configMap;
     } catch (e) {
       commonPrint.log(
-        'getConfigMap error ${compactError(e)}',
+        'getConfigMap error ${diagnosticError(e)}',
         logLevel: LogLevel.warning,
       );
       return null;
@@ -176,7 +176,7 @@ class Preferences {
       return json.decode(clashConfigString);
     } catch (e) {
       commonPrint.log(
-        'getClashConfigMap error ${compactError(e)}',
+        'getClashConfigMap error ${diagnosticError(e)}',
         logLevel: LogLevel.warning,
       );
       return null;
@@ -190,7 +190,7 @@ class Preferences {
       return;
     } catch (e) {
       commonPrint.log(
-        'clearClashConfig error ${e.toString()}',
+        'clearClashConfig error ${diagnosticError(e)}',
         logLevel: LogLevel.warning,
       );
       return;
@@ -220,7 +220,7 @@ class Preferences {
       return SystemDnsRecord.fromJson(json.decode(raw));
     } catch (e) {
       commonPrint.log(
-        'getSystemDnsRecord error ${compactError(e)}',
+        'getSystemDnsRecord error ${diagnosticError(e)}',
         logLevel: LogLevel.warning,
       );
       return null;
@@ -242,7 +242,7 @@ class Preferences {
       return BootRecord.fromJson(json.decode(raw));
     } catch (e) {
       commonPrint.log(
-        'getBootRecord error ${compactError(e)}',
+        'getBootRecord error ${diagnosticError(e)}',
         logLevel: LogLevel.warning,
       );
       return null;
