@@ -180,6 +180,7 @@ class VpsClientRelease {
     required this.url,
     this.notes,
     this.files = const {},
+    this.versions = const {},
   });
 
   final String version;
@@ -190,6 +191,8 @@ class VpsClientRelease {
 
   /// Platform (windows, android, macos, linux) → installer on the panel.
   final Map<String, Uri> files;
+
+  final Map<String, String> versions;
 
   static Uri? _web(Object? v) {
     final u = Uri.tryParse('${v ?? ''}');
@@ -203,6 +206,7 @@ class VpsClientRelease {
       '',
     );
     final raw = json['files'];
+    final rawVersions = json['versions'];
     final files = <String, Uri>{
       if (raw is Map)
         for (final e in raw.entries) '${e.key}'.toLowerCase(): ?_web(e.value),
@@ -215,6 +219,18 @@ class VpsClientRelease {
       url: url,
       notes: notes is String && notes.trim().isNotEmpty ? notes.trim() : null,
       files: files,
+      versions: rawVersions is Map
+          ? {
+              for (final e in rawVersions.entries)
+                if (e.key is String)
+                  (e.key as String).toLowerCase(): e.value is String
+                      ? (e.value as String).trim().replaceFirst(
+                          RegExp(r'^[vV]+'),
+                          '',
+                        )
+                      : '',
+            }
+          : const {},
     );
   }
 
@@ -228,9 +244,32 @@ class VpsClientRelease {
     final actualOs = RegExp(
       r'-(windows|android|macos|linux)(?:-|\.)',
     ).firstMatch(name)?.group(1);
-    return actualOs == platform && vpsUpdateFileVersion(name) != null
+    final actualVersion = vpsUpdateFileVersion(name);
+    return actualOs == platform &&
+            actualVersion != null &&
+            (!versions.containsKey(platform) ||
+                versions[platform] == actualVersion)
         ? candidate
         : null;
+  }
+
+  /// A platform may retain an older build than the panel's global version.
+  VpsClientRelease? forPlatform(String platform) {
+    final installer = installerFor(platform);
+    if (installer == null) {
+      if (pageFor(platform) == null || files.containsKey(platform)) return null;
+      return this;
+    }
+    final actualVersion = vpsUpdateFileVersion(
+      _lastSegment(installer).toLowerCase(),
+    )!;
+    return VpsClientRelease(
+      version: actualVersion,
+      url: url,
+      notes: actualVersion == version ? notes : null,
+      files: {platform: installer},
+      versions: {platform: actualVersion},
+    );
   }
 
   /// The page the browser opens when there is no installer for [platform]:

@@ -332,6 +332,30 @@ void main() {
     expect(find.text('Version and updates'), findsOneWidget);
   });
 
+  testWidgets('the settings mirror uses its actual platform version', (
+    tester,
+  ) async {
+    final platform = Platform.operatingSystem;
+    final release = VpsClientRelease.fromJson({
+      'version': '1.0.9',
+      'url': 'https://example.com/download',
+      'notes': 'Global release notes',
+      'files': {
+        platform: 'https://example.com/vps2vpn-1.0.8-$platform-amd64.zip',
+      },
+      'versions': {platform: '1.0.8'},
+    })!;
+    final member = VpsMemberResult(
+      member: VpsMember(name: 'Example', enabled: true, client: release),
+    );
+    await _pump(tester, const VpsUpdateCard(currentVersion: '1.0.7'), member);
+    expect(find.text('Version 1.0.8 is available'), findsOneWidget);
+    expect(find.textContaining('1.0.9'), findsNothing);
+    expect(find.text('Global release notes'), findsNothing);
+    await _pump(tester, const VpsUpdateCard(currentVersion: '1.0.8'), member);
+    expect(find.text('Version 1.0.8 is available'), findsNothing);
+  });
+
   testWidgets('a release page opens in the browser; another platform is hidden', (
     tester,
   ) async {
