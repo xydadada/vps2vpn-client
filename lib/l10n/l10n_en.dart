@@ -3998,4 +3998,17 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get subscriptionLinkOpenFailed => 'Couldn\'t open the link';
+
+  @override
+  String get restoreStopFailed =>
+      'Could not stop the connection. No backup data was written. Disconnect and try again.';
+
+  @override
+  String get restoreApplyFailed =>
+      'Your data was restored, but the connection settings could not be applied. Reconnect to retry.';
+
+  @override
+  String restoreRollbackFailed(Object path) {
+    return 'Restore failed and some files could not be put back. Recovery files were kept at $path. Keep this folder before retrying.';
+  }
 }

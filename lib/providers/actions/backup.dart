@@ -6,6 +6,12 @@ typedef BackupDelivery = Future<bool> Function(String archivePath);
 /// that downloads writes to [downloadPath], which is removed afterwards.
 typedef BackupFetch = Future<String?> Function(String downloadPath);
 
+class _RestoreRollbackFailure implements Exception {
+  const _RestoreRollbackFailure(this.directory);
+
+  final String directory;
+}
+
 @Riverpod(keepAlive: true)
 class BackupAction extends _$BackupAction {
   @override
@@ -54,11 +60,19 @@ class BackupAction extends _$BackupAction {
   Future<bool> _withWorkDir(Future<bool> Function(String workDir) run) async {
     final workDir = Directory(join(await appPath.tempPath, 'backup$uniqueId'));
     await workDir.create(recursive: true);
+    var keepRecoveryFiles = false;
     try {
       return await run(workDir.path);
+    } on _RestoreRollbackFailure catch (error) {
+      keepRecoveryFiles = true;
+      throw MessageException(
+        currentAppLocalizations.restoreRollbackFailed(error.directory),
+      );
     } finally {
-      await workDir.safeDelete(recursive: true);
-      await _discardLegacyStaging();
+      if (!keepRecoveryFiles) {
+        await workDir.safeDelete(recursive: true);
+        await _discardLegacyStaging();
+      }
     }
   }
 
@@ -111,6 +125,11 @@ class BackupAction extends _$BackupAction {
         ref.read(appSettingProvider).restoreStrategy ==
         RestoreStrategy.override;
     final previousProviders = await database.clashProvidersDao.query().get();
+    final setup = ref.read(setupActionProvider.notifier);
+    if (setup.wantsRunning &&
+        (!await setup.setRunning(false) || setup.wantsRunning)) {
+      throw MessageException(currentAppLocalizations.restoreStopFailed);
+    }
     final putBack = stagingDirPath == null
         ? null
         : await _copyStagedFiles(data, stagingDirPath);
@@ -126,6 +145,7 @@ class BackupAction extends _$BackupAction {
         proxyDialers: data.proxyDialers,
         mitmModules: data.mitmModules,
         isOverride: isOverride,
+        allowEmptyOverride: data.hasDatabaseSnapshot,
       );
     } catch (_) {
       await putBack?.call();
@@ -133,27 +153,45 @@ class BackupAction extends _$BackupAction {
     }
     await _clearReplacedProviderCaches(previousProviders);
     await _clearOutdatedCompiledRuleSets(data.clashProviders);
+    final profiles = await database.profilesDao.query().get();
+    final selected = config == null
+        ? ref.read(currentProfileIdProvider)
+        : config.currentProfileId;
+    final selectedId = selected == null || profiles.getProfile(selected) != null
+        ? selected
+        : profiles.firstOrNull?.id;
     if (config == null) {
-      await _restoreMitmModules();
-      return;
-    }
-    // A desktop backup carries no package lists; the apps picked here stay.
-    final accessControlProps = config.vpnProps.accessControlProps.hasPackages
-        ? config.vpnProps.accessControlProps
-        : ref.read(vpnSettingProvider).accessControlProps;
-    writeConfig(
-      ref,
-      config.copyWith(
-        davProps: config.davProps ?? ref.read(davSettingProvider),
-        vpnProps: config.vpnProps.copyWith(
-          accessControlProps: accessControlProps,
+      ref.read(currentProfileIdProvider.notifier).value = selectedId;
+    } else {
+      // A desktop backup carries no package lists; the apps picked here stay.
+      final accessControlProps = config.vpnProps.accessControlProps.hasPackages
+          ? config.vpnProps.accessControlProps
+          : ref.read(vpnSettingProvider).accessControlProps;
+      writeConfig(
+        ref,
+        config.copyWith(
+          currentProfileId: selectedId,
+          davProps: config.davProps ?? ref.read(davSettingProvider),
+          vpnProps: config.vpnProps.copyWith(
+            accessControlProps: accessControlProps,
+          ),
         ),
-      ),
-    );
-    if (unusableMixedPort(configMap?['patchClashConfig']) case final value?) {
-      dialogs.showMixedPortReset(value, config.patchClashConfig.mixedPort);
+      );
+      if (unusableMixedPort(configMap?['patchClashConfig']) case final value?) {
+        dialogs.showMixedPortReset(value, config.patchClashConfig.mixedPort);
+      }
     }
-    await _restoreMitmModules();
+    final subscription = ref.container.listen(profilesProvider, (_, _) {});
+    try {
+      ref.invalidate(profilesStreamProvider);
+      await ref.read(profilesStreamProvider.future);
+      await _restoreMitmModules();
+      if (!await setup.fullSetup()) {
+        throw MessageException(currentAppLocalizations.restoreApplyFailed);
+      }
+    } finally {
+      subscription.close();
+    }
   }
 
   Future<void> _restoreMitmModules() async {
@@ -175,15 +213,24 @@ class BackupAction extends _$BackupAction {
     final replacedDirPath = join(stagingDirPath, 'replaced');
     final copied = <String, bool>{};
     Future<void> putBack() async {
+      var failed = false;
       for (final MapEntry(key: entry, value: replaced) in copied.entries) {
         final target = BackupEntries.resolve(homeDirPath, entry);
-        if (replaced) {
-          await File(
-            BackupEntries.resolve(replacedDirPath, entry),
-          ).safeCopy(target);
-        } else {
-          await File(target).safeDelete();
+        try {
+          if (replaced) {
+            await File(target).parent.create(recursive: true);
+            await File(
+              BackupEntries.resolve(replacedDirPath, entry),
+            ).copy(target);
+          } else {
+            await File(target).safeDelete();
+          }
+        } catch (_) {
+          failed = true;
         }
+      }
+      if (failed) {
+        throw _RestoreRollbackFailure(stagingDirPath);
       }
     }
 

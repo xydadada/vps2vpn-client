@@ -1265,5 +1265,8 @@
   "subscriptionAnnounce": "Notice from your provider",
   "subscriptionWebPage": "My page",
   "subscriptionSupport": "Contact support",
-  "subscriptionLinkOpenFailed": "Couldn't open the link"
+  "subscriptionLinkOpenFailed": "Couldn't open the link",
+  "restoreStopFailed": "Could not stop the connection. No backup data was written. Disconnect and try again.",
+  "restoreApplyFailed": "Your data was restored, but the connection settings could not be applied. Reconnect to retry.",
+  "restoreRollbackFailed": "Restore failed and some files could not be put back. Recovery files were kept at {path}. Keep this folder before retrying."
 }

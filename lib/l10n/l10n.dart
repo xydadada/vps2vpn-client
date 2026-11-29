@@ -7009,6 +7009,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t open the link'**
   String get subscriptionLinkOpenFailed;
+
+  /// No description provided for @restoreStopFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not stop the connection. No backup data was written. Disconnect and try again.'**
+  String get restoreStopFailed;
+
+  /// No description provided for @restoreApplyFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your data was restored, but the connection settings could not be applied. Reconnect to retry.'**
+  String get restoreApplyFailed;
+
+  /// No description provided for @restoreRollbackFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore failed and some files could not be put back. Recovery files were kept at {path}. Keep this folder before retrying.'**
+  String restoreRollbackFailed(Object path);
 }
 
 class _AppLocalizationsDelegate
