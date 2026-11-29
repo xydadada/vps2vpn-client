@@ -55,16 +55,13 @@ bool vpsLooksLikeSubscription(String copied, String link) {
 }
 
 Future<VpsImportResult> vpsImportLink(WidgetRef ref, String link) async {
-  final before = ref.read(profilesProvider).length;
+  final action = ref.read(profilesActionProvider.notifier);
   try {
-    await ref.read(profilesActionProvider.notifier).addProfileFromLink(link);
+    final profile = await action.importProfileFromLink(link);
+    return profile == null ? VpsImportResult.failed : VpsImportResult.added;
   } catch (_) {
     return VpsImportResult.failed;
   }
-  if (!ref.context.mounted) return VpsImportResult.failed;
-  return ref.read(profilesProvider).length > before
-      ? VpsImportResult.added
-      : VpsImportResult.failed;
 }
 
 String? vpsImportNote(
@@ -95,6 +92,7 @@ class _VpsClipboardOfferState extends ConsumerState<VpsClipboardOffer> {
   String? _link;
   bool _busy = false;
   String? _note;
+  int _lookGeneration = 0;
 
   @override
   void initState() {
@@ -111,17 +109,22 @@ class _VpsClipboardOfferState extends ConsumerState<VpsClipboardOffer> {
 
   Future<void> _look() async {
     if (_busy) return;
+    final generation = ++_lookGeneration;
     final link = await vpsClipboardLink(strict: true);
-    if (!mounted || link == null || _seen.contains(link.hashCode)) return;
-    final known = ref.read(profilesProvider).any((p) => p.url == link);
-    if (known) return;
+    if (!mounted || _busy || generation != _lookGeneration) return;
     setState(() {
-      _link = link;
+      _link = _eligible(link) ? link : null;
       _note = null;
     });
   }
 
+  bool _eligible(String? link) =>
+      link != null &&
+      !_seen.contains(link.hashCode) &&
+      !ref.read(profilesProvider).any((p) => p.url == link);
+
   void _dismiss() {
+    _lookGeneration++;
     final link = _link;
     if (link != null) _seen.add(link.hashCode);
     setState(() => _link = null);
@@ -130,7 +133,18 @@ class _VpsClipboardOfferState extends ConsumerState<VpsClipboardOffer> {
   Future<void> _import() async {
     final link = _link;
     if (link == null || _busy) return;
+    _lookGeneration++;
     setState(() => _busy = true);
+    final current = await vpsClipboardLink(strict: true);
+    if (!mounted) return;
+    if (current != link || !_eligible(link)) {
+      setState(() {
+        _busy = false;
+        _link = _eligible(current) ? current : null;
+        _note = null;
+      });
+      return;
+    }
     final result = await vpsImportLink(ref, link);
     if (!mounted) return;
     setState(() {
@@ -289,8 +303,10 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
   /// Imports what is in the box; an empty box is filled from the clipboard
   /// first, for the user to check and confirm.
   Future<void> submitOrFill() async {
+    if (_busy) return;
     if (_controller.text.trim().isEmpty) {
       await _paste();
+      if (!mounted) return;
       _focus.requestFocus();
       return;
     }
@@ -298,8 +314,9 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
   }
 
   Future<void> _paste() async {
+    final before = _controller.text;
     final link = await vpsClipboardLink();
-    if (!mounted) return;
+    if (!mounted || _busy || _controller.text != before) return;
     setState(() {
       if (link == null) {
         _error = tr(
@@ -321,27 +338,32 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
       setState(() => _error = problem);
       return;
     }
-    final link = vpsSubscriptionLink(
-      profileUrlFromQrCodes([_controller.text.trim()])!,
-    );
+    final text = _controller.text;
+    final link = vpsSubscriptionLink(profileUrlFromQrCodes([text.trim()])!);
     setState(() {
       _busy = true;
       _error = null;
     });
-    final String? error;
-    if (widget.replace case final replace?) {
-      error = await replace(link);
-    } else {
-      final result = await vpsImportLink(ref, link);
-      error = mounted ? vpsImportNote(context, result) : null;
+    try {
+      final String? error;
+      if (widget.replace case final replace?) {
+        error = await replace(link);
+      } else {
+        final result = await vpsImportLink(ref, link);
+        error = mounted ? vpsImportNote(context, result) : null;
+      }
+      if (!mounted) return;
+      setState(() {
+        _error = error;
+        if (error == null && _controller.text == text) _controller.clear();
+      });
+      if (error == null) widget.onAdded?.call();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _error = vpsImportNote(context, VpsImportResult.failed));
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _error = error;
-      if (error == null) _controller.clear();
-    });
-    if (error == null) widget.onAdded?.call();
   }
 
   @override
