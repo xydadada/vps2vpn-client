@@ -3,6 +3,7 @@ every address blanked. Usage: summary.py <device results dir>; the link comes
 from the SUB environment variable."""
 
 import html
+import ipaddress
 import os
 import pathlib
 import re
@@ -13,6 +14,19 @@ root = pathlib.Path(sys.argv[1])
 sub = os.environ.get('SUB', '')
 secrets = [s for s in (sub, sub.encode().hex(), urllib.parse.quote(sub, safe=''),
                        urllib.parse.urlsplit(sub).hostname if sub else '') if s]
+ipv6 = re.compile(r'(?<![0-9A-Za-z_])[0-9A-Fa-f:.]+(?:%[0-9A-Za-z_.~-]+)?(?![0-9A-Za-z_:])')
+
+
+def mask_ipv6(match):
+    candidate = match.group(0)
+    literal = candidate.rstrip('.')
+    if literal.count(':') < 2:
+        return candidate
+    try:
+        ipaddress.IPv6Address(literal.split('%', 1)[0])
+    except ipaddress.AddressValueError:
+        return candidate
+    return 'REDACTED' + candidate[len(literal):]
 
 
 def scrub(text):
@@ -20,8 +34,8 @@ def scrub(text):
     text = html.unescape(text)
     for secret in secrets:
         text = text.replace(secret, '<hidden>').replace(html.unescape(secret), '<hidden>')
-    text = re.sub(r'\b\d{1,3}(\.\d{1,3}){3}\b', 'x.x.x.x', text)
-    return re.sub(r'(?i)\b[0-9a-f]{1,4}(:[0-9a-f]{0,4}){3,7}\b', 'x:x::x', text)
+    text = ipv6.sub(mask_ipv6, text)
+    return re.sub(r'\b\d{1,3}(\.\d{1,3}){3}\b', 'REDACTED', text)
 
 
 def lines(pattern, keep, last=False):

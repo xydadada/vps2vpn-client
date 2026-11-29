@@ -1,0 +1,22 @@
+address 2001:db8::	address REDACTED
+address ::1	address REDACTED
+address ::	address REDACTED
+address 2001:db8::1.	address REDACTED.
+address [2001:db8::1]:443	address [REDACTED]:443
+address 2001:db8:0:1:2:3:4:5	address REDACTED
+address 2001:DB8:0:1:2:3:4:5	address REDACTED
+address ::ffff:198.51.100.1	address REDACTED
+address 2001:db8::198.51.100.1.	address REDACTED.
+address 2001:db8::1%REDACTED	address REDACTED
+address [2001:db8::1%REDACTED]:443	address [REDACTED]:443
+address 198.51.100.1	address REDACTED
+time 12:34:56 and 12:34	time 12:34:56 and 12:34
+time 2026-11-29T12:34:56.123	time 2026-11-29T12:34:56.123
+package com.vps2vpn.client: ready	package com.vps2vpn.client: ready
+class Example::Method: ready	class Example::Method: ready
+invalid 2001:db8:::1	invalid 2001:db8:::1
+mac 00:11:22:33:44:55	mac 00:11:22:33:44:55
+ip:2001:db8::1	ip:REDACTED
+src:::1	src:REDACTED
+time:12:34:56	time:12:34:56
+mac:00:11:22:33:44:55	mac:00:11:22:33:44:55
