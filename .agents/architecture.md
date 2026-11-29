@@ -1592,7 +1592,11 @@ directives, so consumers continue to import the same public API:
 - `BackupAction`: backup/restore orchestration over a per-run temp work directory; the view supplies where an archive
   goes (local save, WebDAV upload) or comes from. The archive format lives in `lib/common/backup.dart`, which stages a
   restore without touching the data directory; files, database rows and settings are applied only after the whole
-  archive has been read and validated.
+  archive has been read and validated. A present empty database clears rows only in override mode; a settings-only
+  archive keeps them. A running connection must accept a stop before files or rows change. Restoring reconciles the
+  selection, forces the resulting configuration to apply, and leaves the connection stopped. An apply failure is
+  reported as data restored but configuration unapplied. If file compensation fails, the work directory and its
+  `staging/replaced` files are retained for recovery; this is not a crash-safe transaction across SQLite and files.
 - `CoreAction`: core lifecycle, initialization, coalesced restart, and post-restart profile/running-state application.
 - `SystemAction`: system integration, tray, coordinated resource cleanup, terminal Core close, exit, and brightness.
 - `StoreAction`: profile storage operations.
