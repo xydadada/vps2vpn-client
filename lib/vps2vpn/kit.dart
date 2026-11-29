@@ -953,9 +953,16 @@ class VpsButton extends StatelessWidget {
               VpsIconView(icon!, size: 16, color: fg),
               const SizedBox(width: 7),
             ],
-            Text(
-              label,
-              style: vpsText(p, size: 13.5, weight: FontWeight.w600, color: fg),
+            Flexible(
+              child: Text(
+                label,
+                style: vpsText(
+                  p,
+                  size: 13.5,
+                  weight: FontWeight.w600,
+                  color: fg,
+                ),
+              ),
             ),
           ],
         ),
@@ -2134,66 +2141,78 @@ class VpsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
-    final row = Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Row(
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: ShapeDecoration(
-              color: p.track,
-              shape: RoundedSuperellipseBorder(
-                borderRadius: BorderRadius.circular(VpsRadius.small),
-                side: BorderSide(color: p.line),
+    final row = LayoutBuilder(
+      builder: (context, constraints) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: ShapeDecoration(
+                color: p.track,
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: BorderRadius.circular(VpsRadius.small),
+                  side: BorderSide(color: p.line),
+                ),
               ),
+              alignment: Alignment.center,
+              child: VpsIconView(icon, size: 17, color: p.soft),
             ),
-            alignment: Alignment.center,
-            child: VpsIconView(icon, size: 17, color: p.soft),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (info == null)
-                  Text(
-                    title,
-                    style: vpsText(p, size: 14.5, weight: FontWeight.w500),
-                  )
-                else
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          title,
-                          style: vpsText(
-                            p,
-                            size: 14.5,
-                            weight: FontWeight.w500,
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (info == null)
+                    Text(
+                      title,
+                      style: vpsText(p, size: 14.5, weight: FontWeight.w500),
+                    )
+                  else
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            title,
+                            style: vpsText(
+                              p,
+                              size: 14.5,
+                              weight: FontWeight.w500,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                      VpsInfoTip(info!),
-                    ],
-                  ),
-                if (subtitle != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      subtitle!,
-                      style: vpsText(p, size: 12.5, color: p.soft),
+                        const SizedBox(width: 6),
+                        VpsInfoTip(info!),
+                      ],
                     ),
-                  ),
-              ],
+                  if (subtitle != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        subtitle!,
+                        style: vpsText(p, size: 12.5, color: p.soft),
+                      ),
+                    ),
+                ],
+              ),
             ),
-          ),
-          trailing ??
-              (onTap != null
-                  ? VpsIconView(VpsIcon.chevron, size: 18, color: p.muted)
-                  : const SizedBox()),
-        ],
+            (trailing == null
+                    ? null
+                    : ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: math.max(
+                            0,
+                            (constraints.maxWidth - 48) / 2,
+                          ),
+                        ),
+                        child: trailing,
+                      )) ??
+                (onTap != null
+                    ? VpsIconView(VpsIcon.chevron, size: 18, color: p.muted)
+                    : const SizedBox()),
+          ],
+        ),
       ),
     );
     if (onTap == null) {

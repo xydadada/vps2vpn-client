@@ -1007,21 +1007,28 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
                 ),
               ),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                if (total > 0)
-                  Text(
-                    tr(
-                      context,
-                      '已用 ${used.traffic.spaced} / ${total.traffic.spaced}',
-                      'Used ${used.traffic.spaced} of ${total.traffic.spaced}',
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: total > 0
+                    ? WrapAlignment.spaceBetween
+                    : WrapAlignment.end,
+                spacing: 12,
+                runSpacing: 4,
+                children: [
+                  if (total > 0)
+                    Text(
+                      tr(
+                        context,
+                        '已用 ${used.traffic.spaced} / ${total.traffic.spaced}',
+                        'Used ${used.traffic.spaced} of ${total.traffic.spaced}',
+                      ),
+                      style: vpsText(p, size: 12.5, color: p.soft),
                     ),
-                    style: vpsText(p, size: 12.5, color: p.soft),
-                  ),
-                const Spacer(),
-                if (expire != null)
-                  Text(expire, style: vpsText(p, size: 12.5, color: p.soft)),
-              ],
+                  if (expire != null)
+                    Text(expire, style: vpsText(p, size: 12.5, color: p.soft)),
+                ],
+              ),
             ),
           ],
           if (hasSubscriptionExtras(sub)) ...[
