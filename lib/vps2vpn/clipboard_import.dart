@@ -54,16 +54,17 @@ bool vpsLooksLikeSubscription(String copied, String link) {
       );
 }
 
+/// Judged by this import's own result, so a subscription added or deleted
+/// elsewhere meanwhile does not count.
 Future<VpsImportResult> vpsImportLink(WidgetRef ref, String link) async {
-  final before = ref.read(profilesProvider).length;
   try {
-    await ref.read(profilesActionProvider.notifier).addProfileFromLink(link);
+    final added = await ref
+        .read(profilesActionProvider.notifier)
+        .addProfileFromLink(link);
+    return added != null ? VpsImportResult.added : VpsImportResult.failed;
   } catch (_) {
     return VpsImportResult.failed;
   }
-  return ref.read(profilesProvider).length > before
-      ? VpsImportResult.added
-      : VpsImportResult.failed;
 }
 
 String? vpsImportNote(
@@ -130,7 +131,12 @@ class _VpsClipboardOfferState extends ConsumerState<VpsClipboardOffer> {
     final link = _link;
     if (link == null || _busy) return;
     setState(() => _busy = true);
-    final result = await vpsImportLink(ref, link);
+    final VpsImportResult result;
+    try {
+      result = await vpsImportLink(ref, link);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
     if (!mounted) return;
     setState(() {
       _busy = false;
@@ -327,12 +333,18 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
       _busy = true;
       _error = null;
     });
-    final String? error;
-    if (widget.replace case final replace?) {
-      error = await replace(link);
-    } else {
-      final result = await vpsImportLink(ref, link);
-      error = mounted ? vpsImportNote(context, result) : null;
+    String? error;
+    try {
+      if (widget.replace case final replace?) {
+        error = await replace(link);
+      } else {
+        final result = await vpsImportLink(ref, link);
+        error = mounted ? vpsImportNote(context, result) : null;
+      }
+    } catch (_) {
+      error = mounted ? vpsImportNote(context, VpsImportResult.failed) : null;
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
     if (!mounted) return;
     setState(() {

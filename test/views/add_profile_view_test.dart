@@ -21,13 +21,14 @@ class _RecordingProfilesAction extends ProfilesAction {
   final ageSecretKeys = <String>[];
 
   @override
-  Future<void> addProfileFromLink(
+  Future<Profile?> addProfileFromLink(
     String link, {
     String? label,
     String ageSecretKey = '',
   }) async {
     singles.add(link);
     ageSecretKeys.add(ageSecretKey);
+    return null;
   }
 
   @override

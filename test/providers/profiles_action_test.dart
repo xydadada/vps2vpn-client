@@ -125,11 +125,12 @@ void main() {
         {'name': 'HK', 'type': 'vless', 'server': 'hk.example.com'},
       ]);
 
-      await container
+      final added = await container
           .read(profilesActionProvider.notifier)
           .addProfileFromLink(link);
 
       final profile = container.read(profilesProvider).single;
+      expect(added?.id, profile.id);
       expect(profile.type, ProfileType.file);
       expect(profile.url, isEmpty);
       expect(profile.label, 'HK');
@@ -175,11 +176,13 @@ void main() {
       decodesTo(link, const []);
       await pumpHost(tester);
 
-      await container
+      final added = await container
           .read(profilesActionProvider.notifier)
           .addProfileFromLink(link);
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
+
+      expect(added, isNull);
 
       expect(find.text(currentAppLocalizations.shareLinksInvalid), findsOne);
       expect(container.read(profilesProvider), isEmpty);

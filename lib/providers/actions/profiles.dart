@@ -461,7 +461,8 @@ class ProfilesAction extends _$ProfilesAction {
     ref.read(currentPageLabelProvider.notifier).value = PageLabel.profiles;
   }
 
-  Future<void> addProfileFromLink(
+  /// The added profile, or null when it was not added.
+  Future<Profile?> addProfileFromLink(
     String link, {
     String? label,
     String ageSecretKey = '',
@@ -483,6 +484,7 @@ class ProfilesAction extends _$ProfilesAction {
     if (profile != null) {
       putProfile(profile, select: true);
     }
+    return profile;
   }
 
   /// Ids are taken up front so the list keeps the order of [links]; the share
