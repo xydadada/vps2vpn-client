@@ -264,8 +264,12 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.textContaining('may be gone'), findsOneWidget);
-      expect(find.textContaining('Your nodes still work'), findsOneWidget);
+      expect(find.textContaining('has not answered for 4 d'), findsOneWidget);
+      expect(
+        find.textContaining('node availability has not been verified'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('nodes still work'), findsNothing);
       await tester.tap(find.text('Replace link'));
       await tester.pump();
       expect(find.text('Replace'), findsOneWidget);
