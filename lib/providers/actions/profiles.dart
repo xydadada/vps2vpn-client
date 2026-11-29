@@ -179,7 +179,31 @@ class ProfilesAction extends _$ProfilesAction {
     }
   }
 
-  Future<void> updateProfile(Profile profile, {bool showLoading = false}) {
+  Future<void> updateProfile(Profile profile, {bool showLoading = false}) =>
+      _updateProfile(profile, showLoading: showLoading);
+
+  /// An old queued snapshot must not become another credential edit.
+  Future<void> refreshProfileSource(Profile profile) =>
+      _updateProfile(profile, sourceOnly: true);
+
+  Future<void> _updateProfile(
+    Profile profile, {
+    bool showLoading = false,
+    bool sourceOnly = false,
+  }) {
+    final owner = ref.read(profilesProvider.notifier);
+    final source = owner.sourceIdentity(profile.id);
+    void checkSource() {
+      if (sourceOnly &&
+          (!ref.mounted ||
+              source == null ||
+              !identical(owner.sourceIdentity(profile.id), source) ||
+              ref.read(profilesProvider).getProfile(profile.id)?.url !=
+                  profile.url)) {
+        throw StateError('Subscription source changed');
+      }
+    }
+
     final previous = _profileUpdates[profile.id];
     final completer = Completer<void>();
     _profileUpdates[profile.id] = completer.future;
@@ -191,6 +215,7 @@ class ProfilesAction extends _$ProfilesAction {
         if (previous != null) {
           await previous.catchError((Object _) {});
         }
+        checkSource();
         final existing = ref.read(profilesProvider).getProfile(profile.id);
         if (existing == null) {
           return;
@@ -205,6 +230,7 @@ class ProfilesAction extends _$ProfilesAction {
         // vps2vpn: the subscription card says what the update brought.
         final health = ref.read(vpsProfileHealthProvider.notifier);
         final before = await vpsReadSnapshot(target.id);
+        checkSource();
         final Profile updated;
         try {
           updated = await target.update(
@@ -214,6 +240,7 @@ class ProfilesAction extends _$ProfilesAction {
           health.failed(target.id, e, vpsUpdateErrorText(e));
           rethrow;
         }
+        checkSource();
         // The download can take minutes; edits and deletes made meanwhile win.
         final latest = ref.read(profilesProvider).getProfile(target.id);
         if (latest == null) {

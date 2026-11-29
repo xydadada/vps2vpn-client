@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:collection/collection.dart';
+import 'package:drift/drift.dart' as drift;
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -139,10 +140,31 @@ Stream<Set<String>> customGroupNames(Ref ref) {
 
 @Riverpod(keepAlive: true)
 class Profiles extends _$Profiles {
+  final _sources = <int, Object>{};
+
+  /// Source identity invalidates an earlier operation even across A -> B -> A.
+  Object? sourceIdentity(int id) => state.getProfile(id) == null
+      ? null
+      : _sources.putIfAbsent(id, Object.new);
+
   late final _writes = _Writes(_reread);
 
   @override
   List<Profile> build() {
+    listenSelf((previous, next) {
+      final before = {for (final p in previous ?? <Profile>[]) p.id: p};
+      final ids = {for (final p in next) p.id};
+      _sources.removeWhere((id, _) => !ids.contains(id));
+      for (final p in next) {
+        final old = before[p.id];
+        if (old == null ||
+            old.type != p.type ||
+            old.url != p.url ||
+            old.ageSecretKey != p.ageSecretKey) {
+          _sources[p.id] = Object();
+        }
+      }
+    });
     ref.listen(profilesStreamProvider, (_, next) {
       if (_writes.admit()) {
         state = next.value ?? [];
@@ -245,6 +267,57 @@ class Profiles extends _$Profiles {
         }),
       ),
     );
+  }
+
+  /// Never upsert a deleted account; unrelated metadata edits survive.
+  Future<Profile?> adoptUrl({
+    required int id,
+    required Object source,
+    required String oldUrl,
+    required String newUrl,
+  }) async {
+    Profile? adopted;
+    await _writes.track(
+      () => _serial(() async {
+        if (!ref.mounted || !identical(sourceIdentity(id), source)) return;
+        final previous = state;
+        final profile = previous.getProfile(id);
+        if (profile == null ||
+            profile.type != ProfileType.url ||
+            profile.url != oldUrl) {
+          return;
+        }
+        final moved = profile.copyWith(url: newUrl);
+        final next = state.copyAndPut(moved, (item) => item.id == id);
+        state = next;
+        final committedSource = sourceIdentity(id);
+        try {
+          final count =
+              await (database.update(database.profiles)..where(
+                    (t) =>
+                        t.id.equals(id) &
+                        t.url.equals(oldUrl) &
+                        t.type.equals(ProfileType.url.name),
+                  ))
+                  .write(ProfilesCompanion(url: drift.Value(newUrl)));
+          if (count != 1) {
+            if (ref.mounted && identical(state, next)) state = previous;
+            return;
+          }
+          if (!ref.mounted) return;
+          final latest = state.getProfile(id);
+          if (identical(sourceIdentity(id), committedSource) &&
+              latest?.url == newUrl &&
+              latest?.type == ProfileType.url) {
+            adopted = latest;
+          }
+        } catch (error, stack) {
+          if (ref.mounted && identical(state, next)) state = previous;
+          Error.throwWithStackTrace(error, stack);
+        }
+      }),
+    );
+    return adopted;
   }
 
   /// Applies the changes [body] returns to the state too, so a put landing

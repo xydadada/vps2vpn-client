@@ -118,6 +118,31 @@ void main() {
     return [for (final proxy in config['proxies'] as List) proxy as Map];
   }
 
+  test(
+    'source-only refresh refuses an edited credential before fetching',
+    () async {
+      final owner = container.read(profilesProvider.notifier);
+      const old = Profile(
+        id: 1,
+        type: ProfileType.url,
+        url: 'https://example.com/old',
+        autoUpdateDuration: Duration.zero,
+      );
+      owner.put(old.copyWith(url: 'https://example.com/new'));
+      await expectLater(
+        container
+            .read(profilesActionProvider.notifier)
+            .refreshProfileSource(old),
+        throwsStateError,
+      );
+      expect(
+        container.read(profilesProvider).single.url,
+        'https://example.com/new',
+      );
+      verifyNever(() => core.validateConfig(any()));
+    },
+  );
+
   group('addProfileFromLink with a share link', () {
     test('saves a file profile named after the proxy it holds', () async {
       const link = 'vless://id@hk.example.com:443#HK';
