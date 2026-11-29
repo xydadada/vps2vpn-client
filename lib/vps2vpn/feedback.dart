@@ -334,8 +334,14 @@ final _unreadNotices = VpsFeedbackUnread(
 /// Once the panel answers, what waits goes out; a new reply is told once.
 final vpsFeedbackSyncProvider = Provider.autoDispose<void>((ref) {
   if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+  vpsSynchronizeFeedback(ref);
+});
+
+void vpsSynchronizeFeedback(Ref ref, {VpsFeedbackUnread? notices}) {
   final profile = ref.watch(currentProfileProvider);
-  final member = ref.watch(vpsMemberProvider).value?.member;
+  final result = ref.watch(vpsMemberProvider);
+  if (result.isLoading || result.hasError) return;
+  final member = result.value?.member;
   if (profile == null || member == null || !member.feedback) return;
   unawaited(
     ref.read(vpsFeedbackOutboxProvider.notifier).flush((draft, answer) {
@@ -359,7 +365,7 @@ final vpsFeedbackSyncProvider = Provider.autoDispose<void>((ref) {
     }),
   );
   unawaited(
-    _unreadNotices
+    (notices ?? _unreadNotices)
         .observe(
           key: vpsFeedbackUnreadKey(profile.id, profile.url),
           unread: member.feedbackUnread,
@@ -367,6 +373,8 @@ final vpsFeedbackSyncProvider = Provider.autoDispose<void>((ref) {
               ref.mounted &&
               ref.read(currentProfileProvider)?.id == profile.id &&
               ref.read(currentProfileProvider)?.url == profile.url &&
+              !ref.read(vpsMemberProvider).isLoading &&
+              !ref.read(vpsMemberProvider).hasError &&
               identical(ref.read(vpsMemberProvider).value?.member, member),
           show: () {
             final context = globalState.navigatorKey.currentContext;
@@ -385,7 +393,7 @@ final vpsFeedbackSyncProvider = Provider.autoDispose<void>((ref) {
           commonPrint.log('Could not persist the feedback notice count');
         }),
   );
-});
+}
 
 String _why(BuildContext context, VpsFeedbackAnswer answer) =>
     switch (answer.outcome) {
