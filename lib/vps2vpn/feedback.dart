@@ -9,6 +9,7 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/vps2vpn/diagnose.dart';
+import 'package:fl_clash/vps2vpn/feedback_unread.dart';
 import 'package:fl_clash/vps2vpn/home.dart' show mainGroup;
 import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
@@ -325,13 +326,17 @@ VpsFeedbackPost _postFor(Ref ref) => (base, body) async {
   );
 };
 
-int? _toldUnread;
+final _unreadNotices = VpsFeedbackUnread(
+  load: preferences.getVpsFeedback,
+  save: preferences.setVpsFeedback,
+);
 
 /// Once the panel answers, what waits goes out; a new reply is told once.
 final vpsFeedbackSyncProvider = Provider.autoDispose<void>((ref) {
   if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+  final profile = ref.watch(currentProfileProvider);
   final member = ref.watch(vpsMemberProvider).value?.member;
-  if (member == null || !member.feedback) return;
+  if (profile == null || member == null || !member.feedback) return;
   unawaited(
     ref.read(vpsFeedbackOutboxProvider.notifier).flush((draft, answer) {
       final context = globalState.navigatorKey.currentContext;
@@ -353,25 +358,33 @@ final vpsFeedbackSyncProvider = Provider.autoDispose<void>((ref) {
       );
     }),
   );
-  final unread = member.feedbackUnread;
-  unawaited(() async {
-    _toldUnread ??=
-        int.tryParse(await preferences.getVpsFeedback('ToldUnread') ?? '') ?? 0;
-    if (unread == _toldUnread) return;
-    final more = unread > _toldUnread!;
-    _toldUnread = unread;
-    await preferences.setVpsFeedback('ToldUnread', '$unread');
-    if (!more) return;
-    final context = globalState.navigatorKey.currentContext;
-    if (context == null || !context.mounted) return;
-    dialogs.showBanner(
-      tr(
-        context,
-        '管理员回复了你的反馈，请到「设置」→「反馈问题」查看',
-        'The admin replied to your feedback; see Settings > Feedback',
-      ),
-    );
-  }());
+  unawaited(
+    _unreadNotices
+        .observe(
+          key: vpsFeedbackUnreadKey(profile.id, profile.url),
+          unread: member.feedbackUnread,
+          isCurrent: () =>
+              ref.mounted &&
+              ref.read(currentProfileProvider)?.id == profile.id &&
+              ref.read(currentProfileProvider)?.url == profile.url &&
+              identical(ref.read(vpsMemberProvider).value?.member, member),
+          show: () {
+            final context = globalState.navigatorKey.currentContext;
+            if (context == null || !context.mounted) return false;
+            dialogs.showBanner(
+              tr(
+                context,
+                '管理员回复了你的反馈，请到「设置」→「反馈问题」查看',
+                'The admin replied to your feedback; see Settings > Feedback',
+              ),
+            );
+            return true;
+          },
+        )
+        .catchError((Object _) {
+          commonPrint.log('Could not persist the feedback notice count');
+        }),
+  );
 });
 
 String _why(BuildContext context, VpsFeedbackAnswer answer) =>
