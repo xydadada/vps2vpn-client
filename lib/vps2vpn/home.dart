@@ -176,8 +176,11 @@ final _protocolTail = RegExp(
   final head = tail == null ? name : name.substring(0, tail.start);
   final m = _rateTail.firstMatch(head);
   if (m != null && m.start > 0) {
-    rate = double.tryParse(m[1] ?? m[2] ?? m[3]!);
-    name = head.substring(0, m.start) + (tail?[0] ?? '');
+    final parsed = double.tryParse(m[1] ?? m[2] ?? m[3]!);
+    if (parsed != null && parsed.isFinite) {
+      rate = parsed;
+      name = head.substring(0, m.start) + (tail?[0] ?? '');
+    }
   }
   name = name.replaceAll(_flagPair, '').trim();
   return (name: name.isEmpty ? raw : name, rate: rate);
@@ -304,8 +307,11 @@ const _builtinOutbounds = {
 bool vpsBuiltinOutbound(String name) =>
     _builtinOutbounds.contains(name.trim().toUpperCase());
 
-String _rateText(double rate) =>
-    rate == rate.roundToDouble() ? '${rate.round()}' : '$rate';
+String _rateText(double rate) => !rate.isFinite
+    ? '?'
+    : rate == rate.truncateToDouble()
+    ? rate.toStringAsFixed(0)
+    : '$rate';
 
 String vpsRateText(double rate) => '${_rateText(rate)}×';
 
