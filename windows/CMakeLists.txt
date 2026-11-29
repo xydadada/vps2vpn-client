@@ -121,9 +121,10 @@ install(CODE "
     file(SHA256 \"\${helper_dst}\" helper_dst_hash)
     if(NOT helper_src_hash STREQUAL helper_dst_hash)
       message(STATUS \"Stopping the Helper running from \${helper_dst} before installing the Debug build\")
-      file(TO_NATIVE_PATH \"\${helper_dst}\" helper_dst_native)
-      execute_process(COMMAND powershell -NoProfile -NonInteractive -Command
-        \"Get-Process -Name vps2vpnHelperService -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '\${helper_dst_native}' } | Stop-Process -Force\"
+      execute_process(COMMAND \"${CMAKE_COMMAND}\" -E env
+        \"VPS2VPN_DEBUG_HELPER_PATH=\${helper_dst}\"
+        powershell -NoProfile -NonInteractive -Command
+        \"Get-Process -Name vps2vpnHelperService -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq [System.IO.Path]::GetFullPath($env:VPS2VPN_DEBUG_HELPER_PATH) } | Stop-Process -Force\"
         OUTPUT_QUIET ERROR_QUIET)
     endif()
   endif()
