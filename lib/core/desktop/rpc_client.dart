@@ -340,7 +340,7 @@ final class CoreRpcClient implements CoreRpcChannel {
 
   void _handleFrameError(Object error, StackTrace stackTrace) {
     commonPrint.log(
-      'Transport data stream error: $error',
+      'Transport data stream error: ${error.runtimeType}',
       logLevel: LogLevel.debug,
     );
   }

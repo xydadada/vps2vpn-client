@@ -8,6 +8,7 @@ import 'package:fl_clash/core/event.dart';
 import 'package:fl_clash/core/method.dart';
 import 'package:fl_clash/core/spill.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart';
 
@@ -47,6 +48,35 @@ Uint8List _connectionsFrame(Object? id, int count) {
 Object? _connectionCount(Object? result) => trackerInfosOf(result).length;
 
 void main() {
+  test(
+    'frame stream errors log metadata and do not discard pending calls',
+    () async {
+      final logs = <String>[];
+      final previousDebugPrint = debugPrint;
+      debugPrint = (message, {wrapWidth}) => logs.add(message ?? '');
+      addTearDown(() => debugPrint = previousDebugPrint);
+      final transport = FakeDesktopCoreTransport.connected();
+      final client = CoreRpcClient(transport);
+      addTearDown(client.close);
+      addTearDown(transport.close);
+      final invocation = client.invoke(method: CoreMethod.coreInitialized);
+      final request = await _sentRequest(transport);
+
+      transport.addFrameError(
+        const FormatException('REDACTED_MESSAGE', 'REDACTED_SOURCE'),
+      );
+      await pumpEventQueue();
+      transport.addJson({'id': request['id'], 'result': true});
+
+      expect(await invocation, isTrue);
+      expect(
+        logs.single,
+        contains('Transport data stream error: FormatException'),
+      );
+      expect(logs.join(), isNot(contains('REDACTED')));
+    },
+  );
+
   test('reads a response the Core spilled to a file', () async {
     final home = Directory.systemTemp.createTempSync('rpc_spill');
     addTearDown(() => home.deleteSync(recursive: true));

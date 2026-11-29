@@ -177,7 +177,7 @@ final class HelperClient {
           ? _readyFromOk(response, logFailure)
           : _notReadyFromPing(response, logFailure);
     } catch (error) {
-      _logPingFailure('helper ping failed: $error', logFailure);
+      _logPingFailure('helper ping failed: ${error.runtimeType}', logFailure);
       return HelperReadiness.notReady;
     } finally {
       timeoutTimer?.cancel();
@@ -192,7 +192,7 @@ final class HelperClient {
       return HelperReadiness.notReady;
     }
     if (protocolVersion != helperProtocolVersion) {
-      _logPingFailure('helper protocol mismatch: $protocolVersion', logFailure);
+      _logPingFailure('helper protocol mismatch', logFailure);
       return HelperReadiness.notReady;
     }
     final matches = _pathContext.equals(
@@ -225,18 +225,10 @@ final class HelperClient {
         );
         return HelperReadiness.notReady;
       }
-      _logPingFailure(
-        'helper returned an unrecognized conflict '
-        '(protocol $protocolVersion)',
-        logFailure,
-      );
+      _logPingFailure('helper returned an unrecognized conflict', logFailure);
       return HelperReadiness.notReady;
     }
-    _logPingFailure(
-      'helper ping returned HTTP $statusCode '
-      '(protocol $protocolVersion)',
-      logFailure,
-    );
+    _logPingFailure('helper ping returned HTTP $statusCode', logFailure);
     return HelperReadiness.notReady;
   }
 

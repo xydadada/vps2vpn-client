@@ -117,6 +117,10 @@ final class FakeDesktopCoreTransport implements DesktopCoreTransport {
     _frameController.add(value);
   }
 
+  void addFrameError(Object error) {
+    _frameController.addError(error);
+  }
+
   void fail(Object error, [StackTrace? stackTrace]) {
     state = DesktopTransportState.failed;
     _failure = TransportFailed(error, stackTrace ?? StackTrace.current);

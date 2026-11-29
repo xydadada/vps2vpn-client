@@ -13,7 +13,7 @@ List<CoreEvent> coreEventsFromData(Object? data) {
       events.add(CoreEvent.fromJson(Map<String, Object?>.from(item)));
     } catch (error) {
       commonPrint.log(
-        'Unable to parse Core event: $error',
+        'Unable to parse Core event: ${error.runtimeType}',
         logLevel: LogLevel.error,
       );
     }
@@ -103,7 +103,7 @@ class CoreEventManager {
           }
         } catch (error) {
           commonPrint.log(
-            'Unable to dispatch Core event ${event.type.name}: $error',
+            'Unable to dispatch Core event ${event.type.name}: ${error.runtimeType}',
             logLevel: LogLevel.error,
           );
         }
