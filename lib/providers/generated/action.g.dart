@@ -554,7 +554,7 @@ final class MitmModulesActionProvider
   }
 }
 
-String _$mitmModulesActionHash() => r'5afcf4a06dc125e01e1366c5156d9f11fe4e7485';
+String _$mitmModulesActionHash() => r'3545c6af765be9ab91765f6398a4adae39f43c15';
 
 abstract class _$MitmModulesAction extends $Notifier<void> {
   void build();
