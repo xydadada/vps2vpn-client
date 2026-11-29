@@ -125,6 +125,9 @@ final _autoTried = <String>{};
 @visibleForTesting
 void resetVpsAutoUpdate() => _autoTried.clear();
 
+const _maxInstallerBytes = 512 * 1024 * 1024;
+const _maxSignatureBytes = 4096;
+
 /// Reads the installer at [path] and its `.sig` again, hashing the same bytes
 /// it counts. A link, a folder or a file changed since the download fails.
 Future<bool> vpsInstallerVerified(
@@ -132,20 +135,33 @@ Future<bool> vpsInstallerVerified(
   String publicKeyHex = vpsUpdatePublicKeyHex,
 }) async {
   final sigPath = '$path.sig';
-  for (final entry in [path, sigPath]) {
-    final type = await FileSystemEntity.type(entry, followLinks: false);
-    if (type != FileSystemEntityType.file) return false;
-  }
   try {
-    final signature = await File(
-      sigPath,
-    ).openRead(0, 1024).transform(utf8.decoder).join();
+    for (final entry in [path, sigPath]) {
+      final type = await FileSystemEntity.type(entry, followLinks: false);
+      if (type != FileSystemEntityType.file) return false;
+    }
+    final length = await File(path).length();
+    final signatureLength = await File(sigPath).length();
+    if (length <= 0 ||
+        length > _maxInstallerBytes ||
+        signatureLength <= 0 ||
+        signatureLength > _maxSignatureBytes) {
+      return false;
+    }
+    final signature = await File(sigPath)
+        .openRead(0, _maxSignatureBytes + 1)
+        .fold<List<int>>([], (bytes, chunk) => bytes..addAll(chunk));
     final (sha256Hex, size) = await Isolate.run(() => _hashFile(path));
+    if (size != length || signature.length != signatureLength) return false;
+    for (final entry in [path, sigPath]) {
+      final type = await FileSystemEntity.type(entry, followLinks: false);
+      if (type != FileSystemEntityType.file) return false;
+    }
     return vpsVerifyUpdate(
       fileName: File(path).uri.pathSegments.last,
       sha256Hex: sha256Hex,
       size: size,
-      signatureText: signature,
+      signatureText: utf8.decode(signature),
       publicKeyHex: publicKeyHex,
     );
   } on FileSystemException {
@@ -159,8 +175,11 @@ Future<(String, int)> _hashFile(String path) async {
   var size = 0;
   final digest = await sha256
       .bind(
-        File(path).openRead().map((chunk) {
+        File(path).openRead(0, _maxInstallerBytes + 1).map((chunk) {
           size += chunk.length;
+          if (size > _maxInstallerBytes) {
+            throw const FormatException('Installer exceeds size limit');
+          }
           return chunk;
         }),
       )
