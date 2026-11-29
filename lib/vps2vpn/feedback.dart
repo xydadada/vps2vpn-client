@@ -45,8 +45,8 @@ final _longToken = RegExp(
   r'(?<![\w+/=-])(?=[\w+/=-]*\d)(?=[\w+/=-]*[A-Za-z])[\w+/=-]{24,}',
 );
 
-/// Subscription tokens, passwords and keys (quoted or not), credentials in a
-/// link or an auth header, UUIDs, and the last half of every IP address; the panel masks again, but nothing leaves unmasked.
+/// Masks known credential forms. Arbitrary prose and private URLs can still
+/// contain sensitive data, so producers must omit it from diagnostic logs.
 String vpsMaskSecrets(String text) {
   var s = text.replaceAll(_subPath, '/s/***');
   s = s.replaceAllMapped(_userInfo, (m) => '${m[1]}***@');
@@ -164,9 +164,14 @@ String vpsFeedbackLog(WidgetRef ref, {int lines = 200}) {
   final logs = ref.read(logsProvider).list;
   return [
     for (final log in logs.skip(logs.length > lines ? logs.length - lines : 0))
-      '${log.dateTime} [${log.logLevel.name}] ${log.payload}',
+      '${log.dateTime} [${log.logLevel.name}] ${_feedbackLogPayload(log.payload)}',
   ].join('\n');
 }
+
+String _feedbackLogPayload(String payload) =>
+    payload.startsWith('[APP] Wi-fi SSID:')
+    ? '[APP] Wi-Fi name omitted from legacy log'
+    : payload;
 
 /// The note as text, for another provider's support or for an issue.
 String vpsFeedbackText(Map<String, Object?> body) {

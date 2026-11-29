@@ -308,7 +308,7 @@ class MitmModulesAction extends _$MitmModulesAction {
     } catch (e) {
       if (ref.mounted) {
         commonPrint.log(
-          'MITM module clean: ${compactError(e)}',
+          'MITM module clean: ${diagnosticError(e)}',
           logLevel: LogLevel.warning,
         );
       }
@@ -335,7 +335,7 @@ class MitmModulesAction extends _$MitmModulesAction {
             return name;
           } catch (e) {
             commonPrint.log(
-              'MITM resource download failed: ${compactError(e)}',
+              'MITM resource download failed: ${diagnosticError(e)}',
               logLevel: LogLevel.warning,
             );
             final name = previous[url];
@@ -449,7 +449,7 @@ class MitmModulesAction extends _$MitmModulesAction {
           await updateModule(module);
         } catch (e) {
           commonPrint.log(
-            'auto update ${module.name}: ${compactError(e)}',
+            'MITM module auto update: ${diagnosticError(e)}',
             logLevel: LogLevel.warning,
           );
         }

@@ -20,6 +20,9 @@ String compactError(Object error) {
   return error.toString();
 }
 
+String diagnosticError(Object error) =>
+    error is DioException ? compactError(error) : '${error.runtimeType}';
+
 class CommonPrint {
   static CommonPrint? _instance;
 

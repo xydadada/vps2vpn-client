@@ -86,11 +86,14 @@ class _ConnectivityManagerState extends ConsumerState<ConnectivityManager> {
     try {
       final ssid = await _readSsid();
       if (_publishSsid(requestId, ssid)) {
-        commonPrint.log('Wi-fi SSID: $ssid', logLevel: LogLevel.info);
+        commonPrint.log(
+          ssid == null ? 'Wi-Fi name unavailable' : 'Wi-Fi name available',
+          logLevel: LogLevel.info,
+        );
       }
     } catch (error) {
       commonPrint.log(
-        'Unable to read the Wi-Fi SSID: $error',
+        'Unable to read the Wi-Fi name (${diagnosticError(error)})',
         logLevel: LogLevel.warning,
       );
       _publishSsid(requestId, null);
