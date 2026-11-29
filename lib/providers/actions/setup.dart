@@ -514,10 +514,7 @@ class SetupAction extends _$SetupAction {
         );
   }
 
-  // False means building the profile, the config write, or the Core setup
-  // step failed; a profile that fails to build is still pushed to the Core
-  // as the empty config so it never keeps serving the previous one.
-  // authorizeCore failures still throw.
+  // A failed build keeps the previous Core config; authorization errors throw.
   Future<bool> applyProfile({
     bool silence = false,
     bool force = false,
@@ -855,23 +852,39 @@ class SetupAction extends _$SetupAction {
   }) async {
     var profile = ref.read(currentProfileProvider) ?? recoverMissingProfile();
     final missing = profile;
-    // A refresh failure is surfaced by safeRun; setup keeps the old profile.
-    final nextProfile = missing == null
-        ? null
-        : await globalState.safeRun(
-            () => ref
-                .read(profilesActionProvider.notifier)
-                .downloadMissingProfile(missing),
-          );
-    if (nextProfile != null) {
-      profile = nextProfile;
+    final selectedId = ref.read(currentProfileIdProvider);
+    bool stillSelected() {
+      if (!ref.mounted || ref.read(currentProfileIdProvider) != selectedId) {
+        return false;
+      }
+      final current = ref.read(currentProfileProvider);
+      return current?.id == missing?.id &&
+          current?.type == missing?.type &&
+          current?.url == missing?.url &&
+          current?.ageSecretKey == missing?.ageSecretKey;
     }
-    commonPrint.log('setup ===> ${profile?.realLabel}');
-    final patchConfig = ref.read(patchClashConfigProvider);
-    final shouldContinueSetup = await requestAdmin(patchConfig.tun.enable);
+
+    // A refresh failure is surfaced by safeRun; setup keeps the old profile.
+    if (missing != null) {
+      await globalState.safeRun(
+        () => ref
+            .read(profilesActionProvider.notifier)
+            .downloadMissingProfile(missing),
+      );
+    }
+    if (!stillSelected()) return _SetupTaskResult.failed;
+    final requestedTun = ref.read(patchClashConfigProvider).tun.enable;
+    final shouldContinueSetup = await requestAdmin(requestedTun);
     if (!shouldContinueSetup) {
       return _SetupTaskResult.handoffToCoreRestart;
     }
+    if (!stillSelected()) return _SetupTaskResult.failed;
+    profile = ref.read(currentProfileProvider);
+    final patchConfig = ref.read(patchClashConfigProvider);
+    if (patchConfig.tun.enable && !requestedTun) {
+      return _SetupTaskResult.failed;
+    }
+    commonPrint.log('setup ===> ${profile?.realLabel}');
     final pushWatch = Stopwatch()..start();
     final realPatchConfig = _effectivePatchConfig(patchConfig);
     final networkSetting = ref.read(networkSettingProvider);
