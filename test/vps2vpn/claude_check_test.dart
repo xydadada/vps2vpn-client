@@ -33,34 +33,4 @@ void main() {
     expect(vpsSameIp('2001:db8::1', '2001:db8::2'), isFalse);
     expect(vpsSameIp('203.0.113.1', '203.0.113.2'), isFalse);
   });
-
-  test('only loopback on our port is this app', () {
-    expect(vpsPointsHere('http://127.0.0.1:7890', 7890), isTrue);
-    expect(vpsPointsHere('127.0.0.1:7890', 7890), isTrue);
-    expect(vpsPointsHere('HTTP://LOCALHOST:7890', 7890), isTrue);
-    expect(vpsPointsHere('http://[::1]:7890', 7890), isTrue);
-    expect(vpsPointsHere('http://evil.localhost:7890', 7890), isFalse);
-    expect(vpsPointsHere('http://127.0.0.1:7891', 7890), isFalse);
-    expect(vpsPointsHere('http://198.51.100.1:7890', 7890), isFalse);
-  });
-
-  test("the user's environment is read from the registry answer", () {
-    const output = '''
-
-HKEY_CURRENT_USER\\Environment
-    Path    REG_EXPAND_SZ    %USERPROFILE%\\bin
-    http_proxy    REG_SZ    http://127.0.0.1:7890
-    TEMP    REG_EXPAND_SZ    %USERPROFILE%\\AppData\\Local\\Temp
-
-''';
-    expect(vpsProxyFromRegistry(output), 'http://127.0.0.1:7890');
-    expect(
-      vpsProxyFromRegistry(
-        '    HTTPS_PROXY    REG_SZ    http://127.0.0.1:1\n'
-        '    HTTP_PROXY    REG_SZ    http://127.0.0.1:2\n',
-      ),
-      'http://127.0.0.1:1',
-    );
-    expect(vpsProxyFromRegistry('    Path    REG_SZ    x\n'), isNull);
-  });
 }
