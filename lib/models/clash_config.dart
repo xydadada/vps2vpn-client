@@ -1177,7 +1177,9 @@ Object? unusableMixedPort(Object? patchJson) {
 
 int _mixedPortFromJson(Object? value) => switch (value) {
   final num port
-      when port == port.truncate() && isUsableMixedPort(port.toInt()) =>
+      when port.isFinite &&
+          port == port.truncate() &&
+          isUsableMixedPort(port.toInt()) =>
     port.toInt(),
   _ => defaultMixedPort,
 };

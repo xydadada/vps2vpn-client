@@ -694,6 +694,34 @@ void main() {
       }
     });
 
+    test('non-finite ports fall back and remain reportable', () {
+      for (final stored in [
+        double.infinity,
+        double.negativeInfinity,
+        double.nan,
+      ]) {
+        final patch = <String, Object?>{'mixed-port': stored};
+        expect(PatchClashConfig.fromJson(patch).mixedPort, defaultMixedPort);
+        expect(unusableMixedPort(patch), isNotNull);
+      }
+    });
+
+    test('an overflowing JSON exponent cannot abort startup validation', () {
+      final stored =
+          jsonDecode(
+                '{"currentProfileId":42,"patchClashConfig":'
+                '{"mixed-port":1e999,"allow-lan":true}}',
+              )
+              as Map<String, Object?>;
+      final patch = stored['patchClashConfig'] as Map<String, Object?>;
+      expect((patch['mixed-port'] as num).isFinite, isFalse);
+      expect(unusableMixedPort(patch), double.infinity);
+      final config = Config.fromJson(stored);
+      expect(config.patchClashConfig.mixedPort, defaultMixedPort);
+      expect(config.patchClashConfig.allowLan, isTrue);
+      expect(config.currentProfileId, 42);
+    });
+
     test('a usable port and the other ports at 0 are kept', () {
       final config = PatchClashConfig.fromJson({
         'mixed-port': 7899,
