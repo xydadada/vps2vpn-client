@@ -8,6 +8,7 @@ import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/core/desktop/helper_client.dart';
 import 'package:fl_clash/core/desktop/launcher.dart';
 import 'package:fl_clash/core/desktop/model.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fakes.dart';
@@ -17,6 +18,50 @@ const _coreSha256 =
     '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
 void main() {
+  test('readiness logs omit untrusted protocol headers', () async {
+    final logs = <String>[];
+    final previousDebugPrint = debugPrint;
+    debugPrint = (message, {wrapWidth}) => logs.add(message ?? '');
+    addTearDown(() => debugPrint = previousDebugPrint);
+    for (final status in [200, 409, 500]) {
+      final client = _client(
+        _ResponseAdapter(
+          (_) => ResponseBody.fromString(
+            'REDACTED_BODY',
+            status,
+            headers: {
+              helperProtocolVersionHeader: ['REDACTED_HEADER'],
+            },
+          ),
+        ),
+      );
+      expect(await client.readiness(), HelperReadiness.notReady);
+    }
+    expect(logs, hasLength(3));
+    expect(logs.join(), isNot(contains('REDACTED')));
+    expect(logs.last, contains('HTTP 500'));
+  });
+
+  test('readiness transport error logs omit exception contents', () async {
+    final logs = <String>[];
+    final previousDebugPrint = debugPrint;
+    debugPrint = (message, {wrapWidth}) => logs.add(message ?? '');
+    addTearDown(() => debugPrint = previousDebugPrint);
+    final client = _client(
+      _ResponseAdapter(
+        (options) => throw DioException(
+          requestOptions: options,
+          message: 'REDACTED_MESSAGE',
+          error: const FormatException('REDACTED_FORMAT', 'REDACTED_SOURCE'),
+        ),
+      ),
+    );
+
+    expect(await client.readiness(), HelperReadiness.notReady);
+    expect(logs.single, contains('helper ping failed: DioException'));
+    expect(logs.join(), isNot(contains('REDACTED')));
+  });
+
   test('reads the port from the key the Windows service publishes it in', () {
     final peer = File('services/helper/src/service/peer.rs').readAsStringSync();
 
@@ -627,6 +672,36 @@ void main() {
   });
 
   group('FallbackCoreLauncher', () {
+    test(
+      'fallback log keeps the accepted code without Helper error details',
+      () async {
+        final logs = <String>[];
+        final previousDebugPrint = debugPrint;
+        debugPrint = (message, {wrapWidth}) => logs.add(message ?? '');
+        addTearDown(() => debugPrint = previousDebugPrint);
+        final helper = FakeLauncher(owner: CoreProcessOwner.helper, pid: 2)
+          ..startError = const HelperException(
+            code: 'processLaunchFailed',
+            message: 'REDACTED_MESSAGE',
+            details: {'session': 'REDACTED_SESSION'},
+          );
+        final direct = FakeLauncher(owner: CoreProcessOwner.direct, pid: 3);
+        final launcher = FallbackCoreLauncher(
+          primary: helper,
+          fallback: direct,
+        );
+
+        final lease = await launcher.start(
+          sessionId: _sessionId,
+          address: 'test-address',
+        );
+
+        expect(lease, same(direct.lease));
+        expect(logs.single, contains('processLaunchFailed'));
+        expect(logs.join(), isNot(contains('REDACTED')));
+      },
+    );
+
     test('returns the Helper lease when the Helper starts the Core', () async {
       final helper = FakeLauncher(owner: CoreProcessOwner.helper, pid: 2);
       final direct = FakeLauncher(owner: CoreProcessOwner.direct, pid: 3);

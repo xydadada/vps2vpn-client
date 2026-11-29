@@ -158,7 +158,7 @@ final class HelperLauncher implements CoreProcessLauncher {
       } catch (releaseError) {
         commonPrint.log(
           'Failed to release the Helper session after a start failure: '
-          '${compactError(releaseError)}',
+          '${releaseError.runtimeType}',
           logLevel: LogLevel.warning,
         );
       }
@@ -188,7 +188,7 @@ final class FallbackCoreLauncher implements CoreProcessLauncher {
     } on HelperException catch (error) {
       if (!_preSpawnHelperErrors.contains(error.code)) rethrow;
       commonPrint.log(
-        'Helper could not start the Core ($error); '
+        'Helper could not start the Core (${error.code}); '
         'falling back to direct Core',
         logLevel: LogLevel.warning,
       );

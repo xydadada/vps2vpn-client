@@ -109,6 +109,8 @@ void main() {
       'The app lost its connection to the core: pipe closed',
       'The app lost its connection to the core',
     ]);
+    expect(logs.first, contains('cause: String'));
+    expect(logs.first, isNot(contains('pipe closed')));
     expect(
       logs.last,
       allOf(
