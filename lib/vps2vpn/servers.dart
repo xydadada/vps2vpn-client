@@ -336,7 +336,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
       }
     }
     final proxies = [...group.all];
-    final status = vpsNodeStatusByName(ref.watch(vpsNodeStatusProvider));
+    final status = ref.watch(vpsNodeStatusIndexProvider);
     int standing(String name) => switch (status[name]?.state) {
       VpsNodeState.maintenance => 2,
       VpsNodeState.congested => 1,
@@ -774,9 +774,7 @@ class _ProxyCard extends ConsumerWidget {
     final status = pinned
         ? null
         : ref.watch(
-            vpsNodeStatusProvider.select(
-              (nodes) => vpsNodeStatusByName(nodes)[proxy.name],
-            ),
+            vpsNodeStatusIndexProvider.select((index) => index[proxy.name]),
           );
     final down = status?.state == VpsNodeState.maintenance;
     final busy = status?.state == VpsNodeState.congested;

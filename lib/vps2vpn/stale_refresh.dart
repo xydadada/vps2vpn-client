@@ -161,36 +161,52 @@ final vpsConfigVersionSyncProvider = Provider.autoDispose<void>((ref) {
   );
 });
 
-final _toldDown = <String>{};
+final _toldDownProvider = Provider<Set<(String, DateTime?)>>((ref) {
+  ref.watch(vpsNodeStatusOwnerProvider);
+  return {};
+});
 
 /// The panel's word on its servers reaches the Core, and the smart line is
 /// rebuilt around a server going into or out of maintenance.
 final vpsNodeStatusSyncProvider = Provider.autoDispose<void>((ref) {
   if (Platform.environment.containsKey('FLUTTER_TEST')) return;
-  final member = ref.watch(vpsMemberProvider).value?.member;
+  vpsSynchronizeNodeStatus(ref);
+});
+
+void vpsSynchronizeNodeStatus(Ref ref) {
+  final owner = ref.watch(vpsNodeStatusOwnerProvider);
+  final told = ref.watch(_toldDownProvider);
+  final result = ref.watch(vpsMemberProvider);
+  if (result.isLoading || result.hasError) return;
+  final member = result.value?.member;
   if (member == null) return;
   final nodes = member.nodes ?? const <VpsNodeStatus>[];
   scheduleMicrotask(() {
-    if (!ref.mounted) return;
-    if (!ref.read(vpsNodeStatusProvider.notifier).set(nodes)) return;
+    if (!ref.mounted ||
+        !identical(owner, ref.read(vpsNodeStatusOwnerProvider))) {
+      return;
+    }
+    if (!ref.read(vpsNodeStatusProvider.notifier).set(nodes, owner: owner)) {
+      return;
+    }
     if (!ref.read(isStartProvider)) return;
     ref.read(setupActionProvider.notifier).applyProfileDebounce(force: true);
     final group = mainGroup(ref.read(currentGroupsStateProvider).value);
     final picked = group == null
         ? null
         : ref.read(selectedProxyNameProvider(group.name));
-    final down = vpsNodeStatusByName(ref.read(vpsNodeStatusProvider))[picked];
+    final down = ref.read(vpsNodeStatusIndexProvider)[picked];
     if (picked == null ||
         picked == vpsSmartGroupName ||
         down?.state != VpsNodeState.maintenance ||
-        !_toldDown.add('$picked|${down!.until}')) {
+        !told.add((picked, down!.until))) {
       return;
     }
     final context = globalState.navigatorKey.currentContext;
     if (context == null || !context.mounted) return;
     dialogs.showBanner(vpsMaintenanceText(context, picked, down));
   });
-});
+}
 
 String vpsMaintenanceText(
   BuildContext context,

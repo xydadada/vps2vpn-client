@@ -1074,6 +1074,7 @@ String vpsCompressIPv6(List<int> raw) {
 final vpsMemberProvider = FutureProvider.autoDispose<VpsMemberResult?>((
   ref,
 ) async {
+  ref.watch(vpsNodeStatusOwnerProvider);
   final (profileId, url, updatedAt) = ref.watch(
     currentProfileProvider.select(
       (p) => (p?.id, p?.url ?? '', p?.lastUpdateDate),
