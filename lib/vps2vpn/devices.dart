@@ -156,7 +156,8 @@ Map<String, Object?> vpsCheckInBody({
 
 /// One check-in: a removal marks this subscription and disconnects; the
 /// owner taking it back, or turning the feature off, clears the mark. Other
-/// answers (a rate limit, no network) change nothing.
+/// answers (a rate limit, no network, a 200 without `ok` and a boolean
+/// `revoked`, as a captive portal or proxy page sends) change nothing.
 Future<VpsDeviceOutcome> vpsDeviceBeat({
   required VpsDeviceCall call,
   required Map<String, Object?> body,
@@ -166,7 +167,10 @@ Future<VpsDeviceOutcome> vpsDeviceBeat({
   final (outcome, json) = await _ask(call, 'device', body: body);
   switch (outcome) {
     case VpsDeviceOutcome.ok:
-      final removed = json['revoked'] == true;
+      final removed = json['revoked'];
+      if (json['ok'] != true || removed is! bool) {
+        return VpsDeviceOutcome.unreachable;
+      }
       mark(removed);
       if (removed) await disconnect();
     case VpsDeviceOutcome.featureOff:

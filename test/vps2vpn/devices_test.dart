@@ -107,6 +107,22 @@ void main() {
       expect(disconnects, 0);
     });
 
+    test('a 200 that is not a check-in receipt changes nothing', () async {
+      for (final text in [
+        '<html>Sign in to Wi-Fi</html>',
+        '{}',
+        '{"revoked":false}',
+        '{"ok":true}',
+        '{"ok":true,"revoked":"false"}',
+        '{"ok":false,"revoked":false}',
+      ]) {
+        final (outcome, marks, disconnects) = await beat((200, text));
+        expect(outcome, VpsDeviceOutcome.unreachable, reason: text);
+        expect(marks, isEmpty, reason: text);
+        expect(disconnects, 0);
+      }
+    });
+
     test('a rate limit or no network changes nothing', () async {
       for (final answer in [(429, ''), (502, 'Bad Gateway')]) {
         final (_, marks, disconnects) = await beat(answer);
