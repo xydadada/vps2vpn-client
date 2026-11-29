@@ -1,10 +1,10 @@
 # vps2vpn 客户端交接文档
 
-更新时间：2026-11-28。仓库：`xydadada/vps2vpn-client`，主分支 `vps2vpn`（上游 FlClash 的 `main` 不用来发布）。
+更新时间：2026-11-29。源码核对基线：`0923bf12f702af5d7ce8e3c94a5770933add2838`。仓库：`xydadada/vps2vpn-client`，主分支 `vps2vpn`（上游 FlClash 的 `main` 不用来发布）。
 
 到 2026-11-27 为止，有三个 Agent 分工：客户端会话维护本仓库，服务端会话维护 `xydadada/vps2vpn`，主会话负责协调。主会话的工作是审截图、核对发布后的 `.sig`、同步测试服务器。文中的「主会话」「管理员会话」都指它。换成一个 Agent 接手以后，这些事都由它自己做：审图标准见 `.agents/vps2vpn.md`，`.sig` 的核对方法见第 2 节第 4 步，测试服务器的同步见服务端仓库 HANDOFF 里的 clientsync。远端在本机的 checkout 里叫 `private`，新克隆的仓库里叫 `origin`。本机的会话笔记外部 Agent 看不到，只供参考；有用的结论都已写进本文件。
 
-## 0. 当前进度（2026-11-28，换人接手时的准确状态；当前状态和全部待办只在这里）
+## 0. 当前进度（2026-11-29 源码核对；当前状态和全部待办只在这里）
 
 只读这一节就能接着做。
 
@@ -12,36 +12,38 @@
 
 - **Latest 是 v1.0.34**：tag 指向 `33f3dfbd84d3a0d8c7ceb43d64016fb3f56ac122`（2026-11-28 转正）。构建 45991088384，verify 45990858662，e2e gate 45993180507（install、legend 从真实 v1.0.27、upgrade 从 v1.0.33 全绿），coexist 45993187304，harsh 45993194233。SHA256SUMS 对，exe 和 zip 的 `.sig` 用服务端 `clientsync.signature_ok` 验过，加载标志 19 个文件 0 问题。
 - **测试服务器**：2026-11-28 先 `sudo vps2vpn backup`（`backups/vps2vpn-20261128.json`），再跑 `clientsync.sync`，客户端文件夹现在是 1.0.34，`setup.exe` 的 sha256 和发布一致（`74e50273…be6f`）。
-- `vps2vpn` 头上 `aa4763cf` 把 `e2e.yaml`、`coexist.yaml`、`harsh.yaml` 的默认 `tag` 改成了 v1.0.34。
-- 用户叫停时 1.0.35 **没有发**，版本号也没改。
+- `aa4763cf` 把 `e2e.yaml`、`coexist.yaml`、`harsh.yaml` 的默认 `tag` 改成了 v1.0.34；源码已继续到本节标明的核对基线。
+- 下列十项修复已进入 `vps2vpn`，`pubspec.yaml` 仍是 `1.0.34+2026112701`。源码修复进入主分支不等于已发布 1.0.35；上面的发布和测试服务器记录仍是 2026-11-28 的历史记录，本次没有重新发布或同步服务器。
 
-### 1.0.35 已写好、还没合的分支
+### 已进入当前源码的十项修复
 
-`p1-1035`（基于 `aa4763cf`，已推到 `private`）。每个提交都带测试，本地 `flutter analyze` 干净，`flutter test` 只在 CI 跑，**这个分支的 verify 还没跑完过**（run 46145663556 停在 `816dd9a7`，之后又推了两个提交）。接手后先看最新一次 verify：
+旧记录的 `p1-1035` 提交已由下列主分支提交承载。表中使用当前基线能够追溯到的 SHA，不再把旧分支列为待合，也不要重复快进它。对应 PR/Issue 的剩余边界仍须逐项审查，不能仅凭这张表关闭。
+
+这个基线的 [Source verification 46213284254](https://github.com/xydadada/vps2vpn-client/actions/runs/46213284254) 最终状态为 success，但 Dart 首轮是 5445 通过、6 跳过、88 失败；14 个文件独立重跑的 184 项通过后才变绿。首次失败与重跑结果要分开记录，不能据此宣称全套首次通过；共享入口问题继续由 #83 跟踪。这里引用已完成运行的日志，本次文档核对没有重跑 Flutter 或原生测试。
 
 | 提交 | 内容 | 对应 |
 |---|---|---|
-| `12de9cb6` | 安全模式构建跳过 runner 启动时清理残留代理（CMake 从 `DART_DEFINES` 读 `SAFE_MODE=true`） | #101，替代 #172 |
-| `75b99893` | Test Lab 摘要和截屏标签里，XML 转义过的订阅链接也遮住；verify 的 dart job 跑 `.github/testlab/summary_test.py` | 替代 #157 |
-| `11bdc9a3` | 反馈里遮住带引号的密码、链接里的账号密码、Authorization 头 | 替代 #105 |
-| `c05d39aa` | 坏掉的偏好设置只记 `FormatException(原因)`，不记内容 | 替代 #108 |
-| `5a06f3c0` | MITM 资源下载失败的日志不写链接 | 替代 #135 |
-| `1bb6c9eb` | 出口 IP 探测拒绝更多保留 IPv6 段（3fff::/20、100::/64、100:0:0:1::/64、5f00::/16） | 替代 #90 |
-| `a733b9a5` | Protobuf 长度接近 2^63 时当成二进制，不再崩 | 替代 #133 |
-| `816dd9a7` | 所有 YAML 读取共用一个转换，超过 100 万个值或 256 层就拒绝（别名炸弹） | #137 |
-| `cc249bf5` | 备份超过恢复上限（2000 个文件或 256 MB）时不写，提示原因；新增文案 `backupTooLarge` | 替代 #109 |
-| `2dcd54bd` | **P0**：点「安装」时在 isolate 里重读安装包和 `.sig`，对同一份字节算 SHA256 和大小再验 Ed25519；链接、文件夹、改过的文件都拒绝并删掉；`.sig` 先写 `.sig.part` 再改名 | 替代 #167；#168 的原生交接部分没做 |
+| `40c03d0e` | 安全模式构建跳过 runner 启动时清理残留代理（CMake 从 `DART_DEFINES` 读 `SAFE_MODE=true`） | #101，替代 #172 |
+| `498ee3e1` | Test Lab 摘要和截屏标签里，XML 转义过的订阅链接也遮住；verify 的 dart job 跑 `.github/testlab/summary_test.py` | 替代 #157 |
+| `5c07e5f4` | 反馈里遮住带引号的密码、链接里的账号密码、Authorization 头 | 替代 #105 |
+| `409d5210` | 坏掉的偏好设置只记 `FormatException(原因)`，不记内容 | 替代 #108 |
+| `ca755a01` | MITM 资源下载失败的日志不写链接 | 替代 #135 |
+| `863d39dd` | 出口 IP 探测拒绝更多保留 IPv6 段（3fff::/20、100::/64、100:0:0:1::/64、5f00::/16） | 替代 #90 |
+| `332f259f` | Protobuf 长度接近 2^63 时当成二进制，不再崩 | 替代 #133 |
+| `8e7b4730` | 所有 YAML 读取共用一个转换，超过 100 万个值或 256 层就拒绝（别名炸弹） | #137 |
+| `1c09dbf6` | 备份超过恢复上限（2000 个文件或 256 MB）时不写，提示原因；新增文案 `backupTooLarge` | 替代 #109 |
+| `0923bf12` | **P0**：点「安装」时在 isolate 里重读安装包和 `.sig`，对同一份字节算 SHA256 和大小再验 Ed25519；链接、文件夹、改过的文件都拒绝并删掉；`.sig` 先写 `.sig.part` 再改名 | 替代 #167；#168 的原生交接部分没做 |
 
-另有 `wip-110-text-cap`（一个提交）：脚本、图标集、模块的文本下载限 32 MiB，超限报 `DownloadTooLargeException`。**没进 CI**，对应 #110。
+旧交接另记有 `wip-110-text-cap`（一个提交）：脚本、图标集、模块的文本下载限 32 MiB，超限报 `DownloadTooLargeException`，当时**没进 CI**，对应 #110；它不在上表十项之内，后续状态看该单的审查与验证记录。
 
 ### 接下来（按顺序）
 
-1. 等 `p1-1035` 的 verify 变绿（挂了先修）。`2dcd54bd` 只在失败时弹一个对话框，不改界面，不用截图。
-2. 合进 `vps2vpn`（快进），等 verify 绿；单独提交 `chore: version 1.0.35`；按第 2 节发：`vps2vpn.yaml` → `e2e.yaml`（gate 含 legend）→ `coexist.yaml` → `harsh.yaml` → 自己验 SHA256、`.sig`、加载标志 → 转 Latest → 改工作流默认 tag → 测试服务器先 backup 再 `clientsync.sync`（命令：`sudo PYTHONPATH=/usr/local/lib/vps2vpn/app /usr/bin/python3 -c "from vps2vpn import clientsync, db; print(clientsync.sync(db.settings()))"`）。
-3. 关 PR 和 issue：#172 #157 #105 #108 #135 #90 #133 #109 #167 写明替代它的提交后关闭；#101 #137 修好后关；#168 留着（原生交接边界）。没处理的不要关。
-4. 剩下的待办按优先级见下面的「分拣全文」（P1 → P2 → P3）。P1 里还没做的：#92 + C10-01（崩溃后恢复系统代理快照，同时仍清掉指向本机死端口的残留代理）；B/C 包的心跳 `ok:true`、导入出错释放忙碌状态；#159 发布前源码校验和 `--enforce-lockfile`；#110（见上面的 wip 分支）；#158 分享链接；#91 #164/#174（安卓签名指纹）。2026-11-28 之后新增的 #173（只做调研）和 #175（failover 旧动作）还没看。
+1. 对照实际待合 PR 核查剩余边界，并处理 #83 的首次失败与重跑隔离；不再等待或重新合入上表十项。
+2. 下一次发布仍须先完成第 2 节的源码、安装、升级、共存和校验门禁；合并、版本号、tag、Release 与测试服务器同步由维护者另行决定。这次源码核对没有授权或执行这些操作。
+3. 给已有 PR/Issue 附上当前提交和剩余问题，是否关闭由维护者决定；#168 的原生交接边界不能因 Dart 安装前复验而视为已完成。
+4. 下面的「分拣全文」保留 2026-11-27 的优先级与施工背景（P1 → P2 → P3），不是当前未修数量清单。#92、设备心跳与导入、#159、#110、#158、#91、#164/#174，以及后来新增的 #173/#175，分别以对应 PR/Issue 的当前提交、审查和验收记录为准；有修复 PR 不等于已合入或完成真机验收。
 5. 服务端审计带来的两项客户端工作，**等服务端那边做完再做**：R-13 的客户端部分（防抖、延迟切回、换服务器时提示），以及「显示的延迟不是 ping」的文案。
-6. #150（私下报告漏洞）是仓库设置，由用户决定。#74、#75 来自外部贡献者，先核实再回复。
+6. #150（私下报告漏洞）是仓库设置，由用户决定。#74、#75 的发布与验证记录仍逐项核对，不能以源码修改代替历史产物的证据。
 
 ### 分拣全文（2026-11-27 外部审查，PR #89–#157、issue 和两个离线补丁包）
 
@@ -85,7 +87,7 @@
 
 - **安卓正式 APK（暂停，2026-11-23 用户定）**：模拟器上连上 VPN 约 1 秒后整机冻住（第 5 节）。真机测试走 Firebase Test Lab，配额恢复后还欠一次真机运行。testlab 测试账号要在服务端开启，并更新 secret `TESTLAB_SUB_URL`（这个值不能出现在日志里）。真机全部通过之前，APK 不转正，服务端也先不配 `files.android`。
 - **`users` 场景**：还剩「第二个账户有自己的端口」，看 `users.ps1` 的端口归属诊断结果再判断。
-- **C-12**：macOS 网络监听和唤醒监听是桩实现。不发 macOS 版，暂缓。
+- **C-12**：macOS 网络监听已有实现：`plugins/rust_api/rust/src/network/macos.rs:73–121` 使用 `nw_path_monitor` 和 `SCDynamicStore` 接收路径、地址变化，不能再整体称为桩实现。唤醒事件与恢复链路仍需单独核查并在 macOS 真机验收；这次静态核对不代表 macOS 支持或发布已完成。
 - **功能计划**见 `ROADMAP.md`；界面打磨见 `DESIGN.md`，以它顶部的说明为准：外观以 1.0.27 为准，只抠细节。
 - **清理**：删掉第 3 节里标了可以删的分支；清掉不用的 arb 文案（`disclaimerAcknowledgeTitle`、`disclaimerAcknowledgeTip`）。
 
@@ -100,10 +102,10 @@
 |---|---|
 | 最新正式版（Latest） | **v1.0.34**，commit `33f3dfbd84d3a0d8c7ceb43d64016fb3f56ac122`（2026-11-28 转正；节点页、对话框、检测页、设置页的细节和文案统一；gate、coexist、harsh 全绿，测试服务器已同步，见第 0 节） |
 | 上一版 | v1.0.32，commit `3439ae243eb79de536a9bacabc6f9ca29bc8d083`（修 1.0.31 背景雪花噪点）。v1.0.31 因背景雪花已撤回为预发布 |
-| `vps2vpn` 分支头 | 不在这里记，以 `git log private/vps2vpn` 为准。下一版 1.0.35 的修复在分支 `p1-1035`（第 0 节） |
+| `vps2vpn` 分支头 | 以远端主分支为准；第 0 节标明本次源码核对基线，十项修复已在该基线内，不能再把 `p1-1035` 当作待合分支 |
 | 安卓 | 还没有正式 APK，服务端 `files.android` 仍未配置。模拟器上连上 VPN 约 1 秒后整机冻住（第 5 节）。真机测试结果见第 5 节"Firebase Test Lab"。预发布 `test-android-1.0.26` 只当预发布，不转正 |
 
-**English summary.** Latest client is v1.0.34; section 0 has its runs and where 1.0.35 stopped (branch p1-1035). Before that, v1.0.33 (the Home title holds the exit country while the smart line settles, narrow pages end above the floating tab bar, the title bar and the wide sidebar's top edge blend into the backdrop; upgrade test from v1.0.32 66 PASS, coexist 94 PASS, harsh 309 PASS with no FAIL, background roughness 2.8; the server still has to re-check SHA256 and `.sig`). v1.0.32 fixed the background static of 1.0.31. v1.0.31 was pulled back to a prerelease because the page background was covered in static (grain pixels not premultiplied); 1.0.32 fixes that and `screenshots.yaml` now fails when the background outside the cards is rough. 1.0.29 and 1.0.30 were never released on their own: harsh dirty caught a takeover regression in 1.0.30 (a bare core on the system proxy port could be spared when the takeover read the system proxy after ours was on), and the fix shipped in 1.0.31 with the smart line by billing rate, node status, config_version refetch, expiry days, local-network checks, feedback and device management. Android has no release: the emulator freezes about a second after connecting; real phones are tested through Firebase Test Lab (`android-testlab.yaml`, secret `TESTLAB_SUB_URL`); see section 5. `files.android` on the server is still unset. The test server's details are only in the local file `C:\Users\<user>\.claude\CLAUDE.md` on the user's PC (test-server section), never in this repo.
+**English summary.** The last recorded release is v1.0.34. At source baseline `0923bf12`, the ten fixes formerly listed under p1-1035 are already on `vps2vpn`; section 0 records their current commit IDs and the initial CI failures followed by isolated reruns. This source review did not publish 1.0.35 or repeat device acceptance. Before that, v1.0.33 (the Home title holds the exit country while the smart line settles, narrow pages end above the floating tab bar, the title bar and the wide sidebar's top edge blend into the backdrop; upgrade test from v1.0.32 66 PASS, coexist 94 PASS, harsh 309 PASS with no FAIL, background roughness 2.8; the server still has to re-check SHA256 and `.sig`). v1.0.32 fixed the background static of 1.0.31. v1.0.31 was pulled back to a prerelease because the page background was covered in static (grain pixels not premultiplied); 1.0.32 fixes that and `screenshots.yaml` now fails when the background outside the cards is rough. 1.0.29 and 1.0.30 were never released on their own: harsh dirty caught a takeover regression in 1.0.30 (a bare core on the system proxy port could be spared when the takeover read the system proxy after ours was on), and the fix shipped in 1.0.31 with the smart line by billing rate, node status, config_version refetch, expiry days, local-network checks, feedback and device management. Android has no release: the emulator freezes about a second after connecting; real phones are tested through Firebase Test Lab (`android-testlab.yaml`, secret `TESTLAB_SUB_URL`); see section 5. `files.android` on the server is still unset. The test server's details are only in the local file `C:\Users\<user>\.claude\CLAUDE.md` on the user's PC (test-server section), never in this repo.
 
 | 版本 | 内容 | 构建 | 升级测试 | 共存测试 | 源码检查 |
 |---|---|---|---|---|---|
