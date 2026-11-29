@@ -125,11 +125,12 @@ void main() {
         {'name': 'HK', 'type': 'vless', 'server': 'hk.example.com'},
       ]);
 
-      await container
+      final imported = await container
           .read(profilesActionProvider.notifier)
-          .addProfileFromLink(link);
+          .importProfileFromLink(link);
 
       final profile = container.read(profilesProvider).single;
+      expect(imported, same(profile));
       expect(profile.type, ProfileType.file);
       expect(profile.url, isEmpty);
       expect(profile.label, 'HK');

@@ -450,7 +450,7 @@ final class ProfilesActionProvider
   }
 }
 
-String _$profilesActionHash() => r'8a10d487aeeedd474377c511b53f263d6cf72abd';
+String _$profilesActionHash() => r'8d817572f475d5b7eaf7665c23edc33e87a5e9aa';
 
 abstract class _$ProfilesAction extends $Notifier<void> {
   void build();
