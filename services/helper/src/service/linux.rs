@@ -1,5 +1,5 @@
 use crate::service::hub::{
-    ensure_core_sha256_configured, log_message, release_managed_core_on_shutdown, routes,
+    ensure_core_sha256_configured, log_message, release_managed_core_on_shutdown,
 };
 
 use anyhow::{bail, Context, Result};
@@ -137,7 +137,10 @@ fn quoted_unit_argument(path: &Path) -> Result<String> {
     let text = path
         .to_str()
         .context("helper executable path is not valid UTF-8")?;
-    if text.chars().any(|character| matches!(character, '\n' | '\r' | '\0')) {
+    if text
+        .chars()
+        .any(|character| matches!(character, '\n' | '\r' | '\0'))
+    {
         bail!("helper executable path contains forbidden control characters");
     }
     let mut quoted = String::from("\"");
@@ -313,10 +316,11 @@ fn run_service() -> Result<()> {
             }
         };
         let incoming = AuthorizedIncoming::bind(owner)?;
-        warp::serve(routes())
-            .serve_incoming_with_graceful_shutdown(incoming, shutdown)
-            .await;
+        let served =
+            super::http::serve_http1(warp::hyper::server::accept::from_stream(incoming), shutdown)
+                .await;
         release_managed_core_on_shutdown();
+        served.map_err(|error| anyhow::anyhow!("serve helper HTTP/1.1: {error}"))?;
         Ok(())
     })
 }
@@ -335,9 +339,7 @@ impl AuthorizedIncoming {
         match fs::remove_file(SOCKET_PATH) {
             Ok(()) => {}
             Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(error).with_context(|| format!("remove stale {SOCKET_PATH}"))
-            }
+            Err(error) => return Err(error).with_context(|| format!("remove stale {SOCKET_PATH}")),
         }
         // Create the socket with restrictive permissions from the start so there
         // is no world-accessible window before `set_permissions`.
