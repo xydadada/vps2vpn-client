@@ -39,6 +39,8 @@ New-Item -ItemType Directory -Force $env:TEMP | Out-Null
   if (Test-Path $result) { Get-Content $result -Raw | ConvertFrom-Json } else { $null }
 }
 
+$completed = $false
+$failureType = ''
 try {
   Start-Upstream $Out
   Install-App $Setup $Out
@@ -182,8 +184,12 @@ if (Test-Path `$prefs) {
   Get-Process vps2vpn, vps2vpnCore -IncludeUserName -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   Uninstall-App
   Test-NothingLeft 'after uninstall'
+  $completed = $true
+} catch {
+  $failureType = $_.Exception.GetType().FullName
+  throw
 } finally {
   Get-Process -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -match ([regex]::Escape($userName)) | Stop-Process -Force -ErrorAction SilentlyContinue
   try { ([ADSI]"WinNT://$env:COMPUTERNAME,computer").Delete('User', $userName) } catch {}
-  Finish
+  Finish -Completed:$completed -FailureType $failureType
 }

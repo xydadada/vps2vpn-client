@@ -18,6 +18,8 @@ function Mean($rows, $name, $field) {
   if ($v.Count) { ($v | Measure-Object -Average).Average } else { 0 }
 }
 
+$completed = $false
+$failureType = ''
 try {
   Start-Upstream $Out
   Install-App $Setup $Out
@@ -83,7 +85,11 @@ try {
   Stop-App
   Uninstall-App
   Test-NothingLeft 'after uninstall'
+  $completed = $true
+} catch {
+  $failureType = $_.Exception.GetType().FullName
+  throw
 } finally {
   & pktmon stop 2>$null | Out-Null
-  Finish
+  Finish -Completed:$completed -FailureType $failureType
 }

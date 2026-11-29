@@ -13,6 +13,8 @@ function Reset-AppData {
   Remove-Item $script:appHome -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+$completed = $false
+$failureType = ''
 try {
   Start-Upstream $Out
   Install-App $Setup $Out
@@ -161,7 +163,10 @@ try {
   $filler = 'C:\ci-disk-filler.bin'
   $fill = [math]::Max([long]0, [long]$free - 150MB)  # [int]0 would pick the Int32 overload
   & fsutil file createnew $filler $fill | Out-Null
-  "disk C: free now $([math]::Round((Get-PSDrive C).Free / 1MB)) MB"
+  $fillExitCode = $LASTEXITCODE
+  $remaining = (Get-PSDrive C).Free
+  Assert-LowDiskFixture $fillExitCode $remaining
+  "disk C: free now $([math]::Round($remaining / 1MB)) MB"
   $port = Start-App 'disk nearly full'
   Test-Through $port 'disk nearly full'
   Test-AppAlive 'disk nearly full'
@@ -184,7 +189,11 @@ try {
 
   Uninstall-App
   Test-NothingLeft 'after uninstall'
+  $completed = $true
+} catch {
+  $failureType = $_.Exception.GetType().FullName
+  throw
 } finally {
   Remove-Item 'C:\ci-disk-filler.bin' -Force -ErrorAction SilentlyContinue
-  Finish
+  Finish -Completed:$completed -FailureType $failureType
 }

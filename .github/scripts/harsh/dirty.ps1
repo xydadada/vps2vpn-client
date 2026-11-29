@@ -27,6 +27,8 @@ function Start-Rival($what, $root, $name) {
   $p
 }
 
+$completed = $false
+$failureType = ''
 try {
   Start-Upstream $Out
   "adapters before anything:"; Get-AdapterSummary
@@ -172,8 +174,12 @@ try {
   $missing = @($othersBefore | Where-Object { $_ -notmatch 'other-tun' } | Where-Object { $_ -notin $othersAfter })
   Check ($missing.Count -eq 0) "every other adapter is as it was ($($missing -join '; '))"
   Check ((& curl.exe -s -o NUL -w '%{http_code}' --max-time 20 --noproxy '*' $script:probeUrl) -eq '204') 'direct internet works after uninstall'
+  $completed = $true
+} catch {
+  $failureType = $_.Exception.GetType().FullName
+  throw
 } finally {
   if (Test-Path "$env:ProgramFiles\WireGuard\wireguard.exe") { & "$env:ProgramFiles\WireGuard\wireguard.exe" /uninstalltunnelservice wgci 2>$null }
   & netsh winhttp reset proxy | Out-Null
-  Finish
+  Finish -Completed:$completed -FailureType $failureType
 }
