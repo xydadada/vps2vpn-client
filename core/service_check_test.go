@@ -174,7 +174,7 @@ func waitForClaim(t *testing.T, name string) {
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		serviceClaimsMu.Lock()
-		claimed := serviceClaims[name] != nil
+		claimed := serviceClaims[serviceClaimKey{service: name}] != nil
 		serviceClaimsMu.Unlock()
 		if claimed {
 			return
