@@ -49,6 +49,8 @@ $nodeLog = Join-Path $Out 'picked-node.log'
 $group = '🚀 节点选择'
 $picked = 'us 洛杉矶 · 5.0x'
 
+$completed = $false
+$failureType = ''
 try {
   Start-Upstream $Out
   # The picked node has an upstream of its own, so traffic through it shows.
@@ -183,7 +185,11 @@ rules:
   Check (@($ui -match ' dialog ').Count -eq 0) 'no dialog opened (no what''s new, no takeover question)'
   Check (@($ui -match ' banner (warning|error) ').Count -eq 0) 'no warning or error banner'
   Check (@($ui -match 'update downloaded |banner success ').Count -eq 0) 'the fake 9.9.9 never became ready to install'
+  $completed = $true
+} catch {
+  $failureType = $_.Exception.GetType().FullName
+  throw
 } finally {
   Copy-Item $script:prefs (Join-Path $Out 'shared_preferences.json') -ErrorAction SilentlyContinue
-  Finish
+  Finish -Completed:$completed -FailureType $failureType
 }
