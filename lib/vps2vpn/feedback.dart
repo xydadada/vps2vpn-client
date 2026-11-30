@@ -419,8 +419,10 @@ String _why(BuildContext context, VpsFeedbackAnswer answer) =>
 
 bool vpsFeedbackOpen(WidgetRef ref) {
   final url = ref.read(currentProfileProvider)?.url ?? '';
-  final member = ref.read(vpsMemberProvider).value?.member;
-  return vpsApiBase(url) != null && (member == null || member.feedback);
+  final result = ref.read(vpsMemberProvider);
+  return vpsApiBase(url) != null &&
+      !result.isLoading &&
+      result.value?.member?.feedback == true;
 }
 
 Future<void> vpsShowFeedback() =>
@@ -487,16 +489,33 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
     _steps = vpsFeedbackSteps(ref);
     _log = vpsFeedbackLog(ref);
     _off = !vpsFeedbackOpen(ref);
-    final base = _base;
-    if (!_off && base != null) {
-      _replies = () async {
-        final items = await ref
-            .read(vpsFeedbackOutboxProvider.notifier)
-            .replies(base);
-        if (_isCurrent && items != null) ref.invalidate(vpsMemberProvider);
-        return items;
-      }();
+    if (!_off) {
+      _loadReplies();
+    } else if (ref.read(vpsMemberProvider).isLoading) {
+      // Sending opens once this account's member record says it may.
+      late final ProviderSubscription<AsyncValue<VpsMemberResult?>> once;
+      once = ref.listenManual(vpsMemberProvider, (_, next) {
+        if (next.isLoading) return;
+        once.close();
+        if (!_off || !_isCurrent || !vpsFeedbackOpen(ref)) return;
+        setState(() {
+          _off = false;
+          _loadReplies();
+        });
+      });
     }
+  }
+
+  void _loadReplies() {
+    final base = _base;
+    if (base == null || _replies != null) return;
+    _replies = () async {
+      final items = await ref
+          .read(vpsFeedbackOutboxProvider.notifier)
+          .replies(base);
+      if (_isCurrent && items != null) ref.invalidate(vpsMemberProvider);
+      return items;
+    }();
   }
 
   @override

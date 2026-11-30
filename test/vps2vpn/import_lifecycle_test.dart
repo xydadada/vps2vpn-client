@@ -22,22 +22,20 @@ class _ProfilesAction extends ProfilesAction {
   void build() {}
 
   @override
-  Future<void> addProfileFromLink(
+  Future<Profile?> importProfileFromLink(
     String link, {
     String? label,
     String ageSecretKey = '',
   }) async {
     links.add(link);
     await gate.future;
-    ref
-        .read(profilesProvider.notifier)
-        .put(
-          Profile(
-            id: 1,
-            url: link,
-            autoUpdateDuration: const Duration(hours: 1),
-          ),
-        );
+    final profile = Profile(
+      id: 1,
+      url: link,
+      autoUpdateDuration: const Duration(hours: 1),
+    );
+    ref.read(profilesProvider.notifier).put(profile);
+    return profile;
   }
 }
 
@@ -89,27 +87,26 @@ void main() {
     expect(container.read(profilesProvider).single.url, _link);
   });
 
-  testWidgets(
-    'disposing the import view does not interrupt the saved profile',
-    (tester) async {
-      late WidgetRef ref;
-      await pump(
-        tester,
-        Consumer(
-          builder: (_, value, _) {
-            ref = value;
-            return const SizedBox();
-          },
-        ),
-      );
-      final result = vpsImportLink(ref, _link);
-      await pump(tester, const SizedBox());
-      profiles.gate.complete();
-      await expectLater(result, completion(VpsImportResult.failed));
-      expect(container.read(profilesProvider).single.url, _link);
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('disposing the import view still reports the saved profile', (
+    tester,
+  ) async {
+    late WidgetRef ref;
+    await pump(
+      tester,
+      Consumer(
+        builder: (_, value, _) {
+          ref = value;
+          return const SizedBox();
+        },
+      ),
+    );
+    final result = vpsImportLink(ref, _link);
+    await pump(tester, const SizedBox());
+    profiles.gate.complete();
+    await expectLater(result, completion(VpsImportResult.added));
+    expect(container.read(profilesProvider).single.url, _link);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('closing the real import field ignores its late UI completion', (
     tester,
