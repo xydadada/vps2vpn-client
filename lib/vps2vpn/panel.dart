@@ -1079,6 +1079,23 @@ Future<(int, String, String?)> vpsPanelCall(
       : const SocketException('the panel did not answer');
 }
 
+/// The subscription whose member API is [base]: the one with the same
+/// `/s/<token>/api/` path first, else another link to the same panel (same
+/// origin: a link just replaced, say), whose pins vouch for that same
+/// listener. Null when no subscription belongs to that panel: then nothing
+/// is borrowed from another one and plain CA checks apply.
+@visibleForTesting
+Profile? vpsPanelSourceProfile(Iterable<Profile> profiles, Uri base) {
+  Profile? sameOrigin;
+  for (final profile in profiles) {
+    final api = vpsApiBase(profile.url);
+    if (api == null || !vpsSameOrigin(api, base)) continue;
+    if (api.path == base.path) return profile;
+    sameOrigin ??= profile;
+  }
+  return sameOrigin;
+}
+
 /// The certificate pins and the route for a panel request made outside the
 /// member provider.
 Future<({Set<String> pins, int? port, String? auth})> vpsPanelRoute(
@@ -1086,15 +1103,28 @@ Future<({Set<String> pins, int? port, String? auth})> vpsPanelRoute(
   Uri base,
 ) async {
   final on = ref.read(isStartProvider) && !ref.read(suspendProvider);
-  final profile = ref.read(currentProfileProvider);
-  final pins = await _pinnedSha256ForProfile(
-    ref,
-    profile?.id,
-    profile?.lastUpdateDate,
-    base.host,
-  );
+  // The pins come from the subscription this panel belongs to, not from the
+  // one picked now: a queued note for panel A must not borrow B's pins (or
+  // lose A's own) because B is selected (#217).
+  final profile = vpsPanelSourceProfile(ref.read(profilesProvider), base);
+  final pins = profile == null
+      ? const <String>{}
+      : await _pinnedFromProfileFile(
+          profile.id,
+          profile.lastUpdateDate,
+          base.host,
+        );
+  // The running Core's nodes only vouch for the subscription it runs.
+  final current = ref.read(currentProfileProvider);
+  final viaCore =
+      pins.isEmpty &&
+      profile != null &&
+      ref.mounted &&
+      current?.id == profile.id &&
+      current?.url == profile.url;
+  final routePins = viaCore ? await _pinnedFromCore(ref, base.host) : pins;
   return (
-    pins: pins,
+    pins: routePins,
     port: on ? ref.read(patchClashConfigProvider).mixedPort : null,
     auth: on
         ? vpsLocalProxyAuth(ref.read(networkSettingProvider).authentication)
