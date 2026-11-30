@@ -8,6 +8,8 @@ $Out = (Resolve-Path $Out).Path
 $PROXY = 2
 $PAC = 4
 
+$completed = $false
+$failureType = ''
 try {
   Start-Upstream $Out
   & netsh winhttp set proxy 127.0.0.1:3128 'localhost;<local>' | Out-Null
@@ -62,7 +64,11 @@ try {
   Set-WinInetProxy 1
   Uninstall-App
   Test-NothingLeft 'after uninstall'
+  $completed = $true
+} catch {
+  $failureType = $_.Exception.GetType().FullName
+  throw
 } finally {
   & netsh winhttp reset proxy | Out-Null
-  Finish
+  Finish -Completed:$completed -FailureType $failureType
 }

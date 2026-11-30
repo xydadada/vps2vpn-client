@@ -12,7 +12,11 @@ function Check($ok, $what) {
 }
 function Note($what) { "NOTE  $what"; $script:notes.Add($what) }
 
-function Finish {
+function Finish([bool]$Completed = $false, [string]$FailureType = '') {
+  if (-not $Completed) {
+    Check $false 'script stopped before all planned checks completed'
+    if ($FailureType) { "ERROR TYPE  $FailureType" }
+  }
   Get-Process vps2vpn, vps2vpnCore -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   foreach ($p in $script:started) {
     if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
@@ -20,7 +24,14 @@ function Finish {
   Copy-AppLogs
   if ($script:notes.Count) { "`nnotes:"; $script:notes | ForEach-Object { "  $_" } }
   if ($script:failures.Count) { "`n$($script:failures.Count) check(s) failed:"; $script:failures; exit 1 }
-  "`nall checks passed"
+  "`nall executed checks passed"
+}
+
+function Assert-LowDiskFixture([int]$ExitCode, [long]$FreeBytes) {
+  if ($ExitCode -ne 0) { throw "low-disk fixture: fsutil failed with exit code $ExitCode" }
+  if ($FreeBytes -lt 50MB -or $FreeBytes -gt 200MB) {
+    throw "low-disk fixture: expected 50..200 MB free, got $FreeBytes bytes"
+  }
 }
 
 function Start-Tracked($file, $arguments, [switch]$Visible) {
