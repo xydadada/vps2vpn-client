@@ -80,6 +80,30 @@ void main() {
     ));
   });
 
+  test('unrepresentable rate suffix stays ordinary node text', () {
+    final rate = List.filled(400, '9').join();
+    for (final suffix in [' ×$rate', ' ×$rate Hysteria2']) {
+      final raw = 'Tokyo$suffix';
+      final parsed = vpsNodeName(raw);
+      expect(parsed.rate, isNull);
+      expect(parsed.name, raw);
+    }
+  });
+
+  test('large finite rates do not clamp to the integer range', () {
+    final rate = double.parse('1${List.filled(100, '0').join()}');
+    expect(vpsRateText(rate), '$rate×');
+    expect(vpsRateText(5), '5×');
+    expect(vpsRateText(0.5), '0.5×');
+    for (final invalid in [
+      double.infinity,
+      double.negativeInfinity,
+      double.nan,
+    ]) {
+      expect(vpsRateText(invalid), '?×');
+    }
+  });
+
   test("our panel's rate before the protocol comes off too", () {
     expect(vpsNodeName('美国 ×2 Hysteria2'), (name: '美国 Hysteria2', rate: 2.0));
     expect(vpsNodeName('Tokyo ×0.5 Reality'), (

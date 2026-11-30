@@ -307,8 +307,11 @@ const _builtinOutbounds = {
 bool vpsBuiltinOutbound(String name) =>
     _builtinOutbounds.contains(name.trim().toUpperCase());
 
-String _rateText(double rate) =>
-    rate == rate.roundToDouble() ? rate.toStringAsFixed(0) : '$rate';
+String _rateText(double rate) => !rate.isFinite
+    ? '?'
+    : rate == rate.truncateToDouble()
+    ? rate.toStringAsFixed(0)
+    : '$rate';
 
 String vpsRateText(double rate) => '${_rateText(rate)}×';
 
