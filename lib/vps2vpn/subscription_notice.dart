@@ -54,23 +54,71 @@ class VpsSubscriptionExtras extends StatelessWidget {
                 child: VpsIconView(VpsIcon.info, size: 16, color: p.warn),
               ),
               const SizedBox(width: 10),
-              Expanded(
-                child: Semantics(
-                  label: appLocalizations.subscriptionAnnounce,
-                  child: Text(
-                    announce,
-                    maxLines: 4,
-                    overflow: TextOverflow.ellipsis,
-                    style: vpsText(p, size: 13, height: 1.45),
-                  ),
-                ),
-              ),
+              Expanded(child: _Announcement(text: announce)),
             ],
           ),
         if (info.announce != null && links.isNotEmpty)
           const SizedBox(height: 12),
         if (links.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: links),
       ],
+    );
+  }
+}
+
+class _Announcement extends StatelessWidget {
+  const _Announcement({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    var style = DefaultTextStyle.of(
+      context,
+    ).style.merge(vpsText(VpsPalette.of(context), size: 13, height: 1.45));
+    if (MediaQuery.boldTextOf(context)) {
+      style = style.copyWith(fontWeight: FontWeight.bold);
+    }
+    final title = context.appLocalizations.subscriptionAnnounce;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final painter = TextPainter(
+          text: TextSpan(text: text, style: style),
+          maxLines: 4,
+          ellipsis: '…',
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          locale: Localizations.maybeLocaleOf(context),
+          textHeightBehavior: DefaultTextHeightBehavior.maybeOf(context),
+        )..layout(maxWidth: constraints.maxWidth);
+        final truncated = painter.didExceedMaxLines;
+        painter.dispose();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Semantics(
+              label: title,
+              child: Text(
+                text,
+                key: const ValueKey('subscription-announcement-preview'),
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+                style: style,
+              ),
+            ),
+            if (truncated) ...[
+              const SizedBox(height: 8),
+              VpsButton(
+                label: tr(context, '全文', 'Read full notice'),
+                onTap: () => dialogs.showAlert(
+                  title: title,
+                  message: TextSpan(text: text),
+                  confirmText: tr(context, '关闭', 'Close'),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 }
