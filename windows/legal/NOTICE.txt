@@ -18,3 +18,9 @@ Disney+ entry uses a neutral play-and-plus glyph drawn for FlClash, because
 Simple Icons 13.0.0 carries no Disney+ icon; it is a generic streaming mark,
 not a reproduction of any Disney brand asset.
 Brand names and marks belong to their respective owners.
+
+EnableLoopback.exe (EnableLoopback 1.4.3.0, Progress Software Corporation) is
+a third-party utility for letting Windows Store apps reach the local proxy.
+It is not part of vps2vpn and is distributed as received from upstream
+FlClash; it remains the property of its owner. SHA-256:
+0ccf6f4b2f6e89ddb50b3075fd6b604ef7c0d6b13ce377781d898dcd8f9c91d7
