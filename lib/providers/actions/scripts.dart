@@ -30,7 +30,14 @@ class ScriptsAction extends _$ScriptsAction {
     final updatingKeys = ref.read(updatingKeysProvider.notifier);
     final operation = updatingKeys.start(script.updatingKey);
     try {
-      putScript(await script.update());
+      final response = await request.getTextResponseForUrl(script.url!);
+      // The download can take a while: a script deleted or edited meanwhile
+      // wins over this answer (#144).
+      final latest = (ref.read(scriptsProvider).value ?? const <Script>[])
+          .where((item) => item.id == script.id)
+          .firstOrNull;
+      if (latest != script) return;
+      putScript(await script.save(response.data ?? ''));
     } finally {
       updatingKeys.stop(script.updatingKey, operation);
     }
