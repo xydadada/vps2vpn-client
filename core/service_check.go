@@ -47,6 +47,11 @@ type ServiceCheckParams struct {
 	Timeout   int64    `json:"timeout"`
 }
 
+type serviceClaimKey struct {
+	service   string
+	proxyName string
+}
+
 // runServiceCheck stamps Name; a blank Status means a rule has yet to judge it.
 type ServiceCheckItem struct {
 	Name         string     `json:"name"`
@@ -64,7 +69,7 @@ var (
 	serviceCheckSlots = make(slots, serviceCheckConcurrency)
 
 	serviceClaimsMu sync.Mutex
-	serviceClaims   = map[string]*context.CancelFunc{}
+	serviceClaims   = map[serviceClaimKey]*context.CancelFunc{}
 )
 
 type serviceEnv struct {
@@ -127,8 +132,8 @@ func handleServiceCheck(params *ServiceCheckParams) []ServiceCheckItem {
 	defer cancel()
 
 	// Claimed before queueing, so a check waiting for a slot is cancelled the
-	// moment its service is asked again.
-	contexts, release := claimServices(ctx, wanted)
+	// moment the same service and target are asked again.
+	contexts, release := claimServices(ctx, wanted, params.ProxyName)
 	defer release()
 	var running sync.WaitGroup
 	for index, checker := range wanted {
@@ -172,9 +177,8 @@ func runServiceCheck(ctx context.Context, checker serviceChecker, proxyName stri
 	return item
 }
 
-// The host asks for a service again only once the older answer can no longer
-// be used, so a newer check cancels the older one and frees its probe slots.
-func claimServices(parent context.Context, checkers []serviceChecker) ([]context.Context, func()) {
+// Replacing a service check for one target must leave other targets running.
+func claimServices(parent context.Context, checkers []serviceChecker, proxyName string) ([]context.Context, func()) {
 	contexts := make([]context.Context, len(checkers))
 	claimed := make(map[string]context.Context, len(checkers))
 	var releases []func()
@@ -182,7 +186,7 @@ func claimServices(parent context.Context, checkers []serviceChecker) ([]context
 		ctx, ok := claimed[checker.name]
 		if !ok {
 			var release func()
-			ctx, release = claimService(parent, checker.name)
+			ctx, release = claimService(parent, serviceClaimKey{checker.name, proxyName})
 			claimed[checker.name] = ctx
 			releases = append(releases, release)
 		}
@@ -195,20 +199,20 @@ func claimServices(parent context.Context, checkers []serviceChecker) ([]context
 	}
 }
 
-func claimService(parent context.Context, name string) (context.Context, func()) {
+func claimService(parent context.Context, key serviceClaimKey) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(parent)
 	claim := &cancel
 	serviceClaimsMu.Lock()
-	if previous := serviceClaims[name]; previous != nil {
+	if previous := serviceClaims[key]; previous != nil {
 		(*previous)()
 	}
-	serviceClaims[name] = claim
+	serviceClaims[key] = claim
 	serviceClaimsMu.Unlock()
 	return ctx, func() {
 		cancel()
 		serviceClaimsMu.Lock()
-		if serviceClaims[name] == claim {
-			delete(serviceClaims, name)
+		if serviceClaims[key] == claim {
+			delete(serviceClaims, key)
 		}
 		serviceClaimsMu.Unlock()
 	}
