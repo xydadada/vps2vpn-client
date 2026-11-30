@@ -299,6 +299,17 @@ func hasUnencodedTLSIdentity(f proxyFields) bool {
 }
 
 func encodeVless(f proxyFields) string {
+	if shareNetwork(f) == "xhttp" {
+		opts, ok := f["xhttp-opts"].(map[string]any)
+		if !ok && f["xhttp-opts"] != nil {
+			return ""
+		}
+		for key := range opts {
+			if key != "path" && key != "host" && key != "mode" {
+				return ""
+			}
+		}
+	}
 	// The pinned Xray share-link decoder has no representation for disabled
 	// certificate checks, custom verification names or mTLS credentials.
 	if f.flag("tls") && (f.flag("skip-cert-verify") || hasUnencodedTLSIdentity(f)) {
