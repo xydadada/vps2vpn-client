@@ -667,6 +667,10 @@ class _HeroState extends ConsumerState<_Hero> {
     final lineUp = on && delay != null && delay > 0;
     final tunWaiting = lineUp && tunReady == null;
     final tunStuck = lineUp && tunReady == VpsTunReadiness.notThrough;
+    // Asked only while stuck: another VPN's adapter is the usual cause.
+    final otherTuns = tunStuck
+        ? ref.watch(vpsOtherTunsProvider).value ?? const <String>[]
+        : const <String>[];
     final connecting =
         on &&
         block == null &&
@@ -825,6 +829,16 @@ class _HeroState extends ConsumerState<_Hero> {
                       context,
                       '当前线路没有响应。到「节点」换一条，或到「检测」看看原因。',
                       'The line is not answering. Pick another in Nodes, or see Check.',
+                    )
+                  : tunStuck && otherTuns.isNotEmpty
+                  ? tr(
+                      context,
+                      '线路能连上，但本机的网页还打不开。这台电脑上还开着别的 VPN 或代理的虚拟网卡（${otherTuns.join('、')}），两个同时接管会互相抢路由：先关掉它再试，或把下方的「接管方式」改成系统代理。',
+                      'The line answers but pages do not load yet. Another '
+                          "VPN or proxy's virtual adapter is up on this "
+                          'computer (${otherTuns.join(', ')}); two takeovers '
+                          'fight over routes. Turn it off and try again, or '
+                          'set Takeover below to System proxy.',
                     )
                   : tunStuck
                   ? tr(

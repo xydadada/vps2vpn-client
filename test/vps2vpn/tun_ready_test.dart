@@ -160,6 +160,24 @@ void main() {
     });
   });
 
+  test('other VPN adapters are named, ours and plain ones are not', () {
+    expect(
+      vpsOtherTunNames([
+        'Ethernet',
+        'Wi-Fi',
+        'vps2vpn',
+        'sing-box',
+        'wintun',
+        'WireGuard Tunnel',
+        'tun0',
+        'Bluetooth Network Connection',
+        'Tunnel adapter Teredo',
+      ], 'vps2vpn'),
+      ['WireGuard Tunnel', 'sing-box', 'tun0', 'wintun'],
+    );
+    expect(vpsOtherTunNames(['Ethernet', 'VPS2VPN'], 'vps2vpn'), isEmpty);
+  });
+
   test('later checks are sparse and end', () {
     expect(
       vpsTunRecheck.first,
