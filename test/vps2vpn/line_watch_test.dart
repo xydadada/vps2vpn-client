@@ -11,20 +11,85 @@ const line = VpsWatchedLine(
 );
 
 void main() {
+  test(
+    'fresh failures renew a report before its 24-hour server expiry',
+    () async {
+      var elapsed = Duration.zero;
+      var unknown = false;
+      var healthy = false;
+      final reports = <(Duration, bool)>[];
+      final watch = VpsLineWatch(
+        elapsed: () => elapsed,
+        lines: () async => [line],
+        probe: (_) async {
+          if (unknown) throw StateError('No current observation');
+          return healthy;
+        },
+        report: (_, ok) async {
+          reports.add((elapsed, ok));
+          return true;
+        },
+      );
+      addTearDown(watch.dispose);
+      await watch.checkNow();
+      await watch.checkNow();
+      expect(reports, isEmpty);
+      await watch.checkNow();
+      expect(reports, [(Duration.zero, false)]);
+      elapsed = const Duration(hours: 5, minutes: 59);
+      await watch.checkNow();
+      expect(reports, hasLength(1));
+      for (var hours = 6; hours <= 48; hours += 6) {
+        elapsed = Duration(hours: hours);
+        await watch.checkNow();
+        expect(reports.last, (elapsed, false));
+        expect(reports, hasLength(hours ~/ 6 + 1));
+      }
+      unknown = true;
+      elapsed = const Duration(hours: 60);
+      await watch.checkNow();
+      expect(reports, hasLength(9));
+      unknown = false;
+      healthy = true;
+      await watch.checkNow();
+      expect(reports.last, (elapsed, true));
+      elapsed = const Duration(hours: 72);
+      await watch.checkNow();
+      expect(reports, hasLength(10));
+    },
+  );
+
+  test('renewal uses existing backoff and forgets removed endpoints', () {
+    final health = VpsLineHealth(threshold: 1);
+    health.record(line.key, false);
+    final first = health.pending(line.key, Duration.zero)!;
+    health.complete(first, true, Duration.zero);
+    const due = Duration(hours: 6);
+    final renewed = health.pending(line.key, due)!;
+    health.complete(renewed, false, due);
+    expect(health.pending(line.key, due + const Duration(minutes: 3)), isNull);
+    expect(
+      health.pending(line.key, due + const Duration(minutes: 4)),
+      same(renewed),
+    );
+    health.retain({});
+    health.complete(renewed, true, due + const Duration(minutes: 4));
+    expect(health.pending(line.key, const Duration(days: 2)), isNull);
+    health.record(line.key, false);
+    expect(health.pending(line.key, const Duration(days: 2)), isNotNull);
+  });
+
   test('delivery failure and recovery stay pending until acknowledged', () {
     final health = VpsLineHealth();
-    final now = DateTime.utc(2026);
+    const now = Duration.zero;
     for (var i = 0; i < 3; i++) {
       health.record(line.key, false);
     }
     final down = health.pending(line.key, now)!;
     health.complete(down, false, now);
+    expect(health.pending(line.key, now + const Duration(minutes: 3)), isNull);
     expect(
-      health.pending(line.key, now.add(const Duration(minutes: 3))),
-      isNull,
-    );
-    expect(
-      health.pending(line.key, now.add(const Duration(minutes: 4))),
+      health.pending(line.key, now + const Duration(minutes: 4)),
       same(down),
     );
     health.record(line.key, true);
@@ -33,7 +98,7 @@ void main() {
     expect(health.pending(line.key, now), same(up));
     health.complete(up, false, now);
     expect(
-      health.pending(line.key, now.add(const Duration(minutes: 4))),
+      health.pending(line.key, now + const Duration(minutes: 4)),
       same(up),
     );
     health.complete(up, true, now);

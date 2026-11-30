@@ -6,22 +6,28 @@ class VpsLineReport {
 
   final String key;
   final bool ok;
-  DateTime? retryAt;
+  Duration? retryAt;
   int failures = 0;
 }
 
 class VpsLineHealth {
-  VpsLineHealth({this.threshold = 3});
+  VpsLineHealth({
+    this.threshold = 3,
+    this.renewAfter = const Duration(hours: 6),
+  });
 
   final int threshold;
+  final Duration renewAfter;
   final _fails = <String, int>{};
   final _down = <String>{};
   final _pending = <String, VpsLineReport>{};
+  final _renewAt = <String, Duration>{};
 
   bool? record(String key, bool ok) {
     bool? change;
     if (ok) {
       _fails.remove(key);
+      _renewAt.remove(key);
       if (_down.remove(key)) change = true;
     } else {
       final n = (_fails[key] ?? 0) + 1;
@@ -32,20 +38,28 @@ class VpsLineHealth {
     return change;
   }
 
-  VpsLineReport? pending(String key, DateTime now) {
+  VpsLineReport? pending(String key, Duration now) {
+    final renewAt = _renewAt[key];
+    if (!_pending.containsKey(key) &&
+        _down.contains(key) &&
+        renewAt != null &&
+        now >= renewAt) {
+      _pending[key] = VpsLineReport(key, false);
+    }
     final report = _pending[key];
     final retryAt = report?.retryAt;
-    return retryAt == null || !now.isBefore(retryAt) ? report : null;
+    return retryAt == null || now >= retryAt ? report : null;
   }
 
-  void complete(VpsLineReport report, bool delivered, DateTime now) {
+  void complete(VpsLineReport report, bool delivered, Duration now) {
     if (!identical(_pending[report.key], report)) return;
     if (delivered) {
       _pending.remove(report.key);
+      if (!report.ok) _renewAt[report.key] = now + renewAfter;
       return;
     }
     const minutes = [4, 8, 16, 30];
-    report.retryAt = now.add(Duration(minutes: minutes[report.failures]));
+    report.retryAt = now + Duration(minutes: minutes[report.failures]);
     if (report.failures < minutes.length - 1) report.failures++;
   }
 
@@ -53,6 +67,7 @@ class VpsLineHealth {
     _fails.removeWhere((key, _) => !keys.contains(key));
     _down.removeWhere((key) => !keys.contains(key));
     _pending.removeWhere((key, _) => !keys.contains(key));
+    _renewAt.removeWhere((key, _) => !keys.contains(key));
   }
 }
 
@@ -78,18 +93,21 @@ class VpsLineWatch {
     required this.probe,
     required this.report,
     this.interval = const Duration(minutes: 4),
-    DateTime Function()? now,
-  }) : now = now ?? DateTime.now;
+    this.elapsed,
+  });
 
   final Future<List<VpsWatchedLine>?> Function() lines;
   final Future<bool> Function(VpsWatchedLine) probe;
   final Future<bool> Function(VpsWatchedLine, bool) report;
   final Duration interval;
-  final DateTime Function() now;
+  final Duration Function()? elapsed;
+  final _clock = Stopwatch()..start();
   final _health = VpsLineHealth();
   Timer? _timer;
   Future<void>? _inFlight;
   bool _closed = false;
+
+  Duration _now() => elapsed?.call() ?? _clock.elapsed;
 
   void start() => _schedule();
 
@@ -137,14 +155,14 @@ class VpsLineWatch {
         if (!ok && unknown) continue;
         final line = alternatives.first;
         _health.record(line.key, ok);
-        final pending = _health.pending(line.key, now());
+        final pending = _health.pending(line.key, _now());
         if (pending == null) continue;
         var delivered = false;
         try {
           delivered = await report(line, pending.ok);
         } catch (_) {}
         if (_closed) return;
-        _health.complete(pending, delivered, now());
+        _health.complete(pending, delivered, _now());
       }
     } catch (_) {
       // An unanswered Core request is not evidence that a node is down.

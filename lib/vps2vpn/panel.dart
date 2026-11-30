@@ -857,7 +857,7 @@ Future<bool> reportLine(
   for (final port in [null, ?proxyPort]) {
     if (scope?.closed == true) return false;
     try {
-      final (code, _) = await _send(
+      final (code, text) = await _send(
         base.resolve('report'),
         body: {'line': line, 'ok': ok, 'host': host},
         proxyPort: port,
@@ -866,7 +866,9 @@ Future<bool> reportLine(
         pinnedSha256: pinnedSha256,
       );
       // The panel answered: another route would get the same answer.
-      return code == HttpStatus.ok;
+      if (scope?.closed == true || code != HttpStatus.ok) return false;
+      final answer = jsonDecode(text);
+      return answer is Map && answer['ok'] == true;
     } catch (_) {}
   }
   return false;
