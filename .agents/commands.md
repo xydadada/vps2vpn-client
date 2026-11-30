@@ -272,7 +272,7 @@ emulator validation; Kotlin compilation cannot prove those system callbacks.
 
 ## Fork Builds And Publishing
 
-`HANDOFF.md` records the fork's current release status and verification evidence. The checked-in build workflows
+`STATUS.md` records the fork's current release status and verification evidence. The checked-in build workflows
 are manual (`workflow_dispatch`), with publishing disabled by default:
 
 | Workflow | Purpose | Explicit publishing option |
