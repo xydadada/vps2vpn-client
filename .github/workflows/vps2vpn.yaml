@@ -128,7 +128,37 @@ jobs:
           $artifacts = @(Get-ChildItem dist, release -File -Recurse | ForEach-Object {
             @{ path = [IO.Path]::GetRelativePath((Get-Location).Path, $_.FullName); sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash }
           })
+          # #270: what actually went into this Windows build, from the built
+          # Core's own build info and the Rust graphs filtered to this target.
+          # A step that fails is recorded as incomplete, never as empty.
+          $cores = @(Get-ChildItem libclash -Recurse -Filter *.exe -ErrorAction SilentlyContinue | ForEach-Object {
+            $info = @(go version -m $_.FullName 2>&1)
+            @{
+              path = [IO.Path]::GetRelativePath((Get-Location).Path, $_.FullName)
+              complete = ($LASTEXITCODE -eq 0)
+              build_info = $info | ForEach-Object { "$_" }
+            }
+          })
+          $rust = @(foreach ($manifest in 'plugins/rust_api/rust/Cargo.toml', 'services/helper/Cargo.toml') {
+            $json = cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc --manifest-path $manifest 2>$null
+            $ok = ($LASTEXITCODE -eq 0)
+            $packages = @()
+            if ($ok) {
+              $meta = $json | ConvertFrom-Json
+              $resolved = @{}
+              foreach ($node in $meta.resolve.nodes) { $resolved[$node.id] = $true }
+              $packages = @($meta.packages | Where-Object { $resolved.ContainsKey($_.id) } | ForEach-Object {
+                @{ name = $_.name; version = $_.version; source = $_.source }
+              } | Sort-Object { $_.name })
+            }
+            @{ manifest = $manifest; target = 'x86_64-pc-windows-msvc'; complete = $ok; packages = $packages }
+          })
+          $pubLock = Get-FileHash pubspec.lock -Algorithm SHA256
           $record = @{
+            target = 'windows-amd64'
+            go_binaries = $cores
+            rust_graphs = $rust
+            pubspec_lock_sha256 = $pubLock.Hash
             source_commit = (git rev-parse HEAD)
             submodules = $modules
             tracked_changes = $trackedChanges
