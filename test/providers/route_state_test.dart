@@ -355,22 +355,22 @@ void main() {
     test('an older snapshot landing after a newer one is ignored', () async {
       final container = build();
       final tracker = trackerOf(container)..attach();
-      await pumpEventQueue();
+      await pumpEventQueue(); // synced at epoch 3, version 1
       tracker.applySnapshot(
-        const RouteSnapshot(coreEpoch: 1, routeVersion: 21),
+        const RouteSnapshot(coreEpoch: 4, routeVersion: 21),
       );
       tracker.applySnapshot(
-        const RouteSnapshot(coreEpoch: 1, routeVersion: 20),
+        const RouteSnapshot(coreEpoch: 4, routeVersion: 20),
       );
       expect(stateOf(container).routeVersion, 21);
       tracker.applySnapshot(
-        const RouteSnapshot(coreEpoch: 0, routeVersion: 99),
+        const RouteSnapshot(coreEpoch: 3, routeVersion: 99),
       );
-      expect(stateOf(container).coreEpoch, 1);
-      tracker.applySnapshot(const RouteSnapshot(coreEpoch: 2, routeVersion: 0));
+      expect(stateOf(container).coreEpoch, 4);
+      tracker.applySnapshot(const RouteSnapshot(coreEpoch: 5, routeVersion: 0));
       expect(
         (stateOf(container).coreEpoch, stateOf(container).routeVersion),
-        (2, 0),
+        (5, 0),
       );
     });
 
