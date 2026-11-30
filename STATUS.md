@@ -1,6 +1,6 @@
 # 当前状态（客户端）
 
-更新时间：2026-11-29（最后核对的 commit：`vps2vpn` 头 `0923bf1`）。仓库：`xydadada/vps2vpn-client`，主分支 `vps2vpn`（上游 FlClash 的 `main` 不用来发布）。
+更新时间：2026-11-30（最后核对的 commit：`vps2vpn` 头 `4cff89c1`）。仓库：`xydadada/vps2vpn-client`，主分支 `vps2vpn`（上游 FlClash 的 `main` 不用来发布）。
 
 远端在本机的 checkout 里叫 `private`，新克隆的仓库里叫 `origin`。
 
@@ -14,14 +14,14 @@
 
 ### 现在的状态
 
-- **Latest 是 v1.0.34**：tag 指向 `33f3dfbd84d3a0d8c7ceb43d64016fb3f56ac122`（2026-11-28 转正）。构建 45991088384，verify 45990858662，e2e gate 45993180507（install、legend 从真实 v1.0.27、upgrade 从 v1.0.33 全绿），coexist 45993187304，harsh 45993194233。SHA256SUMS 对，exe 和 zip 的 `.sig` 用服务端 `clientsync.signature_ok` 验过，加载标志 19 个文件 0 问题。
-- **测试服务器**：2026-11-28 先 `sudo vps2vpn backup`（`backups/vps2vpn-20261128.json`），再跑 `clientsync.sync`，客户端文件夹现在是 1.0.34，`setup.exe` 的 sha256 和发布一致（`74e50273…be6f`）。
-- **1.0.35 的修复已经合进 `vps2vpn`，但还没发版**：2026-11-28 15:13（美东）`p1-1035` 快进合入，`vps2vpn` 头现在是 `0923bf1`。`pubspec.yaml` 仍是 1.0.34，没有 `chore: version 1.0.35`。合入后的 verify 结果这次没核对，发版前先看。
-- 当前优先级（2026-11-29 定，见 `.agents/vps2vpn.md`）：**先把这批修复发成 1.0.35，再回到界面细节打磨**。外部审查只接 P1。
+- **Latest 是 v1.0.35**：tag 指向 `02945caa`（2026-11-29 发布）。内容是下表 10 个安全和隐私修复，界面不变。`e2e.yaml`、`coexist.yaml`、`harsh.yaml` 的默认 tag 已改成 v1.0.35（`9a761784`）。
+- 上一版 v1.0.34（`33f3dfbd`，2026-11-28）。
+- **测试服务器**：1.0.35 发版后客户端文件夹有没有用 `clientsync.sync` 同步过，这一页还没核对。下一次动它之前先在用户电脑上确认。
+- 当前优先级（2026-11-29 定，见服务端 `docs/goals.md`）：1.0.35 已发，**回到 1.0.27 外观下的细节打磨**（`DESIGN.md`）。外部审查只接 P1。
 
-### 1.0.35 已合入的提交
+### 1.0.35 的提交
 
-rebase 之后 SHA 变了，关 issue 时用下表左列的新 SHA。
+关 issue 时用下表左列的 SHA。
 
 | 提交 | 原 SHA | 内容 | 对应 |
 |---|---|---|---|
@@ -49,13 +49,12 @@ rebase 之后 SHA 变了，关 issue 时用下表左列的新 SHA。
 
 ### 接下来（按顺序）
 
-1. 看 `vps2vpn` 头 `0923bf1` 的 verify 是否全绿（挂了先修）。`0923bf1` 只在失败时弹一个对话框，不改界面，不用截图。
-2. 单独提交 `chore: version 1.0.35`；按第 2 节发：`vps2vpn.yaml` → `e2e.yaml`（gate 含 legend）→ `coexist.yaml` → `harsh.yaml` → 自己验 SHA256、`.sig`、加载标志 → 转 Latest → 改工作流默认 tag → 测试服务器先 backup 再 `clientsync.sync`（命令：`sudo PYTHONPATH=/usr/local/lib/vps2vpn/app /usr/bin/python3 -c "from vps2vpn import clientsync, db; print(clientsync.sync(db.settings()))"`）。测试服务器只能在用户电脑上操作（见 `AGENTS.md`）。
-3. 关 PR 和 issue：#172 #157 #105 #108 #135 #90 #133 #109 #167 写明替代它的提交（用上表的新 SHA）后关闭；#101 #137 发版后关；#168 留着（原生交接边界）。没处理的不要关。
+1. 关 PR 和 issue（另一个审 PR 的线程可能已经关了一部分，先看 GitHub）：#172 #157 #105 #108 #135 #90 #133 #109 #167 #101 #137 写明对应的提交后关闭；#168 留着（原生交接边界）。没处理的不要关。
+2. 测试服务器：确认客户端文件夹是 1.0.35（先 backup 再 `clientsync.sync`，命令：`sudo PYTHONPATH=/usr/local/lib/vps2vpn/app /usr/bin/python3 -c "from vps2vpn import clientsync, db; print(clientsync.sync(db.settings()))"`）。只能在用户电脑上做。
+3. 回到界面细节打磨（`DESIGN.md`、`.agents/vps2vpn.md`「怎么改界面」）。
 4. 剩下的待办按优先级见下面的「分拣全文」（P1 → P2 → P3）。P1 里还没做的：#92 + C10-01（崩溃后恢复系统代理快照，同时仍清掉指向本机死端口的残留代理）；B/C 包的心跳 `ok:true`、导入出错释放忙碌状态；#159 发布前源码校验和 `--enforce-lockfile`；#110（见上面的 wip 分支）；#158 分享链接；#91 #164/#174（安卓签名指纹）。2026-11-28 之后新增的 #173（只做调研）和 #175（failover 旧动作）还没看。
-5. 1.0.35 发完后回到界面细节打磨（`.agents/vps2vpn.md`「怎么改界面」）。
-6. 服务端审计带来的两项客户端工作，**等服务端那边做完再做**：R-13 的客户端部分（防抖、延迟切回、换服务器时提示），以及「显示的延迟不是 ping」的文案。
-7. #150（私下报告漏洞）是仓库设置，由用户决定。#74、#75 来自外部贡献者，先核实再回复。
+5. 服务端审计带来的两项客户端工作，**等服务端那边做完再做**：R-13 的客户端部分（防抖、延迟切回、换服务器时提示），以及「显示的延迟不是 ping」的文案。
+6. #150（私下报告漏洞）是仓库设置，由用户决定。#74、#75 来自外部贡献者，先核实再回复。
 
 ### 分拣全文（2026-11-27 外部审查，PR #89–#157、issue 和两个离线补丁包）
 
@@ -159,6 +158,6 @@ rebase 之后 SHA 变了，关 issue 时用下表左列的新 SHA。
 | `ui-settings` | 设置页：版本放到「关于」，二维码放进图标，一行一个图标 | 已合入 1.0.34，可以删 |
 | `copy-fixes` | 剩下的文案：点击、「」引号 | 已合入 1.0.34，可以删 |
 | `upgrade-legend` | `e2e.yaml` 的 gate、legend 升级测试、`test-*` 预发布的替换规则 | 已合入 1.0.34，可以删 |
-| `p1-1035` | 1.0.35 的修复（第 1 节） | 已合入 `vps2vpn`，可以删 |
+| `p1-1035` | 1.0.35 的修复（第 1 节） | 已在 1.0.35 里，可以删 |
 
 `audit-shots`、`design-tokens`，以及 `c17-pipe-acl`、`disclaimer-checkbox-wip`、`audit7`、`c32-autostart-hidden`、`cpr*`、`pr*` 这些旧分支，内容已经并入或者判定不用，可以删。`audit/*` 不要直接合。
