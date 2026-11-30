@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'l10n.dart';
 
 // ignore_for_file: type=lint
@@ -147,7 +148,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tun => '虚拟网卡';
 
   @override
-  String get tunDesc => '虚拟网卡仅在管理员模式生效。';
+  String get tunDesc => '虚拟网卡需要管理网络流量的权限。出现系统授权提示时，请按提示操作。';
 
   @override
   String get minimizeOnExit => '退出时最小化';
@@ -679,7 +680,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get runTime => '运行时长';
 
   @override
-  String get stop => '暂停';
+  String get stop => '停止';
 
   @override
   String get key => '键';
@@ -1551,16 +1552,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connecting => '连接中…';
 
   @override
-  String get restartCoreTip => '您确定要重启核心吗？';
+  String get restartCoreTip => '您确定要重启内核吗？';
 
   @override
-  String get forceRestartCoreTip => '您确定要强制重启核心吗？';
+  String get forceRestartCoreTip => '您确定要强制重启内核吗？';
 
   @override
   String get dnsHijacking => 'DNS劫持';
 
   @override
-  String get coreStatus => '核心状态';
+  String get coreStatus => '内核状态';
 
   @override
   String get appendSystemDns => '追加系统DNS';
@@ -1614,7 +1615,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get editGlobalRules => '编辑全局规则';
 
   @override
-  String get confirmForceCrashCore => '确定要强制崩溃核心？';
+  String get confirmForceCrashCore => '确定要强制崩溃内核？';
 
   @override
   String get confirmClearAllData => '确定要清除所有数据？';
@@ -1830,7 +1831,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get coreBlockedBySmartAppControlTip =>
-      'Windows 智能应用控制拦截了未签名的 vps2vpnCore.exe。请打开 Windows 安全中心 → 应用和浏览器控制 → 智能应用控制设置，选择「关闭」后重新启动 vps2vpn。智能应用控制关闭后无法再开启，除非重装 Windows。';
+      'Windows 智能应用控制拦截了未签名的 vps2vpnCore.exe。可在 Windows 安全中心 → 应用和浏览器控制 → 智能应用控制设置中查看。关闭它会影响整台设备的保护；能否不重装 Windows 就重新开启，取决于 Windows 版本和系统设置。';
 
   @override
   String get hideFromList => '从列表中隐藏';
@@ -3209,7 +3210,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get mitmAndroidRootDesc =>
-      '未 root 时只能解密信任用户证书的应用，多为浏览器；root 后可解密所有应用。';
+      '未 root 时，只能解密信任用户证书的应用。root 可将 CA 加入系统证书库，但固定证书或使用独立证书库的应用仍可能拒绝它。';
 
   @override
   String get mitmCertificateLinuxTip => 'Flatpak 版浏览器需要手动导入导出的证书。';
@@ -3255,7 +3256,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get mitmInstallSystemCaTip =>
-      '检测到 root，证书将以 Magisk、KernelSU 或 APatch 模块“FlClash MITM CA”加入系统信任的根证书。之后本机所有应用都会信任它，持有其私钥的人可以解密本机的 HTTPS 流量。如需撤销，可重新生成证书，或在 root 管理器中移除该模块并重启。若拒绝 root 授权，将改为安装用户证书。';
+      '检测到 root，证书将以 Magisk、KernelSU 或 APatch 模块“FlClash MITM CA”加入系统信任的根证书。使用系统证书库的应用可以信任它，但固定证书或使用独立证书库的应用仍可能拒绝它。持有其私钥的人可以解密信任该 CA 的 HTTPS 流量。如需撤销，可重新生成证书，或在 root 管理器中移除该模块并重启。若拒绝 root 授权，将改为安装用户证书。';
 
   @override
   String get mitmInstallUserCaTip =>
@@ -3604,7 +3605,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get stopUpdateDownloadTip => '要停止下载更新吗？';
 
   @override
-  String get forceRestartCoreAsk => '强制重启核心？';
+  String get forceRestartCoreAsk => '强制重启内核？';
 
   @override
   String get forceRestartCoreAskDesc => '进行中的连接会断开';
@@ -3669,14 +3670,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get liveStatus => '实时状态';
 
   @override
-  String get coreStopped => '核心已停止';
+  String get coreStopped => '内核已停止';
 
   @override
-  String get coreStoppedDesc => '应用与核心的连接已断开';
+  String get coreStoppedDesc => '应用与内核的连接已断开';
 
   @override
   String coreStoppedWithReason(Object reason) {
-    return '应用与核心的连接已断开：$reason';
+    return '应用与内核的连接已断开：$reason';
   }
 
   @override
@@ -3685,7 +3686,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get restartCore => '重启核心';
+  String get restartCore => '重启内核';
 
   @override
   String get installUpdate => '安装更新';
@@ -3696,16 +3697,16 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get coreStarting => '正在启动核心';
+  String get coreStarting => '正在启动内核';
 
   @override
-  String get coreStartingDesc => '正在连接核心';
+  String get coreStartingDesc => '正在连接内核';
 
   @override
-  String get coreRunning => '核心运行中';
+  String get coreRunning => '内核运行中';
 
   @override
-  String get coreRunningDesc => '应用已连接到核心';
+  String get coreRunningDesc => '应用已连接到内核';
 
   @override
   String get forceRestartCore => '强制重启';
@@ -3757,6 +3758,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get subscriptionTooLarge => '订阅内容过大，无法加载';
+
+  @override
+  String get resourceTooLarge => '下载的文件过大，无法加载';
 
   @override
   String get subscriptionAnnounce => '服务商通知';

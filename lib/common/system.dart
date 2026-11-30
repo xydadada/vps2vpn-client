@@ -279,10 +279,68 @@ class Windows {
   static Windows? _instance;
   static const _swHide = 0;
   static const _swShowNormal = 1;
+  static const _genericRead = 0x80000000;
+  static const _fileShareRead = 0x00000001;
+  static const _openExisting = 3;
+  static const _fileAttributeNormal = 0x80;
   late DynamicLibrary _shell32;
+  late DynamicLibrary _kernel32;
 
   Windows._internal() {
     _shell32 = DynamicLibrary.open('shell32.dll');
+    _kernel32 = DynamicLibrary.open('kernel32.dll');
+  }
+
+  /// Opens [path] for reading and shares it for reading only, so while the
+  /// handle is open no process can write, rename or delete the file, or
+  /// rename a folder above it. Returns null when the file cannot be opened
+  /// this way, for example because something has it open for writing.
+  int? holdForReading(String path) {
+    final createFile = _kernel32
+        .lookupFunction<
+          IntPtr Function(
+            Pointer<Utf16> lpFileName,
+            Uint32 dwDesiredAccess,
+            Uint32 dwShareMode,
+            Pointer<Void> lpSecurityAttributes,
+            Uint32 dwCreationDisposition,
+            Uint32 dwFlagsAndAttributes,
+            IntPtr hTemplateFile,
+          ),
+          int Function(
+            Pointer<Utf16> lpFileName,
+            int dwDesiredAccess,
+            int dwShareMode,
+            Pointer<Void> lpSecurityAttributes,
+            int dwCreationDisposition,
+            int dwFlagsAndAttributes,
+            int hTemplateFile,
+          )
+        >('CreateFileW');
+    final pathPtr = path.toNativeUtf16();
+    try {
+      final handle = createFile(
+        pathPtr,
+        _genericRead,
+        _fileShareRead,
+        nullptr,
+        _openExisting,
+        _fileAttributeNormal,
+        0,
+      );
+      // INVALID_HANDLE_VALUE is -1; 0 is never a valid file handle either.
+      return handle == -1 || handle == 0 ? null : handle;
+    } finally {
+      calloc.free(pathPtr);
+    }
+  }
+
+  void release(int handle) {
+    final closeHandle = _kernel32
+        .lookupFunction<Int32 Function(IntPtr), int Function(int)>(
+          'CloseHandle',
+        );
+    closeHandle(handle);
   }
 
   factory Windows() {

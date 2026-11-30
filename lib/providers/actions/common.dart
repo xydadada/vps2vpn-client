@@ -292,7 +292,17 @@ class CommonAction extends _$CommonAction {
         ref.mounted &&
         identical(ref.read(updateDownloadStateProvider), download);
     _isInstallingUpdate = true;
+    Object? held;
     try {
+      if (!installer.isAndroid) {
+        // Held from before the check until after the launch, so the
+        // installer that runs is the one that was checked.
+        held = installer.hold(download.path);
+        if (held == null) {
+          await _showUpdateFailure(currentAppLocalizations.updateInstallFailed);
+          return;
+        }
+      }
       final verified = await installer.verify(download.path);
       if (!current()) return;
       if (!verified) {
@@ -338,6 +348,7 @@ class CommonAction extends _$CommonAction {
         await _showUpdateFailure(currentAppLocalizations.updateInstallFailed);
       }
     } finally {
+      if (held != null) installer.release(held);
       _isInstallingUpdate = false;
     }
   }

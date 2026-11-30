@@ -377,7 +377,7 @@ abstract class AppLocalizations {
   /// No description provided for @tunDesc.
   ///
   /// In en, this message translates to:
-  /// **'TUN works only in administrator mode.'**
+  /// **'TUN needs permission to manage network traffic. Follow the system authorization prompt when asked.'**
   String get tunDesc;
 
   /// No description provided for @minimizeOnExit.
@@ -3563,7 +3563,7 @@ abstract class AppLocalizations {
   /// No description provided for @coreBlockedBySmartAppControlTip.
   ///
   /// In en, this message translates to:
-  /// **'Windows Smart App Control blocked vps2vpnCore.exe because it is not signed. Open Windows Security → App & browser control → Smart App Control settings, choose Off, then start vps2vpn again. Smart App Control cannot be turned back on without reinstalling Windows.'**
+  /// **'Windows Smart App Control blocked the unsigned vps2vpnCore.exe. You can review its settings in Windows Security → App & browser control → Smart App Control settings. Turning it off affects protection for the whole device; whether it can be turned back on without reinstalling Windows depends on your Windows version and settings.'**
   String get coreBlockedBySmartAppControlTip;
 
   /// No description provided for @hideFromList.
@@ -6047,7 +6047,7 @@ abstract class AppLocalizations {
   /// No description provided for @mitmAndroidRootDesc.
   ///
   /// In en, this message translates to:
-  /// **'Without root, only apps that trust user certificates, mostly browsers, can be decrypted. With root, every app can.'**
+  /// **'Without root, decryption needs apps that trust user certificates. Root can add the CA to the system store, but apps with certificate pinning or their own trust store may still reject it.'**
   String get mitmAndroidRootDesc;
 
   /// No description provided for @mitmCertificateLinuxTip.
@@ -6119,7 +6119,7 @@ abstract class AppLocalizations {
   /// No description provided for @mitmInstallSystemCaTip.
   ///
   /// In en, this message translates to:
-  /// **'Root was found, so the certificate goes into the system\'s trusted certificates as a FlClash MITM CA module for Magisk, KernelSU or APatch. Every app on this device will then trust it, and anyone holding its private key could decrypt this device\'s HTTPS traffic. To undo it, regenerate the certificate or remove the module in the root manager and restart. If root is denied, it is installed as a user certificate instead.'**
+  /// **'Root was found, so the certificate goes into the system\'s trusted certificates as a FlClash MITM CA module for Magisk, KernelSU or APatch. Apps that use the system CA store can trust it, but certificate pinning or a separate trust store may still reject it. Anyone holding its private key could decrypt traffic that trusts this CA. To undo it, regenerate the certificate or remove the module in the root manager and restart. If root is denied, it is installed as a user certificate instead.'**
   String get mitmInstallSystemCaTip;
 
   /// No description provided for @mitmInstallUserCaTip.
@@ -6985,6 +6985,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The subscription is too large to load'**
   String get subscriptionTooLarge;
+
+  /// No description provided for @resourceTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'The downloaded file is too large to load'**
+  String get resourceTooLarge;
 
   /// No description provided for @subscriptionAnnounce.
   ///

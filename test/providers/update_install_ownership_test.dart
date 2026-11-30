@@ -20,6 +20,8 @@ class _Installer extends UpdateInstaller {
   late final package = Completer<int?>();
   final checks = <String>[];
   final launches = <String>[];
+  final order = <String>[];
+  var holdable = true;
 
   @override
   bool get isAndroid => android;
@@ -27,6 +29,7 @@ class _Installer extends UpdateInstaller {
   @override
   Future<bool> verify(String path) {
     checks.add(path);
+    order.add('verify');
     return verified.future;
   }
 
@@ -39,8 +42,18 @@ class _Installer extends UpdateInstaller {
   @override
   bool runWindows(String path) {
     launches.add(path);
+    order.add('launch');
     return true;
   }
+
+  @override
+  Object? hold(String path) {
+    order.add('hold');
+    return holdable ? path : null;
+  }
+
+  @override
+  void release(Object held) => order.add('release');
 }
 
 class _Exit extends SystemAction {
@@ -94,6 +107,41 @@ void main() {
     await pending;
     expect(installer.launches, [ready.path]);
     expect(exit.calls, 1);
+  });
+
+  test('the installer stays held from check to launch', () async {
+    final installer = _Installer();
+    final container = containerFor(installer);
+    final pending = container
+        .read(commonActionProvider.notifier)
+        .installUpdate();
+    installer.verified.complete(true);
+    await pending;
+    expect(installer.order, ['hold', 'verify', 'launch', 'release']);
+  });
+
+  testWidgets('an installer that cannot be held is not checked or launched', (
+    tester,
+  ) async {
+    final installer = _Installer()..holdable = false;
+    final container = containerFor(installer);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const TestApp(locale: Locale('en'), child: SizedBox()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final pending = container
+        .read(commonActionProvider.notifier)
+        .installUpdate();
+    await tester.pumpAndSettle();
+    expect(installer.order, ['hold']);
+    expect(container.read(updateDownloadStateProvider), same(ready));
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await pending;
+    expect(tester.takeException(), isNull);
   });
 
   for (final answer in [true, false]) {
