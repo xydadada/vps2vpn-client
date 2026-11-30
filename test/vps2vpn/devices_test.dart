@@ -23,6 +23,7 @@ VpsDeviceCall _panel(
 const _off = (503, '{"code":"feature_off"}');
 
 void main() {
+  setUp(vpsResetDeviceId);
   final base = Uri.parse(
     'https://panel.example.com:8443/s/OldToken0123456789/api/',
   );
@@ -374,7 +375,7 @@ void main() {
               throw const SocketException('down');
             },
             profile: profile(),
-            put: (_) => fail('no new link'),
+            adopt: (_) async => fail('no new link'),
             update: (_) async => fail('nothing to fetch'),
             wait: noWait,
           );
@@ -389,7 +390,11 @@ void main() {
           final resumed = await vpsRunKick(
             call: _panel(again, (_) => answered),
             profile: profile(),
-            put: put.add,
+            adopt: (link) async {
+              final moved = profile().copyWith(url: link);
+              put.add(moved);
+              return moved;
+            },
             update: (_) async {},
             resume: pending,
             wait: noWait,
@@ -405,7 +410,7 @@ void main() {
         await vpsRunKick(
           call: _panel([], (_) => (400, '{"code":"bad_request"}')),
           profile: profile(),
-          put: (_) => fail('no new link'),
+          adopt: (_) async => fail('no new link'),
           update: (_) async {},
           wait: noWait,
         );

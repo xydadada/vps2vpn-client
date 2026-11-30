@@ -113,20 +113,23 @@ void main() {
   });
 
   group('unchanged payloads', () {
-    test('a rebuilt menu with new callbacks is not shown again', () async {
-      await Tray.instance.show(
-        _spec(
-          menu: [TrayMenuAction(label: 'a', onSelected: () {})],
-        ),
-      );
-      await Tray.instance.show(
-        _spec(
-          menu: [TrayMenuAction(label: 'a', onSelected: () {})],
-        ),
-      );
+    test(
+      'new callbacks publish a new generation even with identical labels',
+      () async {
+        await Tray.instance.show(
+          _spec(
+            menu: [TrayMenuAction(label: 'a', onSelected: () {})],
+          ),
+        );
+        await Tray.instance.show(
+          _spec(
+            menu: [TrayMenuAction(label: 'a', onSelected: () {})],
+          ),
+        );
 
-      expect(host.shown, hasLength(1));
-    });
+        expect(host.shown, hasLength(2));
+      },
+    );
 
     for (final (name, changed) in <(String, TraySpec)>[
       (
@@ -233,7 +236,7 @@ void main() {
     });
 
     test(
-      'an unchanged show refreshes callbacks without a native show',
+      'a delayed selection from an identical old menu is discarded',
       () async {
         var oldSelected = 0;
         var newSelected = 0;
@@ -253,7 +256,9 @@ void main() {
         );
         await select(1024);
 
-        expect(host.shown, hasLength(1));
+        expect(host.shown, hasLength(2));
+        expect([oldSelected, newSelected], [0, 0]);
+        await select(host.lastShown!.menu.single.id);
         expect([oldSelected, newSelected], [0, 1]);
       },
     );
@@ -285,6 +290,122 @@ void main() {
       },
     );
   });
+
+  test('the same callback and visuals keep their active command IDs', () async {
+    var selected = 0;
+    void callback() => selected++;
+    final spec = _spec(
+      menu: [TrayMenuAction(label: 'same', onSelected: callback)],
+    );
+    await Tray.instance.show(spec);
+    await Tray.instance.show(spec);
+    expect(host.shown, hasLength(1));
+    await select(host.lastShown!.menu.single.id);
+    expect(selected, 1);
+  });
+
+  test('hide and show never reuse a command ID', () async {
+    var selected = 0;
+    final spec = _spec(
+      menu: [TrayMenuAction(label: 'same', onSelected: () => selected++)],
+    );
+    await Tray.instance.show(spec);
+    final oldId = host.lastShown!.menu.single.id;
+    await Tray.instance.hide();
+    await Tray.instance.show(spec);
+    final newId = host.lastShown!.menu.single.id;
+    expect(newId, greaterThan(oldId));
+    await select(oldId);
+    expect(selected, 0);
+    await select(newId);
+    expect(selected, 1);
+  });
+
+  test(
+    'failed publications consume IDs without making their callbacks live',
+    () async {
+      var selected = 0;
+      await Tray.instance.show(
+        _spec(
+          menu: [TrayMenuAction(label: 'old', onSelected: () {})],
+        ),
+      );
+      host.showResult = false;
+      await Tray.instance.show(
+        _spec(
+          menu: [TrayMenuAction(label: 'failed', onSelected: () => selected++)],
+        ),
+      );
+      final failedId = host.lastShown!.menu.single.id;
+      host.showResult = true;
+      await Tray.instance.show(
+        _spec(
+          menu: [TrayMenuAction(label: 'new', onSelected: () => selected++)],
+        ),
+      );
+      expect(host.lastShown!.menu.single.id, greaterThan(failedId));
+      await select(failedId);
+      expect(selected, 0);
+      await select(host.lastShown!.menu.single.id);
+      expect(selected, 1);
+    },
+  );
+
+  test(
+    'exhaustion disables callbacks instead of wrapping signed Windows IDs',
+    () async {
+      Tray.instance.resetForTesting(host, firstItemId: 0x7fffffff);
+      var selected = 0;
+      await Tray.instance.show(
+        _spec(
+          menu: [TrayMenuAction(label: 'last', onSelected: () => selected++)],
+        ),
+      );
+      expect(host.lastShown!.menu.single.id, 0x7fffffff);
+      await expectLater(
+        Tray.instance.show(
+          _spec(
+            menu: [TrayMenuAction(label: 'next', onSelected: () => selected++)],
+          ),
+        ),
+        throwsStateError,
+      );
+      expect(Tray.instance.isVisible, isFalse);
+      expect(host.hideCount, 1);
+      await select(0x7fffffff);
+      expect(selected, 0);
+      await expectLater(
+        Tray.instance.show(
+          _spec(
+            menu: [
+              TrayMenuAction(label: 'retry', onSelected: () => selected++),
+            ],
+          ),
+        ),
+        throwsStateError,
+      );
+    },
+  );
+
+  test(
+    'a disabled command cannot dispatch even if a native event arrives',
+    () async {
+      var selected = 0;
+      await Tray.instance.show(
+        _spec(
+          menu: [
+            TrayMenuAction(
+              label: 'disabled',
+              enabled: false,
+              onSelected: () => selected++,
+            ),
+          ],
+        ),
+      );
+      await select(host.lastShown!.menu.single.id);
+      expect(selected, 0);
+    },
+  );
 
   test('hide reaches the host once and is idempotent', () async {
     await Tray.instance.show(_spec());

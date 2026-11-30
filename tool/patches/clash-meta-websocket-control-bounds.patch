@@ -1,0 +1,21 @@
+diff --git a/transport/vmess/websocket.go b/transport/vmess/websocket.go
+index 0e4d38ec..8139fbe3 100644
+--- a/transport/vmess/websocket.go
++++ b/transport/vmess/websocket.go
+@@ -510,7 +510,15 @@ func StreamWebsocketConn(ctx context.Context, conn net.Conn, c *WebsocketConfig)
+ }
+ 
+ func newWebsocketConn(conn net.Conn, state ws.State) *websocketConn {
+-	controlHandler := wsutil.ControlFrameHandler(conn, state)
++	handleControl := wsutil.ControlFrameHandler(conn, state)
++	controlHandler := func(header ws.Header, body io.Reader) error {
++		// Data-frame compatibility skips header checks below. Control handlers
++		// still allocate by the peer's length, so enforce their RFC 6455 bound.
++		if header.Length > ws.MaxControlFramePayloadSize {
++			return ws.ErrProtocolControlPayloadOverflow
++		}
++		return handleControl(header, body)
++	}
+ 	return &websocketConn{
+ 		Conn:  conn,
+ 		state: state,

@@ -1,5 +1,5 @@
 use crate::service::hub::{
-    ensure_core_sha256_configured, log_message, release_managed_core_on_shutdown, routes,
+    ensure_core_sha256_configured, log_message, release_managed_core_on_shutdown,
 };
 use crate::service::owner::{client_pid, same_sid, TcpConnection};
 
@@ -415,11 +415,12 @@ where
         owner_sid,
         retry: None,
     };
-    warp::serve(routes())
-        .serve_incoming_with_graceful_shutdown(incoming, shutdown)
-        .await;
+    let served =
+        super::http::serve_http1(warp::hyper::server::accept::from_stream(incoming), shutdown)
+            .await;
     drop(published);
     release_managed_core_on_shutdown();
+    served.map_err(|error| anyhow::anyhow!("serve helper HTTP/1.1: {error}"))?;
 
     Ok(())
 }

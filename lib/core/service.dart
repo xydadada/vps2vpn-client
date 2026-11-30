@@ -66,7 +66,10 @@ class CoreService extends CoreHandlerInterface {
        _rpcClient = rpcClient {
     _crashSubscription = _lifecycle.crashEvents.listen((failure) {
       commonPrint.log(
-        'Core session lost: $failure',
+        'Core session lost: ${failure.code}, ${failure.phase.name}, '
+        'revision: ${failure.revision}, owner: ${failure.owner?.name}, '
+        'pid: ${failure.pid}, generation: ${failure.connectionGeneration}, '
+        'cause: ${failure.cause?.runtimeType}',
         logLevel: LogLevel.warning,
       );
       coreEventManager.sendEvent(

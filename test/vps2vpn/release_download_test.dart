@@ -9,6 +9,28 @@ import 'package:flutter_test/flutter_test.dart';
 
 class _SocketOverrides extends HttpOverrides {}
 
+class _RenameFailure extends Fake implements File {
+  _RenameFailure(this.file);
+
+  final File file;
+
+  @override
+  Future<RandomAccessFile> open({FileMode mode = FileMode.read}) =>
+      file.open(mode: mode);
+
+  @override
+  Future<File> rename(String path) async =>
+      throw const FileSystemException('Fixture rename denied');
+}
+
+final class _RenameOverrides extends IOOverrides {
+  @override
+  File createFile(String path) {
+    final file = super.createFile(path);
+    return path.endsWith('client.exe.part') ? _RenameFailure(file) : file;
+  }
+}
+
 // A throwaway Ed25519 key (not the release key) and its openssl signatures of
 // "release payload" under each file name the server below serves.
 const _testKey =
@@ -71,6 +93,89 @@ void main() {
   });
 
   tearDown(() => server.close(force: true));
+
+  test('signature staging never writes through predictable links', () async {
+    final dir = await Directory.systemTemp.createTemp(
+      'release-signature-link-',
+    );
+    addTearDown(() => dir.delete(recursive: true));
+    final victim = await File(
+      '${dir.path}/unrelated.txt',
+    ).writeAsString('keep');
+    final signature = '${dir.path}/client.exe.sig';
+    try {
+      await Link(signature).create(victim.path);
+      await Link('$signature.part').create(victim.path);
+    } on FileSystemException {
+      markTestSkipped('link creation is unavailable');
+      return;
+    }
+    await _localSocket(
+      () => vpsDownloadRelease(
+        Uri.parse('https://127.0.0.1:${server.port}/client.exe'),
+        dir,
+        pinnedSha256: {fingerprint},
+        publicKeyHex: _testKey,
+      ),
+    );
+    expect(await victim.readAsString(), 'keep');
+    expect(
+      await File(signature).readAsString(),
+      '${_signatures['client.exe']}\n',
+    );
+    expect(await Link('$signature.part').exists(), isTrue);
+  });
+
+  test('a signature publication error keeps the previous installer', () async {
+    final dir = await Directory.systemTemp.createTemp(
+      'release-signature-failure-',
+    );
+    addTearDown(() => dir.delete(recursive: true));
+    final previous = await File(
+      '${dir.path}/client.exe',
+    ).writeAsString('previous');
+    await Directory('${previous.path}.sig').create();
+    await expectLater(
+      _localSocket(
+        () => vpsDownloadRelease(
+          Uri.parse('https://127.0.0.1:${server.port}/client.exe'),
+          dir,
+          pinnedSha256: {fingerprint},
+          publicKeyHex: _testKey,
+        ),
+      ),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await previous.readAsString(), 'previous');
+  });
+
+  test('failed installer rename restores the previous signature', () async {
+    final dir = await Directory.systemTemp.createTemp('release-rollback-');
+    addTearDown(() => dir.delete(recursive: true));
+    final previous = await File(
+      '${dir.path}/client.exe',
+    ).writeAsString('previous');
+    final signature = await File(
+      '${previous.path}.sig',
+    ).writeAsString('old signature');
+    await expectLater(
+      IOOverrides.runWithIOOverrides(
+        () => _localSocket(
+          () => vpsDownloadRelease(
+            Uri.parse('https://127.0.0.1:${server.port}/client.exe'),
+            dir,
+            pinnedSha256: {fingerprint},
+            publicKeyHex: _testKey,
+          ),
+        ),
+        _RenameOverrides(),
+      ),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await previous.readAsString(), 'previous');
+    expect(await signature.readAsString(), 'old signature');
+    expect(dir.listSync().whereType<Directory>(), isEmpty);
+  });
 
   test(
     'a predictable part symlink cannot overwrite an unrelated file',
@@ -283,6 +388,23 @@ void main() {
 
     test('the signed bytes pass', () async {
       expect(await verified(), isTrue);
+    });
+
+    test('an oversized sidecar is rejected instead of truncated', () async {
+      await File(
+        '${installer.path}.sig',
+      ).writeAsString('${_signatures[name]}${' ' * 4096}');
+      expect(await verified(), isFalse);
+    });
+
+    test('oversized sparse installers are rejected before hashing', () async {
+      final handle = await installer.open(mode: FileMode.write);
+      try {
+        await handle.truncate(512 * 1024 * 1024 + 1);
+      } finally {
+        await handle.close();
+      }
+      expect(await verified().timeout(const Duration(seconds: 5)), isFalse);
     });
 
     test('bytes changed after the download fail', () async {

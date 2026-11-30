@@ -277,7 +277,7 @@ final class CoreRpcClient implements CoreRpcChannel {
 
   void _logParseFailure(Object error) {
     commonPrint.log(
-      'Failed to parse transport data: $error',
+      'Failed to parse transport data (${error.runtimeType})',
       logLevel: LogLevel.error,
     );
   }
@@ -340,7 +340,7 @@ final class CoreRpcClient implements CoreRpcChannel {
 
   void _handleFrameError(Object error, StackTrace stackTrace) {
     commonPrint.log(
-      'Transport data stream error: $error',
+      'Transport data stream error: ${error.runtimeType}',
       logLevel: LogLevel.debug,
     );
   }

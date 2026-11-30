@@ -125,6 +125,9 @@ final _autoTried = <String>{};
 @visibleForTesting
 void resetVpsAutoUpdate() => _autoTried.clear();
 
+const _maxInstallerBytes = 512 * 1024 * 1024;
+const _maxSignatureBytes = 4096;
+
 /// Reads the installer at [path] and its `.sig` again, hashing the same bytes
 /// it counts. A link, a folder or a file changed since the download fails.
 Future<bool> vpsInstallerVerified(
@@ -132,20 +135,33 @@ Future<bool> vpsInstallerVerified(
   String publicKeyHex = vpsUpdatePublicKeyHex,
 }) async {
   final sigPath = '$path.sig';
-  for (final entry in [path, sigPath]) {
-    final type = await FileSystemEntity.type(entry, followLinks: false);
-    if (type != FileSystemEntityType.file) return false;
-  }
   try {
-    final signature = await File(
-      sigPath,
-    ).openRead(0, 1024).transform(utf8.decoder).join();
+    for (final entry in [path, sigPath]) {
+      final type = await FileSystemEntity.type(entry, followLinks: false);
+      if (type != FileSystemEntityType.file) return false;
+    }
+    final length = await File(path).length();
+    final signatureLength = await File(sigPath).length();
+    if (length <= 0 ||
+        length > _maxInstallerBytes ||
+        signatureLength <= 0 ||
+        signatureLength > _maxSignatureBytes) {
+      return false;
+    }
+    final signature = await File(sigPath)
+        .openRead(0, _maxSignatureBytes + 1)
+        .fold<List<int>>([], (bytes, chunk) => bytes..addAll(chunk));
     final (sha256Hex, size) = await Isolate.run(() => _hashFile(path));
+    if (size != length || signature.length != signatureLength) return false;
+    for (final entry in [path, sigPath]) {
+      final type = await FileSystemEntity.type(entry, followLinks: false);
+      if (type != FileSystemEntityType.file) return false;
+    }
     return vpsVerifyUpdate(
       fileName: File(path).uri.pathSegments.last,
       sha256Hex: sha256Hex,
       size: size,
-      signatureText: signature,
+      signatureText: utf8.decode(signature),
       publicKeyHex: publicKeyHex,
     );
   } on FileSystemException {
@@ -159,8 +175,11 @@ Future<(String, int)> _hashFile(String path) async {
   var size = 0;
   final digest = await sha256
       .bind(
-        File(path).openRead().map((chunk) {
+        File(path).openRead(0, _maxInstallerBytes + 1).map((chunk) {
           size += chunk.length;
+          if (size > _maxInstallerBytes) {
+            throw const FormatException('Installer exceeds size limit');
+          }
           return chunk;
         }),
       )
@@ -398,13 +417,18 @@ Future<bool> _downloadBest(
   bool auto = false,
 }) async {
   var refused = false;
-  for (final (i, release) in releases.indexed) {
+  final candidates = vpsPlatformReleases(
+    releases,
+    current: current,
+    platform: Platform.operatingSystem,
+  );
+  for (final (i, release) in candidates.indexed) {
     final got = await _downloadUpdate(
       container,
       release,
       current: current,
       auto: auto,
-      last: i == releases.length - 1,
+      last: i == candidates.length - 1,
     );
     if (got == _Got.done) return true;
     refused = refused || got == _Got.refused;
@@ -452,6 +476,24 @@ final vpsUpdateCheckProvider =
     NotifierProvider<VpsUpdateCheckNotifier, VpsUpdateCheck>(
       VpsUpdateCheckNotifier.new,
     );
+
+List<VpsClientRelease> vpsPlatformReleases(
+  List<VpsClientRelease> found, {
+  required String current,
+  required String platform,
+}) {
+  final usable = [
+    for (final (i, release) in found.indexed)
+      if (release.forPlatform(platform) case final r?)
+        if (r.newerThan(current)) (i, r),
+  ];
+  usable.sort((a, b) {
+    if (vpsVersionNewer(a.$2.version, b.$2.version)) return -1;
+    if (vpsVersionNewer(b.$2.version, a.$2.version)) return 1;
+    return a.$1 - b.$1;
+  });
+  return [for (final (_, release) in usable) release];
+}
 
 /// GitHub first, where every release is published; a vps2vpn panel is only a
 /// mirror. Any subscription, or none, gets updates.
@@ -507,17 +549,11 @@ Future<VpsUpdateCheck> _check(
   } finally {
     keep.close();
   }
-  final usable = [
-    for (final (i, r) in found.indexed)
-      if (r.newerThan(current) &&
-          (vpsReleaseInstaller(r) != null || vpsReleasePage(r) != null))
-        (i, r),
-  ];
-  usable.sort((a, b) {
-    if (vpsVersionNewer(a.$2.version, b.$2.version)) return -1;
-    if (vpsVersionNewer(b.$2.version, a.$2.version)) return 1;
-    return a.$1 - b.$1;
-  });
+  final usable = vpsPlatformReleases(
+    found,
+    current: current,
+    platform: Platform.operatingSystem,
+  );
   final known = answered || panelAnswered;
   final check = VpsUpdateCheck(
     status: usable.isNotEmpty
@@ -526,7 +562,7 @@ Future<VpsUpdateCheck> _check(
         ? VpsUpdateStatus.latest
         : VpsUpdateStatus.failed,
     at: DateTime.now(),
-    releases: [for (final (_, r) in usable) r],
+    releases: usable,
     error: usable.isEmpty && !known ? error ?? 'no answer' : null,
     panelOnly: !answered && panelAnswered,
   );

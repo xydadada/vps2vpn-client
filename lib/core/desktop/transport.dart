@@ -197,7 +197,7 @@ final class IpcCoreTransport implements DesktopCoreTransport {
       return;
     }
     commonPrint.log(
-      'IPC Disconnected${error == null ? '' : ': $error'}',
+      'IPC Disconnected${error == null ? '' : ': ${error.runtimeType}'}',
       logLevel: error == null ? LogLevel.info : LogLevel.warning,
     );
     _connection = null;
@@ -210,7 +210,10 @@ final class IpcCoreTransport implements DesktopCoreTransport {
         _state == DesktopTransportState.closed) {
       return;
     }
-    commonPrint.log('IPC error: $error', logLevel: LogLevel.debug);
+    commonPrint.log(
+      'IPC error: ${error.runtimeType}',
+      logLevel: LogLevel.debug,
+    );
     final failure = TransportFailed(error, stackTrace);
     _connection = null;
     _failure = failure;

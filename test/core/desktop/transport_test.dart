@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fl_clash/core/desktop/transport.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rust_api/rust_api.dart';
 
@@ -93,6 +94,39 @@ void main() {
     tearDown(() async {
       await transport.close();
     });
+
+    test(
+      'disconnect and failure logs omit native details but events retain them',
+      () async {
+        final logs = <String>[];
+        final previousDebugPrint = debugPrint;
+        debugPrint = (message, {wrapWidth}) => logs.add(message ?? '');
+        addTearDown(() => debugPrint = previousDebugPrint);
+        final events = <DesktopTransportEvent>[];
+        final subscription = transport.events.listen(events.add);
+        addTearDown(subscription.cancel);
+        await transport.open();
+        server.connect();
+        await pumpEventQueue();
+        server.disconnect('REDACTED_DISCONNECT');
+        await pumpEventQueue();
+        server.fail('REDACTED_FAILURE');
+        await pumpEventQueue();
+
+        expect(transport.state, DesktopTransportState.failed);
+        expect(
+          events.whereType<TransportDisconnected>().single.error.toString(),
+          contains('REDACTED_DISCONNECT'),
+        );
+        expect(
+          events.whereType<TransportFailed>().single.error.toString(),
+          contains('REDACTED_FAILURE'),
+        );
+        expect(logs, contains('[APP] IPC Disconnected: StateError'));
+        expect(logs, contains('[APP] IPC error: StateError'));
+        expect(logs.join(), isNot(contains('REDACTED')));
+      },
+    );
 
     test(
       'emits ready, connected PID, frame, and disconnect generation',

@@ -3,6 +3,7 @@
 // hidden for subscriptions that are not vps2vpn links.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/models/models.dart';
@@ -557,7 +558,12 @@ class VpsUpdateCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final current = currentVersion ?? vpsAppVersion();
     final check = ref.watch(vpsUpdateCheckProvider);
-    final mirror = ref.watch(vpsMemberProvider).value?.member?.client;
+    final mirror = ref
+        .watch(vpsMemberProvider)
+        .value
+        ?.member
+        ?.client
+        ?.forPlatform(Platform.operatingSystem);
     final download = ref.watch(updateDownloadStateProvider);
     final auto = ref.watch(appSettingProvider.select((s) => s.autoCheckUpdate));
     final offers = [

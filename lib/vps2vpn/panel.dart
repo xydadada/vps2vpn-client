@@ -15,7 +15,6 @@ import 'package:crypto/crypto.dart';
 import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/common/http.dart';
 import 'package:fl_clash/common/path.dart';
-import 'package:fl_clash/common/print.dart';
 import 'package:fl_clash/common/yaml.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -181,6 +180,7 @@ class VpsClientRelease {
     required this.url,
     this.notes,
     this.files = const {},
+    this.versions = const {},
   });
 
   final String version;
@@ -191,6 +191,8 @@ class VpsClientRelease {
 
   /// Platform (windows, android, macos, linux) → installer on the panel.
   final Map<String, Uri> files;
+
+  final Map<String, String> versions;
 
   static Uri? _web(Object? v) {
     final u = Uri.tryParse('${v ?? ''}');
@@ -204,6 +206,7 @@ class VpsClientRelease {
       '',
     );
     final raw = json['files'];
+    final rawVersions = json['versions'];
     final files = <String, Uri>{
       if (raw is Map)
         for (final e in raw.entries) '${e.key}'.toLowerCase(): ?_web(e.value),
@@ -216,6 +219,18 @@ class VpsClientRelease {
       url: url,
       notes: notes is String && notes.trim().isNotEmpty ? notes.trim() : null,
       files: files,
+      versions: rawVersions is Map
+          ? {
+              for (final e in rawVersions.entries)
+                if (e.key is String)
+                  (e.key as String).toLowerCase(): e.value is String
+                      ? (e.value as String).trim().replaceFirst(
+                          RegExp(r'^[vV]+'),
+                          '',
+                        )
+                      : '',
+            }
+          : const {},
     );
   }
 
@@ -229,9 +244,32 @@ class VpsClientRelease {
     final actualOs = RegExp(
       r'-(windows|android|macos|linux)(?:-|\.)',
     ).firstMatch(name)?.group(1);
-    return actualOs == platform && vpsUpdateFileVersion(name) != null
+    final actualVersion = vpsUpdateFileVersion(name);
+    return actualOs == platform &&
+            actualVersion != null &&
+            (!versions.containsKey(platform) ||
+                versions[platform] == actualVersion)
         ? candidate
         : null;
+  }
+
+  /// A platform may retain an older build than the panel's global version.
+  VpsClientRelease? forPlatform(String platform) {
+    final installer = installerFor(platform);
+    if (installer == null) {
+      if (pageFor(platform) == null || files.containsKey(platform)) return null;
+      return this;
+    }
+    final actualVersion = vpsUpdateFileVersion(
+      _lastSegment(installer).toLowerCase(),
+    )!;
+    return VpsClientRelease(
+      version: actualVersion,
+      url: url,
+      notes: actualVersion == version ? notes : null,
+      files: {platform: installer},
+      versions: {platform: actualVersion},
+    );
   }
 
   /// The page the browser opens when there is no installer for [platform]:
@@ -1613,29 +1651,61 @@ Future<File> _downloadReleaseVia(
     )) {
       throw const VpsUpdateRejected('badSignature');
     }
-    // Never delete a previously verified release before this rename. On
-    // Windows an antivirus scan of the installer it replaces can hold that
-    // file for a moment.
-    for (var attempt = 1; ; attempt++) {
+    final stagedSignature = File(
+      '${staging.path}${Platform.pathSeparator}signature.part',
+    );
+    await stagedSignature.writeAsString(signature, flush: true);
+    final signaturePath = '${out.path}.sig';
+    final backupPath = '${staging.path}${Platform.pathSeparator}signature.old';
+    final oldType = await FileSystemEntity.type(
+      signaturePath,
+      followLinks: false,
+    );
+    final backup = switch (oldType) {
+      FileSystemEntityType.file => await _renameRelease(
+        () => File(signaturePath).rename(backupPath),
+      ),
+      FileSystemEntityType.link => await _renameRelease(
+        () => Link(signaturePath).rename(backupPath),
+      ),
+      FileSystemEntityType.notFound => null,
+      _ => throw const FileSystemException('Invalid signature destination'),
+    };
+    var signatureKept = false;
+    try {
+      await _renameRelease(() => stagedSignature.rename(signaturePath));
+      signatureKept = true;
+      return await _renameRelease(() => part.rename(out.path));
+    } catch (_) {
       try {
-        final kept = await part.rename(out.path);
-        try {
-          final sig = File('${out.path}.sig.part');
-          await sig.writeAsString(signature, flush: true);
-          await sig.rename('${out.path}.sig');
-        } on FileSystemException {
-          commonPrint.log('Keeping the update signature failed');
+        if (backup is File) {
+          await _renameRelease(() => backup.rename(signaturePath));
+        } else if (backup is Link) {
+          await _renameRelease(() => backup.rename(signaturePath));
+        } else if (signatureKept) {
+          await File(signaturePath).delete();
         }
-        return kept;
-      } on FileSystemException {
-        if (!Platform.isWindows || attempt >= 5) rethrow;
-        await Future<void>.delayed(Duration(milliseconds: 200 * attempt));
+      } catch (_) {
+        staging = null; // Retain the recovery copy if restoring it was denied.
+        rethrow;
       }
+      rethrow;
     }
   } finally {
     client?.close(force: true);
     if (staging != null) {
       await staging.delete(recursive: true);
+    }
+  }
+}
+
+Future<T> _renameRelease<T>(Future<T> Function() rename) async {
+  for (var attempt = 1; ; attempt++) {
+    try {
+      return await rename();
+    } on FileSystemException {
+      if (!Platform.isWindows || attempt >= 5) rethrow;
+      await Future<void>.delayed(Duration(milliseconds: 200 * attempt));
     }
   }
 }
