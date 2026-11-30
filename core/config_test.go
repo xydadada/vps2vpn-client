@@ -705,7 +705,7 @@ func TestGeoUpdateHookDoesNotReleaseAManualClaim(t *testing.T) {
 // An empty config.yaml is how the app expresses "no profile selected". mihomo's
 // own reader rejects it.
 func TestLoadConfigTreatsAnEmptyProfileAsTheDefaults(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
+	path := filepath.Join(testHome(t), "config.yaml")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
@@ -721,7 +721,7 @@ func TestLoadConfigTreatsAnEmptyProfileAsTheDefaults(t *testing.T) {
 }
 
 func TestLoadConfigReportsAMissingFile(t *testing.T) {
-	_, err := loadConfig(filepath.Join(t.TempDir(), "absent.yaml"))
+	_, err := loadConfig(filepath.Join(testHome(t), "absent.yaml"))
 
 	if err == nil {
 		t.Fatal("loadConfig accepted a path that does not exist")
@@ -732,7 +732,7 @@ func TestLoadConfigReportsAMissingFile(t *testing.T) {
 }
 
 func TestLoadConfigReportsMalformedYaml(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
+	path := filepath.Join(testHome(t), "config.yaml")
 	if err := os.WriteFile(path, []byte("proxies: [unterminated\n"), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
@@ -746,7 +746,7 @@ func TestLoadConfigKeepsTheSystemTimeWriteOnlyWhereItIsAllowed(t *testing.T) {
 	previous := systemTimeWritable
 	t.Cleanup(func() { systemTimeWritable = previous })
 
-	path := filepath.Join(t.TempDir(), "config.yaml")
+	path := filepath.Join(testHome(t), "config.yaml")
 	profile := "ntp:\n  enable: true\n  write-to-system: true\n"
 	if err := os.WriteFile(path, []byte(profile), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)

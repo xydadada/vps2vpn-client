@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/metacubex/mihomo/constant"
 	cp "github.com/metacubex/mihomo/constant/provider"
 	rp "github.com/metacubex/mihomo/rules/provider"
 )
@@ -123,14 +122,9 @@ func TestCompileRuleSetKeepsAnEmptySetAsClassical(t *testing.T) {
 
 func withRuleSetHome(t *testing.T) string {
 	t.Helper()
-	previous := constant.Path.HomeDir()
-	home := t.TempDir()
-	constant.SetHomeDir(home)
+	home := testHome(t)
 	isInit.Store(true)
-	t.Cleanup(func() {
-		constant.SetHomeDir(previous)
-		isInit.Store(false)
-	})
+	t.Cleanup(func() { isInit.Store(false) })
 	return filepath.Join(home, "providers", "rules")
 }
 

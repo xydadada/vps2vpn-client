@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"strings"
 	"sync"
 
@@ -242,7 +241,7 @@ func handleValidateProxies(params ProxiesParams) []ValidationIssue {
 
 // The share-link list a proxy provider also accepts, plain or base64.
 func handleConvertProxies(params PathParams) ([]map[string]any, error) {
-	buf, err := os.ReadFile(params.Path)
+	buf, err := readHomeFile(params.Path)
 	if err != nil {
 		return nil, err
 	}

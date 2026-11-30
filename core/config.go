@@ -2,7 +2,6 @@ package core
 
 import (
 	"errors"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -48,7 +47,7 @@ func handleReadConfig(params PathParams) (*config.RawConfig, error) {
 
 func readRawConfig(path string) (*config.RawConfig, error) {
 	defer scheduleLoadMemoryRelease()
-	buf, err := os.ReadFile(path)
+	buf, err := readHomeFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +146,7 @@ func handleValidateConfig(params PathParams) *string {
 }
 
 func handleDecryptConfig(params DecryptConfigParams) (string, error) {
-	buf, err := os.ReadFile(params.Path)
+	buf, err := readHomeFile(params.Path)
 	if err != nil {
 		return "", err
 	}
@@ -168,7 +167,7 @@ func loadConfig(path string) (*config.Config, error) {
 }
 
 func loadConfigRaw(path string) (*config.Config, *config.RawConfig, error) {
-	buf, err := os.ReadFile(path)
+	buf, err := readHomeFile(path)
 	if err != nil {
 		return nil, nil, err
 	}

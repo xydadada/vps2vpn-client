@@ -35,7 +35,7 @@ listeners:
     reality-config:
       short-id: [01234567, ""]
 `
-	path := filepath.Join(t.TempDir(), "profile.yaml")
+	path := filepath.Join(testHome(t), "profile.yaml")
 	if err := os.WriteFile(path, []byte(profile), 0o600); err != nil {
 		t.Fatalf("write profile: %v", err)
 	}
@@ -66,7 +66,7 @@ listeners:
 }
 
 func TestHandleGetConfigLeavesProfilesWithoutShortIDsToMihomo(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "profile.yaml")
+	path := filepath.Join(testHome(t), "profile.yaml")
 	if err := os.WriteFile(path, []byte("mixed-port: 7899\n"), 0o600); err != nil {
 		t.Fatalf("write profile: %v", err)
 	}
