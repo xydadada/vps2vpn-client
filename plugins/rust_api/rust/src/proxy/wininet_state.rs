@@ -82,6 +82,9 @@ pub(crate) trait Backend {
     fn write(&mut self, connection: &Connection, settings: &Settings, fields: WriteFields) -> bool;
     fn notify(&mut self) -> bool;
     fn restoration(&mut self, original: &Settings) -> Settings;
+    /// Called with every connection's original and target before a write
+    /// replaces one, so a killed process can be undone at the next start.
+    fn remember(&mut self, _saved: &[super::wininet_journal::Saved]) {}
 }
 
 #[derive(Debug, Clone)]
@@ -165,6 +168,44 @@ impl State {
         }
     }
 
+    /// What a restart needs to undo the writes still owed: each connection's
+    /// original and the target this process put (or is putting) there.
+    pub fn saved(&self) -> Vec<super::wininet_journal::Saved> {
+        self.records
+            .iter()
+            .filter_map(|(name, record)| {
+                let target = match &record.pending {
+                    Some(Pending::Apply(target)) => Some(target.clone()),
+                    _ => record.confirmed.clone(),
+                }?;
+                Some(super::wininet_journal::Saved {
+                    connection: name.clone(),
+                    original: record.original.clone(),
+                    target,
+                })
+            })
+            .collect()
+    }
+
+    /// Takes over what a killed earlier run still owed, so connecting again
+    /// over its leftover target keeps that run's original instead of taking
+    /// our own proxy for the original. Only into an empty state.
+    pub fn adopt(&mut self, saved: Vec<super::wininet_journal::Saved>) {
+        if !self.records.is_empty() {
+            return;
+        }
+        for item in saved {
+            self.records.insert(
+                item.connection,
+                Record {
+                    original: item.original,
+                    confirmed: Some(item.target),
+                    pending: None,
+                },
+            );
+        }
+    }
+
     pub fn has_debt(&self) -> bool {
         !self.records.is_empty() || self.notify_pending
     }
@@ -222,12 +263,15 @@ impl State {
             }
             record.pending = Some(Pending::Apply(target.clone()));
             self.notify_pending = true;
+            backend.remember(&self.saved());
             backend.write(&name, &target, desired.fields());
             let Some(actual) = backend.read(&name) else {
                 applied = false;
                 continue;
             };
-            record.reconcile(&actual);
+            if let Some(record) = self.records.get_mut(&name) {
+                record.reconcile(&actual);
+            }
             applied &= actual == target;
         }
         let notified = self.notify(backend);
@@ -470,6 +514,56 @@ mod tests {
         fn restoration(&mut self, value: &Settings) -> Settings {
             value.clone()
         }
+    }
+
+    #[test]
+    fn an_adopted_record_keeps_the_killed_runs_original() {
+        let mut fake = Fake::new();
+        let leftover = manual(7890).settings(&original(8080));
+        fake.values.insert(None, leftover.clone());
+        let mut state = State::new();
+        state.adopt(vec![super::super::wininet_journal::Saved {
+            connection: None,
+            original: original(8080),
+            target: leftover,
+        }]);
+        assert!(state.start(&mut fake, manual(7890)));
+        assert_eq!(state.saved()[0].original, original(8080));
+        assert!(state.stop(&mut fake));
+        assert_eq!(fake.values[&None], original(8080));
+        assert!(state.saved().is_empty());
+    }
+
+    #[test]
+    fn the_saved_record_is_written_before_the_first_write() {
+        struct Remembering(Fake, Vec<usize>);
+        impl Backend for Remembering {
+            fn connections(&mut self) -> Option<Vec<Connection>> {
+                self.0.connections()
+            }
+            fn read(&mut self, name: &Connection) -> Option<Settings> {
+                self.0.read(name)
+            }
+            fn write(&mut self, name: &Connection, value: &Settings, fields: WriteFields) -> bool {
+                assert!(!self.1.is_empty(), "written before it was remembered");
+                self.0.write(name, value, fields)
+            }
+            fn notify(&mut self) -> bool {
+                self.0.notify()
+            }
+            fn restoration(&mut self, value: &Settings) -> Settings {
+                self.0.restoration(value)
+            }
+            fn remember(&mut self, saved: &[super::super::wininet_journal::Saved]) {
+                self.1.push(saved.len());
+            }
+        }
+        let mut backend = Remembering(Fake::new(), Vec::new());
+        let mut state = State::new();
+        assert!(state.start(&mut backend, manual(7890)));
+        assert_eq!(backend.1, vec![1, 2]);
+        assert_eq!(state.saved().len(), 2);
+        assert_eq!(state.saved()[0].original, original(8080));
     }
 
     #[test]
