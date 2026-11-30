@@ -81,6 +81,82 @@ void main() {
     return key;
   }
 
+  testWidgets(
+    'the saved group changes even when both profiles have the same tabs',
+    (tester) async {
+      final key = await pumpTabView(tester);
+      final original = globalContainer.read(currentProfileProvider)!;
+      final second = original.copyWith(
+        id: original.id + 1,
+        currentGroupName: 'C',
+      );
+      globalContainer.read(profilesProvider.notifier).put(second);
+      for (final profile in [second, original, second, original, second]) {
+        globalContainer.read(currentProfileIdProvider.notifier).value =
+            profile.id;
+        final state = globalContainer.read(_tabStateProvider);
+        globalContainer
+            .read(_tabStateProvider.notifier)
+            .set(state.copyWith(currentGroupName: profile.currentGroupName));
+        await tester.pumpAndSettle();
+        expect(key.currentState?.currentGroup?.name, profile.currentGroupName);
+        expect(isTabSelected(tester, profile.currentGroupName!), isTrue);
+        expect(
+          globalContainer.read(currentProfileProvider)?.currentGroupName,
+          profile.currentGroupName,
+        );
+      }
+    },
+  );
+
+  testWidgets(
+    'a queued old tab click cannot write to the newly selected profile',
+    (tester) async {
+      await pumpTabView(tester);
+      final original = globalContainer.read(currentProfileProvider)!;
+      final second = original.copyWith(
+        id: original.id + 1,
+        currentGroupName: 'B',
+      );
+      globalContainer.read(profilesProvider.notifier).put(second);
+      final controller = tester
+          .widget<TabBarView>(find.byType(TabBarView))
+          .controller;
+      controller.index = 1;
+      globalContainer.read(currentProfileIdProvider.notifier).value = second.id;
+      await tester.pumpAndSettle();
+      expect(
+        globalContainer.read(currentProfileProvider)?.currentGroupName,
+        'B',
+      );
+    },
+  );
+
+  testWidgets(
+    'A to B to A before the next frame rejects a queued old selection',
+    (tester) async {
+      await pumpTabView(tester);
+      final original = globalContainer.read(currentProfileProvider)!;
+      final second = original.copyWith(
+        id: original.id + 1,
+        currentGroupName: 'B',
+      );
+      globalContainer.read(profilesProvider.notifier).put(second);
+      final controller = tester
+          .widget<TabBarView>(find.byType(TabBarView))
+          .controller;
+      controller.index = 1;
+      globalContainer.read(currentProfileIdProvider.notifier).value = second.id;
+      globalContainer.read(currentProfileIdProvider.notifier).value =
+          original.id;
+      await tester.pumpAndSettle();
+      expect(
+        globalContainer.read(currentProfileProvider)?.currentGroupName,
+        'B',
+      );
+    },
+  );
+
   testWidgets('current group follows the tapped tab', (tester) async {
     final key = await pumpTabView(tester);
 
@@ -398,7 +474,7 @@ void main() {
     final state = _tabState([_group('A'), group]);
     globalContainer.read(_tabStateProvider.notifier).set(state);
     await pumpTabView(tester);
-    final card = find.byType(ProxyCard).first;
+    final card = find.byType(ProxyCard, skipOffstage: false).first;
     final before = tester.widget(card);
 
     globalContainer
