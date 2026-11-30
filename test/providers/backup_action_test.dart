@@ -140,6 +140,48 @@ void main() {
       expect(stale.existsSync(), isFalse);
     });
 
+    test('a profile swapped while the backup is written is not left '
+        'without its file', () async {
+      // #77: right after the database snapshot, profile 41 is deleted with
+      // its file and 57 imported. The backup notices and is taken again.
+      final file41 = File(await appPath.getProfilePath('41'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('proxies: [41]');
+      await testDatabase.profilesDao.putAll([
+        _profile(41, 'Old').toCompanion(0),
+      ]);
+      var swaps = 0;
+      final swapping = _SwapOnSnapshot(testDatabase, () async {
+        if (swaps++ > 0) return;
+        await testDatabase.delete(testDatabase.profiles).go();
+        file41.deleteSync();
+        File(await appPath.getProfilePath('57'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('proxies: [57]');
+        await testDatabase.profilesDao.putAll([
+          _profile(57, 'New').toCompanion(0),
+        ]);
+      });
+      database = swapping;
+      addTearDown(() => database = testDatabase);
+      final archivePath = await backupToKept(actionOf(buildContainer()));
+      expect(swaps, 2, reason: 'taken again after the swap');
+
+      await testDatabase.delete(testDatabase.profiles).go();
+      File(await appPath.getProfilePath('57')).deleteSync();
+      database = testDatabase;
+      await actionOf(
+        buildContainer(),
+      ).restore(RestoreOption.all, (_) async => archivePath);
+
+      final stored = await testDatabase.profilesDao.query().get();
+      expect(stored.map((item) => item.id), [57]);
+      expect(
+        File(await appPath.getProfilePath('57')).readAsStringSync(),
+        'proxies: [57]',
+      );
+    });
+
     test('removes the work directory when delivery fails', () async {
       final container = buildContainer();
 
@@ -539,4 +581,31 @@ void main() {
       expect(container.read(appSettingProvider).hideIp, true);
     });
   });
+}
+
+/// Runs [onSnapshot] right after each `VACUUM INTO`, the moment between the
+/// database snapshot and the files being gathered.
+class _SwapOnSnapshot extends Database {
+  _SwapOnSnapshot(this.inner, this.onSnapshot) : super(NativeDatabase.memory());
+
+  final Database inner;
+  final Future<void> Function() onSnapshot;
+
+  @override
+  Future<void> customStatement(String statement, [List<dynamic>? args]) async {
+    await inner.customStatement(statement, args);
+    if (statement.startsWith('VACUUM INTO')) await onSnapshot();
+  }
+
+  @override
+  ProfilesDao get profilesDao => inner.profilesDao;
+
+  @override
+  ScriptsDao get scriptsDao => inner.scriptsDao;
+
+  @override
+  ClashProvidersDao get clashProvidersDao => inner.clashProvidersDao;
+
+  @override
+  MitmModulesDao get mitmModulesDao => inner.mitmModulesDao;
 }

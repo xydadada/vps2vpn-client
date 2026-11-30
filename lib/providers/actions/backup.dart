@@ -104,31 +104,52 @@ class BackupAction extends _$BackupAction {
     await Directory(join(homeDirPath, 'restore')).safeDelete(recursive: true);
   }
 
-  Future<String> _createArchive(String workDir) async {
-    final databaseSnapshotPath = join(workDir, backupDatabaseName);
-    await database.customStatement('VACUUM INTO ?', [databaseSnapshotPath]);
+  Future<List<String>> _manifest() async {
     final (profileIds, scriptIds, providers, mitmModules) = await (
       database.profilesDao.query().map((item) => item.id).get(),
       database.scriptsDao.query().map((item) => item.id).get(),
       database.clashProvidersDao.query().get(),
       database.mitmModulesDao.query().get(),
     ).wait;
-    final configMap = ref.read(configProvider).toJson();
-    configMap['version'] = await preferences.getVersion();
+    return BackupEntries.of(
+      profileIds: profileIds,
+      scriptIds: scriptIds,
+      providers: providers,
+      mitmModules: mitmModules,
+    );
+  }
+
+  /// The rows and the files they name must come from one state: a profile
+  /// deleted or imported while the archive is written would leave a row
+  /// without its YAML (#77). The list is read before the snapshot and again
+  /// after the files are in; when it moved, the backup is taken again.
+  Future<String> _createArchive(String workDir) async {
+    final databaseSnapshotPath = join(workDir, backupDatabaseName);
     final archivePath = join(workDir, 'backup.zip');
-    await backupTask((
-      archivePath: archivePath,
-      configMap: configMap,
-      databaseSnapshotPath: databaseSnapshotPath,
-      homeDirPath: await appPath.homeDirPath,
-      entries: BackupEntries.of(
-        profileIds: profileIds,
-        scriptIds: scriptIds,
-        providers: providers,
-        mitmModules: mitmModules,
-      ),
-    ));
-    return archivePath;
+    for (var attempt = 1; ; attempt++) {
+      await File(databaseSnapshotPath).safeDelete();
+      await File(archivePath).safeDelete();
+      final entries = await _manifest();
+      await database.customStatement('VACUUM INTO ?', [databaseSnapshotPath]);
+      final configMap = ref.read(configProvider).toJson();
+      configMap['version'] = await preferences.getVersion();
+      await backupTask((
+        archivePath: archivePath,
+        configMap: configMap,
+        databaseSnapshotPath: databaseSnapshotPath,
+        homeDirPath: await appPath.homeDirPath,
+        entries: entries,
+      ));
+      if (listEquals(entries, await _manifest())) return archivePath;
+      if (attempt == 3) {
+        final zh = currentAppLocalizations.localeName.startsWith('zh');
+        throw MessageException(
+          zh
+              ? '备份时订阅还在变化，请稍后再试'
+              : 'Profiles kept changing during the backup; try again shortly',
+        );
+      }
+    }
   }
 
   @visibleForTesting
