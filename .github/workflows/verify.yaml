@@ -135,6 +135,18 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./.github/scripts/harsh/harness_test.ps1
+      - name: EnableLoopback.exe carries a valid Authenticode signature (#122)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $s = Get-AuthenticodeSignature windows/EnableLoopback.exe
+          "status: $($s.Status) ($($s.StatusMessage))"
+          "signer: $($s.SignerCertificate.Subject)"
+          "issuer: $($s.SignerCertificate.Issuer)"
+          "valid:  $($s.SignerCertificate.NotBefore) to $($s.SignerCertificate.NotAfter)"
+          "thumbprint: $($s.SignerCertificate.Thumbprint)"
+          "timestamp: $($s.TimeStamperCertificate.Subject)"
+          if ($s.Status -ne 'Valid') { throw "EnableLoopback.exe signature status is $($s.Status)" }
       - name: Install Linux native build dependencies
         if: runner.os == 'Linux'
         run: |
