@@ -15,7 +15,7 @@ import 'package:prism_ui/navigator.dart' show rootNavigatorKey;
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/vps2vpn/devices.dart';
 import 'package:fl_clash/vps2vpn/feedback.dart';
-import 'package:fl_clash/vps2vpn/home.dart' show mainGroup;
+import 'package:fl_clash/vps2vpn/home.dart' show vpsMainGroupProvider;
 import 'package:fl_clash/vps2vpn/mine.dart' show vpsThemeColors;
 import 'package:fl_clash/vps2vpn/notice.dart' show vpsPageError;
 import 'package:fl_clash/vps2vpn/panel.dart';
@@ -439,7 +439,7 @@ class _ShotRun {
           select: true,
         );
     await _settle(15000);
-    final main = mainGroup(container.read(currentGroupsStateProvider).value);
+    final main = container.read(vpsMainGroupProvider);
     const dear = 'us 洛杉矶 · 5.0x';
     if (main != null && main.all.any((p) => p.name == dear)) {
       await container

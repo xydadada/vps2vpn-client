@@ -7,7 +7,7 @@ import 'dart:io';
 
 import 'package:fl_clash/common/service_probe.dart';
 import 'package:fl_clash/providers/providers.dart';
-import 'package:fl_clash/vps2vpn/home.dart' show mainGroup;
+import 'package:fl_clash/vps2vpn/home.dart' show vpsMainGroupProvider;
 import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/profile_health.dart';
 import 'package:flutter/widgets.dart';
@@ -115,7 +115,7 @@ class _VpsDiagnoseCardState extends ConsumerState<VpsDiagnoseCard> {
           return found.isNotEmpty;
         case VpsLeg.node:
           if (!ref.read(isStartProvider)) return false;
-          final group = mainGroup(ref.read(currentGroupsStateProvider).value);
+          final group = ref.read(vpsMainGroupProvider);
           final result = await lookupOutboundIp(
             core,
             group?.name ?? routedOutbound,

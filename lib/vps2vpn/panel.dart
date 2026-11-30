@@ -343,6 +343,7 @@ class VpsMember {
     bool? unlimited,
     this.expireAt,
     this.expireDay,
+    this.expireAfterDays = 0,
     this.nextResetDay,
     this.nodes,
     this.feedback = false,
@@ -370,6 +371,7 @@ class VpsMember {
   final DateTime? expireAt;
 
   final VpsDay? expireDay;
+  final int expireAfterDays;
   final VpsDay? nextResetDay;
 
   /// Null unless the panel has `features.node_status` on.
@@ -388,10 +390,21 @@ class VpsMember {
 
   int get used => usedUp + usedDown;
 
+  static const _maxExactInteger = 9007199254740991;
+
+  /// Null when the quota cannot be represented by a portable byte counter.
+  int? get quotaBytes {
+    if (!quotaGb.isFinite) return null;
+    if (quotaGb <= 0) return 0;
+    final bytes = quotaGb * 1024 * 1024 * 1024;
+    if (!bytes.isFinite || bytes > _maxExactInteger) return null;
+    return bytes.round();
+  }
+
   // Network JSON is untrusted: malformed/non-finite counters are ignored.
   // Keep converted integers in the portable exact-integer range.
   static int _int(Object? v) =>
-      v is num && v.isFinite && v >= 0 && v <= 9007199254740991 ? v.toInt() : 0;
+      v is num && v.isFinite && v >= 0 && v <= _maxExactInteger ? v.toInt() : 0;
 
   factory VpsMember.fromJson(Map<String, Object?> json) {
     final expire = _panelTimestamp(json['expire_at']);
@@ -412,6 +425,10 @@ class VpsMember {
       unlimited: unlimited,
       expireAt: expire,
       expireDay: _panelDay(json['expire_day']),
+      expireAfterDays: switch (json['expire_after_days']) {
+        final int days when days >= 1 && days <= 3650 => days,
+        _ => 0,
+      },
       nextResetDay: _panelDay(json['next_reset_day']),
       nodes: switch ((json['features'], json['nodes'])) {
         (final Map features, final List nodes)
@@ -840,7 +857,7 @@ Future<bool> reportLine(
   for (final port in [null, ?proxyPort]) {
     if (scope?.closed == true) return false;
     try {
-      final (code, _) = await _send(
+      final (code, text) = await _send(
         base.resolve('report'),
         body: {'line': line, 'ok': ok, 'host': host},
         proxyPort: port,
@@ -849,7 +866,9 @@ Future<bool> reportLine(
         pinnedSha256: pinnedSha256,
       );
       // The panel answered: another route would get the same answer.
-      return code == HttpStatus.ok;
+      if (scope?.closed == true || code != HttpStatus.ok) return false;
+      final answer = jsonDecode(text);
+      return answer is Map && answer['ok'] == true;
     } catch (_) {}
   }
   return false;
@@ -1112,6 +1131,7 @@ String vpsCompressIPv6(List<int> raw) {
 final vpsMemberProvider = FutureProvider.autoDispose<VpsMemberResult?>((
   ref,
 ) async {
+  ref.watch(vpsNodeStatusOwnerProvider);
   final (profileId, url, updatedAt) = ref.watch(
     currentProfileProvider.select(
       (p) => (p?.id, p?.url ?? '', p?.lastUpdateDate),

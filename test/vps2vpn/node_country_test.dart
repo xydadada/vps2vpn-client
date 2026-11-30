@@ -54,6 +54,19 @@ void main() {
     expect(vpsNodeName('🇯🇵'), (name: '🇯🇵', rate: null));
   });
 
+  test('an overflowing rate suffix remains a plain node name', () {
+    final digits = List.filled(400, '9').join();
+    final name = 'Example ×$digits Hysteria2';
+    expect(vpsNodeName(name), (name: name, rate: null));
+  });
+
+  test('large finite billing rates are not narrowed to int64', () {
+    expect(vpsRateText(1e100), '1e+100×');
+    expect(vpsRateText(0), '0×');
+    expect(vpsRateText(2), '2×');
+    expect(vpsRateText(0.5), '0.5×');
+  });
+
   test('a node reads without its country code, its rate as ×', () {
     expect(vpsNodeShown('us 洛杉矶 · 5.0x'), (name: '洛杉矶', code: 'US', rate: 5.0));
     expect(vpsNodeShown('US-LA'), (name: 'LA', code: 'US', rate: null));
@@ -65,6 +78,30 @@ void main() {
       code: null,
       rate: null,
     ));
+  });
+
+  test('unrepresentable rate suffix stays ordinary node text', () {
+    final rate = List.filled(400, '9').join();
+    for (final suffix in [' ×$rate', ' ×$rate Hysteria2']) {
+      final raw = 'Tokyo$suffix';
+      final parsed = vpsNodeName(raw);
+      expect(parsed.rate, isNull);
+      expect(parsed.name, raw);
+    }
+  });
+
+  test('large finite rates do not clamp to the integer range', () {
+    final rate = double.parse('1${List.filled(100, '0').join()}');
+    expect(vpsRateText(rate), '$rate×');
+    expect(vpsRateText(5), '5×');
+    expect(vpsRateText(0.5), '0.5×');
+    for (final invalid in [
+      double.infinity,
+      double.negativeInfinity,
+      double.nan,
+    ]) {
+      expect(vpsRateText(invalid), '?×');
+    }
   });
 
   test("our panel's rate before the protocol comes off too", () {

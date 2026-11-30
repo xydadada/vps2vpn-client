@@ -1,5 +1,7 @@
 // A subscription link as a QR code, for a phone to scan.
 
+import 'dart:math' as math;
+
 import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:flutter/widgets.dart';
 import 'package:qr/qr.dart';
@@ -33,37 +35,69 @@ class VpsQrCode extends StatelessWidget {
         style: vpsText(p, size: 13, color: p.soft),
       );
     }
-    return SizedBox.square(
-      dimension: size,
-      child: CustomPaint(painter: _QrPainter(image)),
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    final count = image.moduleCount + 8;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wanted = math.max(size, count * 2 / ratio);
+        final side = math.min(
+          wanted,
+          math.min(constraints.maxWidth, constraints.maxHeight),
+        );
+        if ((side * ratio).floor() ~/ count < 2) {
+          final p = VpsPalette.of(context);
+          return Text(
+            tr(
+              context,
+              '二维码显示空间不足，请放大窗口或直接复制链接',
+              'Not enough room to display this code; enlarge the window or copy the link',
+            ),
+            style: vpsText(p, size: 13, color: p.soft),
+          );
+        }
+        return SizedBox.square(
+          dimension: side,
+          child: CustomPaint(painter: _QrPainter(image, ratio)),
+        );
+      },
     );
   }
 }
 
 class _QrPainter extends CustomPainter {
-  _QrPainter(this.image);
+  _QrPainter(this.image, this.pixelRatio);
 
   final QrImage image;
+  final double pixelRatio;
 
   @override
   void paint(Canvas canvas, Size size) {
     const quiet = 4;
     final count = image.moduleCount + quiet * 2;
-    final cell = size.width / count;
+    final modulePixels = (size.shortestSide * pixelRatio).floor() ~/ count;
+    final cell = modulePixels / pixelRatio;
+    final x =
+        ((size.width * pixelRatio - count * modulePixels) / 2).floor() /
+        pixelRatio;
+    final y =
+        ((size.height * pixelRatio - count * modulePixels) / 2).floor() /
+        pixelRatio;
     canvas.drawRect(
       Offset.zero & size,
       Paint()..color = const Color(0xFFFFFFFF),
     );
-    final dark = Paint()..color = const Color(0xFF000000);
+    final dark = Paint()
+      ..color = const Color(0xFF000000)
+      ..isAntiAlias = false;
     for (var row = 0; row < image.moduleCount; row++) {
       for (var col = 0; col < image.moduleCount; col++) {
         if (!image.isDark(row, col)) continue;
         canvas.drawRect(
           Rect.fromLTWH(
-            (col + quiet) * cell,
-            (row + quiet) * cell,
-            cell + 0.5,
-            cell + 0.5,
+            x + (col + quiet) * cell,
+            y + (row + quiet) * cell,
+            cell,
+            cell,
           ),
           dark,
         );
@@ -72,7 +106,8 @@ class _QrPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_QrPainter old) => old.image != image;
+  bool shouldRepaint(_QrPainter old) =>
+      old.image != image || old.pixelRatio != pixelRatio;
 }
 
 /// "QR code" under a subscription: shown only when tapped, hidden again on

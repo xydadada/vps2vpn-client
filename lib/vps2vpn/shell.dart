@@ -1,5 +1,5 @@
 // vps2vpn simple-mode window: our own sidebar (wide) or floating tab bar
-// (narrow) around four pages. Replaces FlClash's shell while advanced mode
+// (narrow) around five pages. Replaces FlClash's shell while advanced mode
 // is off.
 
 import 'dart:io';
@@ -311,10 +311,15 @@ class _SideStatus extends ConsumerWidget {
     final suspended = isStart && ref.watch(suspendProvider);
     final on = isStart && !suspended;
     final hasProfile = ref.watch(profilesProvider.select((s) => s.isNotEmpty));
-    final group = mainGroup(ref.watch(currentGroupsStateProvider).value);
-    final line = group == null
+    final group = ref.watch(vpsMainGroupProvider);
+    final candidate = group == null
         ? null
+        : on
+        ? ref.watch(
+            groupsProvider.select((groups) => groups.getGroup(group.name)?.now),
+          )
         : ref.watch(selectedProxyNameProvider(group.name));
+    final line = candidate == null || candidate.isEmpty ? null : candidate;
     final now = on
         ? ref.watch(trafficsProvider).list.safeLast(const Traffic())
         : const Traffic();

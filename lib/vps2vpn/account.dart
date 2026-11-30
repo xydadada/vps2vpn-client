@@ -206,19 +206,13 @@ String vpsDayExpiryText(
 }) {
   final date = day.date;
   if (date == null) return tr(context, '长期有效', 'Never expires');
-  final today = now ?? DateTime.now();
-  final days = DateTime.utc(
-    date.year,
-    date.month,
-    date.day,
-  ).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
-  if (days < 0) return tr(context, '已到期', 'Expired');
-  if (days == 0) return tr(context, '今天到期', 'Expires today');
-  if (!withDate) return tr(context, '还剩 $days 天', '$days days left');
+  // This date belongs to the panel's calendar. The device's local today
+  // cannot establish how many panel days remain.
+  final label = vpsDateText(context, date, now: now);
   return tr(
     context,
-    '还剩 $days 天 · ${vpsDateText(context, date, now: today)}到期',
-    '$days days left · until ${vpsDateText(context, date, now: today)}',
+    withDate ? '$label到期（面板日期）' : '$label到期',
+    withDate ? 'Expires on $label (panel date)' : 'Expires on $label',
   );
 }
 
@@ -269,14 +263,43 @@ String? vpsMemberExpiryText(
   BuildContext context,
   VpsMember m, {
   bool withDate = false,
-}) => m.expireDay != null
-    ? vpsDayExpiryText(context, m.expireDay!, withDate: withDate)
-    : m.expireAt != null
-    ? vpsExpiryText(context, m.expireAt!)
-    : null;
+  DateTime? now,
+}) {
+  final at = m.expireAt;
+  final current = now ?? DateTime.now();
+  if (at != null && !current.isBefore(at)) {
+    return tr(context, '已到期', 'Expired');
+  }
+  if (m.expireDay?.date != null) {
+    return vpsDayExpiryText(
+      context,
+      m.expireDay!,
+      withDate: withDate,
+      now: current,
+    );
+  }
+  if (at != null) return vpsExpiryText(context, at, now: current);
+  if (m.expireAfterDays > 0) {
+    final days = m.expireAfterDays;
+    return tr(
+      context,
+      withDate ? '首次使用后 $days 天到期' : '首次使用后 $days 天',
+      withDate
+          ? 'Expires $days ${days == 1 ? 'day' : 'days'} after first use'
+          : '$days ${days == 1 ? 'day' : 'days'} from first use',
+    );
+  }
+  return m.expireDay == null
+      ? null
+      : vpsDayExpiryText(
+          context,
+          m.expireDay!,
+          withDate: withDate,
+          now: current,
+        );
+}
 
-DateTime? vpsMemberExpiryDate(VpsMember m) =>
-    m.expireDay != null ? m.expireDay!.date : m.expireAt;
+DateTime? vpsMemberExpiryDate(VpsMember m) => m.expireDay?.date ?? m.expireAt;
 
 class VpsAccountCard extends ConsumerWidget {
   const VpsAccountCard({super.key});
@@ -325,12 +348,18 @@ class VpsAccountCard extends ConsumerWidget {
     }
     final m = result.member;
     if (m == null) return const SizedBox.shrink();
-    final quota = m.quotaGb > 0 ? (m.quotaGb * 1024 * 1024 * 1024).round() : 0;
+    final quota = m.quotaBytes;
     final usage = m.unlimited
         ? tr(
             context,
             '已用 ${m.used.traffic.spaced} · 不限量',
             'Used ${m.used.traffic.spaced} · unlimited',
+          )
+        : quota == null
+        ? tr(
+            context,
+            '已用 ${m.used.traffic.spaced} · 配额未知',
+            'Used ${m.used.traffic.spaced} · quota unknown',
           )
         : tr(
             context,
@@ -366,7 +395,7 @@ class VpsAccountCard extends ConsumerWidget {
         if (block != null) vpsAccountBlockHint(context, block),
         if (slowed) _slowedHint(context, m.limitMbps),
       ],
-      progress: m.unlimited
+      progress: m.unlimited || quota == null
           ? null
           : (quota > 0 ? (m.used / quota).clamp(0.0, 1.0) : 1.0),
       action: Wrap(

@@ -12,6 +12,7 @@ export 'src/rust/api/network.dart';
 export 'src/rust/api/proxy.dart';
 export 'src/rust/api/script.dart';
 export 'src/rust/api/wifi.dart';
+export 'src/rust/proxy/wininet_state.dart';
 export 'src/rust/frb_generated.dart' show RustLib, RustLibApi;
 
 bool get isRustLibInitialized => RustLib.instance.initialized;

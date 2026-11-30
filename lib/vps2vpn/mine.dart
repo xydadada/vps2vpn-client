@@ -2,7 +2,6 @@
 // advanced mode.
 
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -544,6 +543,13 @@ class _ShareToolsState extends ConsumerState<_ShareTools> {
   }
 
   Future<void> _copy(String key, String text) async {
+    if (ref
+        .read(networkSettingProvider)
+        .authentication
+        .credentials
+        .isNotEmpty) {
+      return;
+    }
     await Clipboard.setData(ClipboardData(text: text));
     if (!mounted) return;
     _copiedTimer?.cancel();
@@ -562,6 +568,11 @@ class _ShareToolsState extends ConsumerState<_ShareTools> {
     final port = ref.watch(patchClashConfigProvider.select((s) => s.mixedPort));
     final localIp = ref.watch(localIpProvider);
     final tray = ref.watch(appSettingProvider.select((s) => s.minimizeOnExit));
+    final needsAuthentication = ref.watch(
+      networkSettingProvider.select(
+        (s) => s.authentication.credentials.isNotEmpty,
+      ),
+    );
     final proxy = 'http://127.0.0.1:$port';
     final commands = <(String, String)>[
       (
@@ -610,11 +621,17 @@ class _ShareToolsState extends ConsumerState<_ShareTools> {
             VpsRow(
               icon: VpsIcon.file,
               title: tr(context, '终端代理', 'Terminal proxy'),
-              subtitle: tr(
-                context,
-                '复制命令到终端，让 git、npm、pip 等也走代理（本窗口有效）',
-                'Paste into a terminal so git, npm, pip use the proxy (this window only)',
-              ),
+              subtitle: needsAuthentication
+                  ? tr(
+                      context,
+                      '代理已开启认证，请在所用终端工具中单独配置凭据。快捷命令不含认证信息，暂不可复制。',
+                      'Proxy authentication is enabled. Configure credentials in your terminal tool; these quick commands contain no credentials and cannot be copied.',
+                    )
+                  : tr(
+                      context,
+                      '复制命令到终端，让 git、npm、pip 等也走代理（本窗口有效）',
+                      'Paste into a terminal so git, npm, pip use the proxy (this window only)',
+                    ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(48, 0, 0, 14),
@@ -630,7 +647,9 @@ class _ShareToolsState extends ConsumerState<_ShareTools> {
                             ? tr(context, '已复制', 'Copied')
                             : name,
                         icon: VpsIcon.paste,
-                        onTap: () => _copy(name, cmd),
+                        onTap: needsAuthentication
+                            ? null
+                            : () => _copy(name, cmd),
                       ),
                   ],
                 ),
@@ -843,9 +862,9 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
     );
     final failing = busy ? null : vpsFailingText(context, health);
     final sub = profile.subscriptionInfo;
-    final used = sub == null ? 0 : sub.upload + sub.download;
+    final used = sub?.used ?? 0.0;
     final total = sub?.total ?? 0;
-    final ratio = total > 0 ? math.min(1.0, used / total) : 0.0;
+    final ratio = sub?.usage ?? 0.0;
     String? expire;
     final d = sub?.expireDate;
     if (d != null) {
@@ -1007,21 +1026,28 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
                 ),
               ),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                if (total > 0)
-                  Text(
-                    tr(
-                      context,
-                      '已用 ${used.traffic.spaced} / ${total.traffic.spaced}',
-                      'Used ${used.traffic.spaced} of ${total.traffic.spaced}',
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: total > 0
+                    ? WrapAlignment.spaceBetween
+                    : WrapAlignment.end,
+                spacing: 12,
+                runSpacing: 4,
+                children: [
+                  if (total > 0)
+                    Text(
+                      tr(
+                        context,
+                        '已用 ${used.traffic.spaced} / ${total.traffic.spaced}',
+                        'Used ${used.traffic.spaced} of ${total.traffic.spaced}',
+                      ),
+                      style: vpsText(p, size: 12.5, color: p.soft),
                     ),
-                    style: vpsText(p, size: 12.5, color: p.soft),
-                  ),
-                const Spacer(),
-                if (expire != null)
-                  Text(expire, style: vpsText(p, size: 12.5, color: p.soft)),
-              ],
+                  if (expire != null)
+                    Text(expire, style: vpsText(p, size: 12.5, color: p.soft)),
+                ],
+              ),
             ),
           ],
           if (hasSubscriptionExtras(sub)) ...[

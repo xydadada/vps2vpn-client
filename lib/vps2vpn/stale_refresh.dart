@@ -11,7 +11,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/vps2vpn/account.dart' show vpsDateTimeText;
-import 'package:fl_clash/vps2vpn/home.dart' show mainGroup;
+import 'package:fl_clash/vps2vpn/home.dart' show vpsMainGroupProvider;
 import 'package:fl_clash/vps2vpn/flags.dart';
 import 'package:fl_clash/vps2vpn/kit.dart' show tr;
 import 'package:fl_clash/vps2vpn/node_status.dart';
@@ -38,7 +38,7 @@ final vpsStaleRefreshProvider = Provider.autoDispose<void>((ref) {
   if (!ref.watch(isStartProvider) || ref.watch(suspendProvider)) return;
   final profile = ref.watch(currentProfileProvider);
   if (profile == null || profile.type != ProfileType.url) return;
-  final group = mainGroup(ref.watch(currentGroupsStateProvider).value);
+  final group = ref.watch(vpsMainGroupProvider);
   if (group == null) return;
   final delay = ref.watch(
     delayProvider(proxyName: group.name, testUrl: group.testUrl),
@@ -55,22 +55,31 @@ final vpsStaleRefreshProvider = Provider.autoDispose<void>((ref) {
   _triedAt[profile.id] = now;
   final action = ref.read(profilesActionProvider.notifier);
   final health = ref.read(vpsProfileHealthProvider.notifier);
+  final before = health.of(profile.id);
   unawaited(() async {
     try {
       await action.updateProfile(profile);
     } catch (_) {
       return;
     }
+    if (!ref.mounted) return;
+    final current = ref.read(currentProfileProvider);
+    if (current?.id != profile.id || current?.url != profile.url) return;
     final h = health.of(profile.id);
-    if (h == null || !h.ok || !h.changed) return;
+    if (h == null ||
+        identical(h, before) ||
+        !h.ok ||
+        !h.changeKnown ||
+        !h.changed) {
+      return;
+    }
     final context = globalState.navigatorKey.currentContext;
     if (context == null || !context.mounted) return;
     dialogs.showBanner(
       tr(
         context,
-        '线路没有响应，订阅里的线路地址已变更，已自动更新',
-        'The line stopped answering; its address had changed in the '
-            'subscription, which was updated by itself',
+        '线路没有响应；订阅内容已更新，请重试连接',
+        'The line stopped answering. The subscription content was updated; retry the connection.',
       ),
     );
   }());
@@ -161,36 +170,52 @@ final vpsConfigVersionSyncProvider = Provider.autoDispose<void>((ref) {
   );
 });
 
-final _toldDown = <String>{};
+final _toldDownProvider = Provider<Set<(String, DateTime?)>>((ref) {
+  ref.watch(vpsNodeStatusOwnerProvider);
+  return {};
+});
 
 /// The panel's word on its servers reaches the Core, and the smart line is
 /// rebuilt around a server going into or out of maintenance.
 final vpsNodeStatusSyncProvider = Provider.autoDispose<void>((ref) {
   if (Platform.environment.containsKey('FLUTTER_TEST')) return;
-  final member = ref.watch(vpsMemberProvider).value?.member;
+  vpsSynchronizeNodeStatus(ref);
+});
+
+void vpsSynchronizeNodeStatus(Ref ref) {
+  final owner = ref.watch(vpsNodeStatusOwnerProvider);
+  final told = ref.watch(_toldDownProvider);
+  final result = ref.watch(vpsMemberProvider);
+  if (result.isLoading || result.hasError) return;
+  final member = result.value?.member;
   if (member == null) return;
   final nodes = member.nodes ?? const <VpsNodeStatus>[];
   scheduleMicrotask(() {
-    if (!ref.mounted) return;
-    if (!ref.read(vpsNodeStatusProvider.notifier).set(nodes)) return;
+    if (!ref.mounted ||
+        !identical(owner, ref.read(vpsNodeStatusOwnerProvider))) {
+      return;
+    }
+    if (!ref.read(vpsNodeStatusProvider.notifier).set(nodes, owner: owner)) {
+      return;
+    }
     if (!ref.read(isStartProvider)) return;
     ref.read(setupActionProvider.notifier).applyProfileDebounce(force: true);
-    final group = mainGroup(ref.read(currentGroupsStateProvider).value);
+    final group = ref.read(vpsMainGroupProvider);
     final picked = group == null
         ? null
         : ref.read(selectedProxyNameProvider(group.name));
-    final down = vpsNodeStatusByName(ref.read(vpsNodeStatusProvider))[picked];
+    final down = ref.read(vpsNodeStatusIndexProvider)[picked];
     if (picked == null ||
         picked == vpsSmartGroupName ||
         down?.state != VpsNodeState.maintenance ||
-        !_toldDown.add('$picked|${down!.until}')) {
+        !told.add((picked, down!.until))) {
       return;
     }
     final context = globalState.navigatorKey.currentContext;
     if (context == null || !context.mounted) return;
     dialogs.showBanner(vpsMaintenanceText(context, picked, down));
   });
-});
+}
 
 String vpsMaintenanceText(
   BuildContext context,

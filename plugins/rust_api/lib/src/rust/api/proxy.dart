@@ -4,6 +4,7 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import '../proxy/wininet_state.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 Future<bool> startSystemProxy({
@@ -18,3 +19,11 @@ Future<bool> startSystemProxy({
 
 Future<bool> stopSystemProxy() =>
     RustLib.instance.api.crateApiProxyStopSystemProxy();
+
+Future<OwnershipSnapshot?> readSystemProxyOwnership() =>
+    RustLib.instance.api.crateApiProxyReadSystemProxyOwnership();
+
+Future<bool> refreshSystemProxy({required BigInt expectedGeneration}) => RustLib
+    .instance
+    .api
+    .crateApiProxyRefreshSystemProxy(expectedGeneration: expectedGeneration);

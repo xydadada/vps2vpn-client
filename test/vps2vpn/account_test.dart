@@ -109,7 +109,9 @@ void main() {
     expect(find.text('12 days left'), findsOneWidget);
   });
 
-  testWidgets("the panel's own day wins over the timestamp", (tester) async {
+  testWidgets("the panel's calendar date labels a future expiry", (
+    tester,
+  ) async {
     final now = DateTime.now();
     final day = DateTime(now.year, now.month, now.day + 12);
     await _pump(
@@ -119,7 +121,7 @@ void main() {
         member: VpsMember(
           name: 'Ann',
           enabled: true,
-          expireAt: now.add(const Duration(days: 30)),
+          expireAt: DateTime(day.year, day.month, day.day, 23, 59, 59),
           expireDay: VpsDay(day),
           nextResetDay: VpsDay(DateTime(day.year, day.month, day.day - 2)),
         ),
@@ -131,7 +133,7 @@ void main() {
       return d.year == now.year ? text : '$text, ${d.year}';
     }
 
-    expect(find.text('12 days left · until ${iso(day)}'), findsOneWidget);
+    expect(find.text('Expires on ${iso(day)} (panel date)'), findsOneWidget);
     expect(
       find.text(
         'Data resets on ${iso(DateTime(day.year, day.month, day.day - 2))}',

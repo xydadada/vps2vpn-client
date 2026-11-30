@@ -31,7 +31,7 @@ List<TrayMenuItem>? vpsTrayMenu({
   if (vps2vpnAdvancedMode || vps2vpnUpstreamUi) return null;
   final zh = currentAppLocalizations.localeName.startsWith('zh');
   String say(String cn, String en) => zh ? cn : en;
-  final group = mainGroup(state.groups);
+  final group = mainGroup(state.groups, mode: state.mode);
   final picked = group == null
       ? null
       : state.selectedMap[group.name] ?? group.now;
