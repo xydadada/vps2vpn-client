@@ -1,6 +1,6 @@
 # 当前状态（客户端）
 
-更新时间：2026-11-30（最后核对的 commit：`vps2vpn` 头 `b1a9db01`）。仓库：`xydadada/vps2vpn-client`，主分支 `vps2vpn`（上游 FlClash 的 `main` 不用来发布）。
+更新时间：2026-11-30（最后核对的 commit：`vps2vpn` 头 `a8549b2c`）。仓库：`xydadada/vps2vpn-client`，主分支 `vps2vpn`（上游 FlClash 的 `main` 不用来发布）。
 
 远端在本机的 checkout 里叫 `private`，新克隆的仓库里叫 `origin`。
 
@@ -47,6 +47,7 @@
 |---|---|---|---|
 | `wip-110-text-cap` | 维护者 | #110 | 写好，没进 CI |
 | 2026-11-28 新出现的约 50 个 `fix/*`、`ci/*`、`test/*`、`security/*`、`ui/*`、`docs/*` 分支 | 外部 AI | 见 PR #276 | 2026-11-30 PR #276（`b1a9db01`）审过并合进了一批；还没合的先按下面「分拣全文」的优先级核对。合了的可以删 |
+| `ext/2026-11-30-smart-pass-rule` | 外部审查 | 第三方订阅默认 PASS-RULE | 12 个回归子用例、整套 Go 测试及 vet 通过，待 PR 审查；未触发工作流 |
 
 ### 接下来（按顺序）
 

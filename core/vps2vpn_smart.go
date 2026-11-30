@@ -874,7 +874,7 @@ func vpsFastestOf(raw *config.RawConfig, name string, members []string) string {
 // mihomo's built-in outbounds, which are no proxy line.
 func vpsBuiltinOutbound(name string) bool {
 	switch strings.ToUpper(strings.TrimSpace(name)) {
-	case "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE":
+	case "DIRECT", "REJECT", "REJECT-DROP", "PASS", "PASS-RULE", "COMPATIBLE":
 		return true
 	}
 	return false
