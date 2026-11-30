@@ -154,7 +154,7 @@ void main() {
           names: ['Another node'],
           state: VpsNodeState.congested,
         ),
-      ]);
+      ], owner: container.read(vpsNodeStatusOwnerProvider));
       await tester.pumpAndSettle();
       expect(scroll.offset, 0);
       expect(tester.takeException(), isNull);
