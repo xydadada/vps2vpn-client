@@ -98,7 +98,10 @@ void main() {
         version: v,
         load: () async => stored,
         save: (value) async => stored = value,
-        update: () async => fetched++,
+        update: () async {
+          fetched++;
+          return true;
+        },
       );
       expect(await follow('1111111111111111'), isFalse);
       expect(fetched, 0);
@@ -107,6 +110,41 @@ void main() {
       expect(stored, '2222222222222222');
       expect(await follow('2222222222222222'), isFalse);
       expect(fetched, 1);
+    });
+
+    test('a fetch that was not committed acknowledges nothing', () async {
+      String? stored = '1111111111111111';
+      // deleted or its source changed while downloading
+      expect(
+        await vpsFollowConfigVersion(
+          version: '2222222222222222',
+          load: () async => stored,
+          save: (value) async => stored = value,
+          update: () async => false,
+        ),
+        isFalse,
+      );
+      expect(stored, '1111111111111111');
+      // committed, but the subscription is another one by now
+      expect(
+        await vpsFollowConfigVersion(
+          version: '2222222222222222',
+          load: () async => stored,
+          save: (value) async => stored = value,
+          update: () async => true,
+          stillSame: () => false,
+        ),
+        isFalse,
+      );
+      expect(stored, '1111111111111111');
+    });
+
+    test('retries back off from a minute to half an hour', () {
+      expect(vpsConfigRetryDelay(0), const Duration(minutes: 1));
+      expect(vpsConfigRetryDelay(1), const Duration(minutes: 2));
+      expect(vpsConfigRetryDelay(4), const Duration(minutes: 16));
+      expect(vpsConfigRetryDelay(5), const Duration(minutes: 30));
+      expect(vpsConfigRetryDelay(50), const Duration(minutes: 30));
     });
 
     test(

@@ -313,7 +313,7 @@ void main() {
     );
     container.read(profilesProvider.notifier).put(first);
 
-    final edit = action.updateProfile(
+    final edit = action.changeProfileSource(
       first.copyWith(url: 'https://sub.example.com/new'),
     );
     await pumpEventQueue();
@@ -325,6 +325,45 @@ void main() {
     expect(fetched, ['https://sub.example.com/new']);
     expect(used?.url, 'https://sub.example.com/new');
     final saved = container.read(profilesProvider).getProfile(first.id)!;
+    expect(saved.url, 'https://sub.example.com/new');
+    expect(await (await saved.file).readAsString(), 'proxies: [new]');
+  });
+
+  test('a refresh queued with the old link never brings it back', () async {
+    final fetched = <String>[];
+    final adapter = _UrlAdapter((uri) async {
+      fetched.add(uri);
+      return 'proxies: [${uri.split('/').last}]';
+    });
+    final clashAdapter = request.clashDio.httpClientAdapter;
+    final directAdapter = request.directDio.httpClientAdapter;
+    addTearDown(() {
+      request.clashDio.httpClientAdapter = clashAdapter;
+      request.directDio.httpClientAdapter = directAdapter;
+    });
+    request
+      ..attach(container.read)
+      ..clashDio.httpClientAdapter = adapter
+      ..directDio.httpClientAdapter = adapter;
+    final action = container.read(profilesActionProvider.notifier);
+    final old = Profile.normal(
+      label: 'Sub',
+      url: 'https://sub.example.com/old',
+    );
+    container.read(profilesProvider.notifier).put(old);
+
+    final edit = action.changeProfileSource(
+      old.copyWith(url: 'https://sub.example.com/new'),
+    );
+    final refresh = action.updateProfile(old); // captured before the edit
+    await edit;
+    await refresh;
+
+    expect(fetched, [
+      'https://sub.example.com/new',
+      'https://sub.example.com/new',
+    ]);
+    final saved = container.read(profilesProvider).getProfile(old.id)!;
     expect(saved.url, 'https://sub.example.com/new');
     expect(await (await saved.file).readAsString(), 'proxies: [new]');
   });

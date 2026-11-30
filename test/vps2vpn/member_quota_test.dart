@@ -82,7 +82,9 @@ Future<void> _pump(
       outboundIpProbeProvider.overrideWith(_Ips.new),
       serviceStatusProvider.overrideWith(_Services.new),
       vpsRemovedProvider.overrideWith(_Removed.new),
-      vpsTunReadyProvider.overrideWith((ref) async => true),
+      vpsTunReadyProvider.overrideWith(
+        (ref) => Stream.value(VpsTunReadiness.ready),
+      ),
       vpsMemberProvider.overrideWith(
         (ref) async => member == null ? null : VpsMemberResult(member: member),
       ),

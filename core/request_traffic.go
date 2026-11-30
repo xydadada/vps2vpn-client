@@ -14,6 +14,12 @@ const requestTrafficInterval = time.Second
 // A full bulk queue drops a report; a closed request holds its connection only this many retries.
 const requestTrafficCloseRetries = 5
 
+// A queued report can still be pushed out of the shared bulk queue by later
+// log and request events, or lost with a dropped IPC frame, and a closed
+// request has no later report to heal it. Its final totals (absolute, so a
+// repeat is harmless) go out on this many rounds before it is forgotten.
+const requestTrafficFinalReports = 3
+
 type RequestTraffic struct {
 	Id       string `json:"id"`
 	Upload   int64  `json:"upload"`
@@ -69,7 +75,9 @@ func (w *requestTrafficWatch) collect(
 		request.fresh = false
 		info := request.tracker.Info()
 		upload, download := info.UploadTotal.Load(), info.DownloadTotal.Load()
-		if upload != request.upload || download != request.download {
+		final := request.closedReports > 0 && request.closedReports <= requestTrafficFinalReports &&
+			upload+download > 0
+		if final || upload != request.upload || download != request.download {
 			changed = append(changed, RequestTraffic{Id: id, Upload: upload, Download: download})
 		}
 	}
@@ -81,7 +89,8 @@ func (w *requestTrafficWatch) collect(
 		}
 	}
 	for id, request := range w.requests {
-		if request.closedReports > 0 && (queued || request.closedReports > requestTrafficCloseRetries) {
+		done := request.closedReports >= requestTrafficFinalReports || request.upload+request.download == 0
+		if request.closedReports > 0 && (done && queued || request.closedReports > requestTrafficCloseRetries) {
 			delete(w.requests, id)
 		}
 	}

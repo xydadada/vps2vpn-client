@@ -344,6 +344,22 @@ void main() {
         if (path == '/s/$_tok/api/me' && req.method == 'GET') {
           req.response.statusCode = meStatus;
           req.response.write(jsonEncode({'name': 'Ann', 'enabled': true}));
+        } else if (path == '/s/$_tok/api/feedback' && req.method == 'GET') {
+          posts.add(('GET feedback', req.uri.query));
+          req.response.write(
+            jsonEncode({
+              'items': [
+                {'id': 4, 'text': 'x', 'status': 'done', 'answer': 'ok'},
+              ],
+            }),
+          );
+        } else if (path == '/s/$_tok/api/feedback/seen' &&
+            req.method == 'POST') {
+          posts.add((
+            req.headers.value('X-V2V'),
+            jsonDecode(await utf8.decodeStream(req)),
+          ));
+          req.response.write('{"ok":true,"marked":1}');
         } else if (path == '/s/$_tok/api/report' &&
             req.method == 'POST' &&
             req.contentLength < 0) {
@@ -367,6 +383,26 @@ void main() {
     Uri base() => vpsApiBase(
       'http://127.0.0.1:${server.port}/s/$_tok',
     )!.replace(scheme: 'http'); // plain local test server
+
+    test('replies can be read without marking them, then marked', () async {
+      final items = await vpsFetchFeedback(base(), peek: true);
+      expect(items?.single.id, 4);
+      expect(await vpsFetchFeedback(base()), hasLength(1));
+      expect(await vpsMarkFeedbackSeen(base(), [4, 5]), isTrue);
+      expect(await vpsMarkFeedbackSeen(base(), []), isTrue);
+      expect(posts.take(2), [('GET feedback', 'peek=1'), ('GET feedback', '')]);
+      expect(posts[2].$1, '1');
+      expect(posts[2].$2, {
+        'ids': [4, 5],
+      });
+      expect(
+        VpsMember.fromJson({
+          'features': {'feedback': true, 'feedback_receipts': true},
+        }).feedbackReceipts,
+        isTrue,
+      );
+      expect(VpsMember.fromJson({}).feedbackReceipts, isFalse);
+    });
 
     test('fetches the member', () async {
       final r = await fetchMember(base());

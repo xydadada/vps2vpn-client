@@ -120,21 +120,37 @@ final vpsPanelSyncProvider = Provider.autoDispose<void>((ref) {
 });
 
 /// Fetches the subscription when the panel's [version] is not the one the
-/// last fetch went with, and remembers it only once that fetch succeeded.
+/// last fetch went with, and remembers it only once a fetch of the same
+/// subscription was actually committed: not when it was deleted or its
+/// source changed meanwhile ([update] returns false, or [stillSame] does).
 Future<bool> vpsFollowConfigVersion({
   required String version,
   required Future<String?> Function() load,
   required Future<void> Function(String) save,
-  required Future<void> Function() update,
+  required Future<bool> Function() update,
+  bool Function() stillSame = _always,
 }) async {
   if (await load() == version) return false;
-  await update();
+  if (!await update() || !stillSame()) return false;
   await save(version);
   return true;
 }
 
+bool _always() => true;
+
+/// After a failed or skipped try, the next one waits this long; it doubles
+/// up to half an hour, so a broken subscription is not fetched every minute.
+@visibleForTesting
+Duration vpsConfigRetryDelay(int failures) {
+  final minutes = 1 << failures.clamp(0, 5);
+  return Duration(minutes: minutes < 30 ? minutes : 30);
+}
+
 final _configBusy = <int>{};
 final _configTriedAt = <int, DateTime>{};
+final _configFailures = <int, int>{};
+final _configDone = <int, String>{}; // acknowledged, as last read
+final _configWanted = <int, String>{}; // the newest version announced
 
 final vpsConfigVersionSyncProvider = Provider.autoDispose<void>((ref) {
   if (Platform.environment.containsKey('FLUTTER_TEST')) return;
@@ -142,31 +158,69 @@ final vpsConfigVersionSyncProvider = Provider.autoDispose<void>((ref) {
     vpsMemberProvider.select((s) => s.value?.member?.configVersion),
   );
   final profile = ref.watch(currentProfileProvider);
-  if (version == null ||
-      profile == null ||
-      profile.type != ProfileType.url ||
-      _configBusy.contains(profile.id)) {
+  if (version == null || profile == null || profile.type != ProfileType.url) {
     return;
   }
+  _configWanted[profile.id] = version;
+  if (_configDone[profile.id] == version) return;
+  Timer? again;
+  ref.onDispose(() => again?.cancel());
+  // A try too recent: look again once the back-off is over, so a version
+  // announced meanwhile is not lost until something else changes.
+  void retryIn(Duration delay) {
+    again?.cancel();
+    again = Timer(delay, () {
+      if (ref.mounted) ref.invalidateSelf();
+    });
+  }
+
+  // A try still running looks again when it ends (see whenComplete below).
+  if (_configBusy.contains(profile.id)) return;
   final now = DateTime.now();
   final tried = _configTriedAt[profile.id];
-  if (tried != null && now.difference(tried) < const Duration(minutes: 1)) {
+  final wait = vpsConfigRetryDelay(_configFailures[profile.id] ?? 0);
+  if (tried != null && now.difference(tried) < wait) {
+    retryIn(wait - now.difference(tried));
     return;
   }
   _configBusy.add(profile.id);
   final action = ref.read(profilesActionProvider.notifier);
+  final url = profile.url;
   unawaited(
     vpsFollowConfigVersion(
           version: version,
           load: () => preferences.getVpsConfigVersion(profile.id),
           save: (v) => preferences.setVpsConfigVersion(profile.id, v),
-          update: () async {
+          update: () {
             _configTriedAt[profile.id] = DateTime.now();
-            await action.updateProfile(profile);
+            return action.updateProfileApplied(profile);
           },
+          stillSame: () =>
+              ref.mounted &&
+              ref.read(profilesProvider).getProfile(profile.id)?.url == url,
         )
-        .catchError((Object _) => false)
-        .whenComplete(() => _configBusy.remove(profile.id)),
+        .then((_) async {
+          final stored = await preferences.getVpsConfigVersion(profile.id);
+          if (stored != null) _configDone[profile.id] = stored;
+          if (stored == version) {
+            _configFailures.remove(profile.id);
+          } else {
+            _configFailures[profile.id] =
+                (_configFailures[profile.id] ?? 0) + 1;
+          }
+        })
+        .catchError((Object _) {
+          _configFailures[profile.id] = (_configFailures[profile.id] ?? 0) + 1;
+        })
+        .whenComplete(() {
+          _configBusy.remove(profile.id);
+          // Not acknowledged, or a newer one came meanwhile: go again (the
+          // back-off above spaces the tries).
+          if (ref.mounted &&
+              _configDone[profile.id] != _configWanted[profile.id]) {
+            ref.invalidateSelf();
+          }
+        }),
   );
 });
 

@@ -26,12 +26,14 @@ import (
 type routeRecorder struct {
 	mu     sync.Mutex
 	states []RouteState
+	full   bool // the state queue refuses the event
 }
 
-func (r *routeRecorder) record(state RouteState) {
+func (r *routeRecorder) record(state RouteState) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.states = append(r.states, state)
+	return !r.full
 }
 
 func (r *routeRecorder) published() []RouteState {
@@ -51,6 +53,7 @@ func clearRoute() {
 	currentRoute.providerVersions = nil
 	currentRoute.ruleSets = nil
 	currentRoute.watchSeq = 0
+	currentRoute.unsent = false
 }
 
 func recordRoutes(t *testing.T) *routeRecorder {
@@ -536,5 +539,28 @@ func TestStopRouteWatchOutranksEarlierWatches(t *testing.T) {
 	handleWatchRoute(false, methodCallSeq.Add(1))
 	if !polling {
 		t.Error("a watch issued after the stop was ignored")
+	}
+}
+
+func TestARouteChangeTheQueueRefusedIsSentAgain(t *testing.T) {
+	recorder := recordRoutes(t)
+	handleWatchRoute(true, methodCallSeq.Add(1))
+	recorder.mu.Lock()
+	recorder.full = true
+	recorder.mu.Unlock()
+	changeRoute(routeMoved)
+	refused := recorder.published()
+	recorder.mu.Lock()
+	recorder.full = false
+	recorder.mu.Unlock()
+
+	refreshRoute() // nothing moved, but the host never heard the last change
+	sent := recorder.published()
+	if len(sent) != len(refused)+1 || sent[len(sent)-1] != refused[len(refused)-1] {
+		t.Fatalf("refused change not sent again: before %v, after %v", refused, sent)
+	}
+	refreshRoute() // delivered now: no repeats
+	if again := recorder.published(); len(again) != len(sent) {
+		t.Fatalf("sent again after it was queued: %v", again)
 	}
 }

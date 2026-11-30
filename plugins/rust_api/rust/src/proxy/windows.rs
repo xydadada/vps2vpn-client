@@ -33,6 +33,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::wininet::{bypass_list, local_pac_port, local_proxy_port};
+use super::wininet_journal::{self, Saved};
 use super::wininet_state::{Backend, Desired, OwnershipSnapshot, Settings, State, WriteFields};
 use super::{Target, PROXY_HOST};
 
@@ -68,6 +69,56 @@ impl Backend for NativeBackend {
     fn restoration(&mut self, original: &Settings) -> Settings {
         restored_settings(original, |port| !is_port_listening(port))
     }
+
+    fn remember(&mut self, saved: &[Saved]) {
+        persist(saved);
+    }
+}
+
+/// Where the pre-connect settings wait for a restart: the user's own local
+/// app data, as the settings themselves are per user.
+fn journal_path() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    Some(std::path::Path::new(&base).join("vps2vpn").join("proxy-restore.txt"))
+}
+
+/// Writes (or, with nothing owed, removes) the record. A write goes to a
+/// temporary file renamed over the old one, so a crash never leaves half.
+fn persist(saved: &[Saved]) {
+    let Some(path) = journal_path() else { return };
+    if saved.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        return;
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let temp = path.with_extension("tmp");
+    if std::fs::write(&temp, wininet_journal::encode(saved)).is_ok() {
+        let _ = std::fs::rename(&temp, &path);
+    }
+}
+
+/// At start (and from the installer): a record left by a run that never
+/// restored its settings puts the pre-connect proxy back where our target
+/// is still in place and nothing serves it any more.
+fn recover_saved() {
+    let Some(path) = journal_path() else { return };
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    let Some(saved) = wininet_journal::decode(&text) else {
+        let _ = std::fs::remove_file(&path);
+        return;
+    };
+    let mut released = HashMap::new();
+    let done = wininet_journal::recover(&saved, &mut NativeBackend, |target| {
+        [local_proxy_port(&target.server), local_url_port(&target.pac)]
+            .into_iter()
+            .flatten()
+            .all(|port| *released.entry(port).or_insert_with(|| is_port_released(port)))
+    });
+    if done {
+        let _ = std::fs::remove_file(&path);
+    }
 }
 
 fn with_connection<T>(name: &Option<String>, action: impl FnOnce(PWSTR) -> T) -> T {
@@ -92,8 +143,19 @@ pub fn start(target: &Target) -> bool {
         },
     };
     let mut state = lock_settings();
+    if !APPLIED.load(Ordering::SeqCst) {
+        // A killed earlier run's target may still be in place, maybe on the
+        // same port the Core listens on again: keep that run's original.
+        if let Some(saved) = journal_path()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|text| wininet_journal::decode(&text))
+        {
+            state.adopt(saved);
+        }
+    }
     let applied = state.start(&mut NativeBackend, desired);
     APPLIED.store(state.has_debt(), Ordering::SeqCst);
+    persist(&state.saved());
     applied
 }
 
@@ -105,6 +167,7 @@ pub fn refresh(generation: u64) -> bool {
     let mut state = lock_settings();
     let applied = state.refresh(&mut NativeBackend, generation);
     APPLIED.store(state.has_debt(), Ordering::SeqCst);
+    persist(&state.saved());
     applied
 }
 
@@ -115,6 +178,7 @@ pub fn stop() -> bool {
 fn stop_locked(state: &mut State) -> bool {
     let stopped = state.stop(&mut NativeBackend);
     APPLIED.store(state.has_debt(), Ordering::SeqCst);
+    persist(&state.saved());
     stopped
 }
 
@@ -225,6 +289,7 @@ fn clear_stale() -> Result<usize, ()> {
     if APPLIED.load(Ordering::SeqCst) {
         return Ok(0);
     }
+    recover_saved();
     let mut released = HashMap::new();
     let mut count = 0;
     let cleared = for_each_connection(|connection| {

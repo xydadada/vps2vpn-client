@@ -666,13 +666,19 @@ class _HeroState extends ConsumerState<_Hero> {
     final tunReady = ref.watch(vpsTunReadyProvider).value;
     final lineUp = on && delay != null && delay > 0;
     final tunWaiting = lineUp && tunReady == null;
-    final tunStuck = lineUp && tunReady == false;
+    final tunStuck = lineUp && tunReady == VpsTunReadiness.notThrough;
     final connecting =
         on &&
         block == null &&
         (delay == null || delay == 0 || tunWaiting) &&
         onSince != null &&
         DateTime.now().difference(onSince) < _connectWindow;
+    // Past the connect window with no answer yet, or nothing valid to test
+    // with: the line is up but pages are not proven, so never plain green.
+    final tunUnsure =
+        !connecting &&
+        lineUp &&
+        (tunWaiting || tunReady == VpsTunReadiness.unknown);
     final failure = isStart || !hasProfile ? null : _failure;
     final profileId = ref.watch(currentProfileProvider.select((p) => p?.id));
     final removed =
@@ -701,6 +707,8 @@ class _HeroState extends ConsumerState<_Hero> {
         ? (tr(context, '已连接 · 线路无响应', 'Connected · line not answering'), p.warn)
         : tunStuck
         ? (tr(context, '已连接 · 网络还没通', 'Connected · not through yet'), p.warn)
+        : tunUnsure
+        ? (tr(context, '已连接 · 网络尚未确认', 'Connected · not confirmed yet'), p.warn)
         : on
         ? (tr(context, '已连接', 'Connected'), p.good)
         : (tr(context, '未连接', 'Not connected'), p.muted);
@@ -729,7 +737,7 @@ class _HeroState extends ConsumerState<_Hero> {
         ? p.bad
         : connecting
         ? null
-        : suspended || lineDown || tunStuck
+        : suspended || lineDown || tunStuck || tunUnsure
         ? p.warn
         : on
         ? p.good
@@ -826,6 +834,13 @@ class _HeroState extends ConsumerState<_Hero> {
                           "adapter's routes or DNS are not working). See Check, "
                           'or pick another node in Nodes; if that fails, set '
                           'Takeover below to System proxy.',
+                    )
+                  : tunUnsure
+                  ? tr(
+                      context,
+                      '线路能连上，还没确认本机的网页能打开。打不开的话到「检测」看原因。',
+                      'The line answers; pages loading here is not confirmed '
+                          'yet. If they do not, see Check.',
                     )
                   : dearRate != null
                   ? tr(

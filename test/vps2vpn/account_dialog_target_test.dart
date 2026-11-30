@@ -65,7 +65,7 @@ class _Outbox extends VpsFeedbackOutbox {
   Completer<VpsFeedbackAnswer>? pendingSend;
 
   @override
-  Future<List<VpsFeedbackItem>?> replies(Uri base) {
+  Future<List<VpsFeedbackItem>?> replies(Uri base, {bool peek = false}) {
     replyBases.add(base);
     return reply.future;
   }

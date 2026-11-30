@@ -214,6 +214,16 @@ class RouteTracker extends _$RouteTracker {
   void resync() => _subscribe();
 
   void applySnapshot(RouteSnapshot snapshot) {
+    // The watch's own answer and the change events travel separately, so an
+    // older snapshot can land after a newer one. Within one connection to
+    // the Core the counters only grow (a new Core comes with a disconnect,
+    // which clears synced), so an older one is stale, not news (#202).
+    if (state.synced &&
+        (snapshot.coreEpoch < state.coreEpoch ||
+            snapshot.coreEpoch == state.coreEpoch &&
+                snapshot.routeVersion < state.routeVersion)) {
+      return;
+    }
     state = state.copyWith(
       coreEpoch: snapshot.coreEpoch,
       routeVersion: snapshot.routeVersion,

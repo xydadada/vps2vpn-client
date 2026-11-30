@@ -72,9 +72,13 @@ func TestRequestTrafficReportsChangesUntilTheRequestCloses(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 	open = false
-	changed, watching := collectDelivered(&watch, isOpen)
-	if len(changed) != 1 || changed[0].Upload != 8 || watching {
-		t.Fatalf("closed request: changed %v, watching %v", changed, watching)
+	// The final totals go out on every remaining round, in case a queued one
+	// was pushed out of the bulk queue or lost with its frame (#209).
+	for round := 1; round <= requestTrafficFinalReports; round++ {
+		changed, watching := collectDelivered(&watch, isOpen)
+		if len(changed) != 1 || changed[0].Upload != 8 || watching != (round < requestTrafficFinalReports) {
+			t.Fatalf("closed request, round %d: changed %v, watching %v", round, changed, watching)
+		}
 	}
 	if !watch.add(tracker) {
 		t.Fatal("a request after the watch stopped did not restart it")
@@ -111,9 +115,11 @@ func TestRequestTrafficResendsTheLastTotalsOfAClosedRequestUntilQueued(t *testin
 	if !watch.collect(isOpen, dropped) {
 		t.Fatal("a closed request whose last totals were dropped was let go")
 	}
-	changed, watching := collectDelivered(&watch, isOpen)
-	if len(changed) != 1 || changed[0].Upload != 3 || watching {
-		t.Fatalf("after the dropped report: changed %v, watching %v", changed, watching)
+	for round := 2; round <= requestTrafficFinalReports; round++ {
+		changed, watching := collectDelivered(&watch, isOpen)
+		if len(changed) != 1 || changed[0].Upload != 3 || watching != (round < requestTrafficFinalReports) {
+			t.Fatalf("after the dropped report, round %d: changed %v, watching %v", round, changed, watching)
+		}
 	}
 }
 

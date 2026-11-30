@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:fl_clash/common/app_localizations.dart';
+import 'package:fl_clash/common/request.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/desktop/model.dart';
 import 'package:fl_clash/core/interface.dart';
@@ -23,7 +26,7 @@ class _MockCoreHandlerInterface extends Mock implements CoreHandlerInterface {}
 
 void main() {
   group('ProfilesAction', () {
-    test('keeps edited profile data when remote update fails', () async {
+    test('keeps the other edits but not a new link that fails', () async {
       final original = Profile.normal(label: 'old label', url: 'bad-url');
       final edited = original.copyWith(
         label: 'new label',
@@ -43,13 +46,16 @@ void main() {
       );
 
       await expectLater(
-        container.read(profilesActionProvider.notifier).updateProfile(edited),
+        container
+            .read(profilesActionProvider.notifier)
+            .changeProfileSource(edited),
         throwsA(anything),
       );
 
       final profile = container.read(profilesProvider).getProfile(original.id);
       expect(profile?.label, edited.label);
-      expect(profile?.url, edited.url);
+      // #79: a link that brought nothing usable is not saved over the old one
+      expect(profile?.url, original.url);
     });
 
     test('updates selection and inserts the first profile', () {
@@ -187,6 +193,42 @@ void main() {
 
       action.deleteScript(2);
       expect(setupAction.applyCount, appliesBefore + 1);
+    });
+
+    test('a script deleted or edited during its refresh stays so', () async {
+      final gate = Completer<String>();
+      final adapter = _GatedAdapter(() => gate.future);
+      final clashAdapter = request.clashDio.httpClientAdapter;
+      final directAdapter = request.directDio.httpClientAdapter;
+      addTearDown(() {
+        request.clashDio.httpClientAdapter = clashAdapter;
+        request.directDio.httpClientAdapter = directAdapter;
+      });
+      final profile = Profile.normal();
+      final container = scriptsContainer(profile, _ApplyRecordingSetupAction());
+      request
+        ..attach(container.read)
+        ..clashDio.httpClientAdapter = adapter
+        ..directDio.httpClientAdapter = adapter;
+      final action = container.read(scriptsActionProvider.notifier);
+      final remote = script(1, url: 'https://scripts.example.com/a.js');
+      final kept = script(2, url: 'https://scripts.example.com/b.js');
+      action.putScript(remote);
+      action.putScript(kept);
+      await pumpEventQueue();
+
+      final deleted = action.updateScript(remote);
+      final edited = action.updateScript(kept);
+      await pumpEventQueue();
+      action.deleteScript(1);
+      final newer = kept.copyWith(label: 'Edited meanwhile');
+      action.putScript(newer);
+      gate.complete('old answer');
+      await deleted;
+      await edited;
+
+      // #144: neither the deleted record nor the old label comes back
+      expect(container.read(scriptsProvider).value, [newer]);
     });
 
     test(
@@ -1177,4 +1219,20 @@ class _RaceCommonAction extends CommonAction {
   Future<void> updateTraffic() async {
     updateTrafficCount++;
   }
+}
+
+class _GatedAdapter implements HttpClientAdapter {
+  _GatedAdapter(this.answer);
+
+  final Future<String> Function() answer;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async => ResponseBody.fromString(await answer(), 200);
+
+  @override
+  void close({bool force = false}) {}
 }

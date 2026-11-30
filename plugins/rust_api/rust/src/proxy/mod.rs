@@ -15,6 +15,8 @@ mod windows;
 #[cfg(any(windows, test))]
 mod wininet;
 #[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) mod wininet_journal;
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) mod wininet_state;
 
 static OPERATION: Mutex<()> = Mutex::new(());

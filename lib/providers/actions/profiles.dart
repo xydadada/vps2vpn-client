@@ -179,17 +179,33 @@ class ProfilesAction extends _$ProfilesAction {
     }
   }
 
+  /// Fetches the subscription again from its source as stored now: a queued
+  /// refresh that captured an older link never brings that link back (#79).
   Future<void> updateProfile(Profile profile, {bool showLoading = false}) =>
       _updateProfile(profile, showLoading: showLoading);
+
+  /// An explicit new link or key: the other edits are kept at once, while
+  /// the new source is only saved together with content fetched from it, so
+  /// a link that brings nothing usable leaves the old link and its YAML.
+  Future<void> changeProfileSource(
+    Profile profile, {
+    bool showLoading = false,
+  }) => _updateProfile(profile, showLoading: showLoading, sourceEdit: true);
+
+  /// Like [updateProfile], but says whether new content was actually
+  /// committed: false when the profile was deleted or its source changed
+  /// while it downloaded, so nothing may be acknowledged for it.
+  Future<bool> updateProfileApplied(Profile profile) => _updateProfile(profile);
 
   /// An old queued snapshot must not become another credential edit.
   Future<void> refreshProfileSource(Profile profile) =>
       _updateProfile(profile, sourceOnly: true);
 
-  Future<void> _updateProfile(
+  Future<bool> _updateProfile(
     Profile profile, {
     bool showLoading = false,
     bool sourceOnly = false,
+    bool sourceEdit = false,
   }) {
     final owner = ref.read(profilesProvider.notifier);
     final source = owner.sourceIdentity(profile.id);
@@ -211,6 +227,7 @@ class ProfilesAction extends _$ProfilesAction {
         ? ref.read(updatingKeysProvider.notifier).start(profile.updatingKey)
         : null;
     return () async {
+      var applied = false;
       try {
         if (previous != null) {
           await previous.catchError((Object _) {});
@@ -218,15 +235,30 @@ class ProfilesAction extends _$ProfilesAction {
         checkSource();
         final existing = ref.read(profilesProvider).getProfile(profile.id);
         if (existing == null) {
-          return;
+          return false;
         }
         final sourceChanged =
             existing.url != profile.url ||
             existing.ageSecretKey != profile.ageSecretKey;
-        final target = sourceChanged ? profile : existing;
-        if (sourceChanged) {
-          ref.read(profilesProvider.notifier).put(profile);
+        final Profile target;
+        if (sourceChanged && sourceEdit) {
+          // Everything but the source now; the source with its content.
+          ref
+              .read(profilesProvider.notifier)
+              .put(
+                profile.copyWith(
+                  url: existing.url,
+                  ageSecretKey: existing.ageSecretKey,
+                ),
+              );
+          target = profile;
+        } else {
+          target = existing;
         }
+        final committedUrl = sourceEdit ? existing.url : target.url;
+        final committedKey = sourceEdit
+            ? existing.ageSecretKey
+            : target.ageSecretKey;
         // vps2vpn: the subscription card says what the update brought.
         final health = ref.read(vpsProfileHealthProvider.notifier);
         final before = await vpsReadSnapshot(target.id);
@@ -245,14 +277,16 @@ class ProfilesAction extends _$ProfilesAction {
         final latest = ref.read(profilesProvider).getProfile(target.id);
         if (latest == null) {
           await clearEffect(target.id);
-          return;
+          return false;
         }
-        if (latest.url != target.url ||
-            latest.ageSecretKey != target.ageSecretKey) {
-          return;
+        if (latest.url != committedUrl || latest.ageSecretKey != committedKey) {
+          return false;
         }
-        final newProfile = latest.withUpdate(target: target, updated: updated);
+        final newProfile = latest
+            .withUpdate(target: target, updated: updated)
+            .copyWith(url: target.url, ageSecretKey: target.ageSecretKey);
         ref.read(profilesProvider.notifier).put(newProfile);
+        applied = true;
         autoUpdateBackoff.succeed(target.id);
         await health.succeeded(target.id, before);
         if (target.id == ref.read(currentProfileIdProvider)) {
@@ -272,6 +306,7 @@ class ProfilesAction extends _$ProfilesAction {
             ),
           );
         }
+        return applied;
       } finally {
         if (identical(_profileUpdates[profile.id], completer.future)) {
           unawaited(_profileUpdates.remove(profile.id));

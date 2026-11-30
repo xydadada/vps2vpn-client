@@ -87,7 +87,9 @@ void main() {
               outboundIpProbeProvider.overrideWith(_Ips.new),
               serviceStatusProvider.overrideWith(_Services.new),
               vpsRemovedProvider.overrideWith(_Removed.new),
-              vpsTunReadyProvider.overrideWith((ref) async => true),
+              vpsTunReadyProvider.overrideWith(
+                (ref) => Stream.value(VpsTunReadiness.ready),
+              ),
               vpsMemberProvider.overrideWith(
                 (ref) async => VpsMemberResult(member: member),
               ),

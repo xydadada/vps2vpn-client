@@ -352,6 +352,28 @@ void main() {
       },
     );
 
+    test('an older snapshot landing after a newer one is ignored', () async {
+      final container = build();
+      final tracker = trackerOf(container)..attach();
+      await pumpEventQueue(); // synced at epoch 3, version 1
+      tracker.applySnapshot(
+        const RouteSnapshot(coreEpoch: 4, routeVersion: 21),
+      );
+      tracker.applySnapshot(
+        const RouteSnapshot(coreEpoch: 4, routeVersion: 20),
+      );
+      expect(stateOf(container).routeVersion, 21);
+      tracker.applySnapshot(
+        const RouteSnapshot(coreEpoch: 3, routeVersion: 99),
+      );
+      expect(stateOf(container).coreEpoch, 4);
+      tracker.applySnapshot(const RouteSnapshot(coreEpoch: 5, routeVersion: 0));
+      expect(
+        (stateOf(container).coreEpoch, stateOf(container).routeVersion),
+        (5, 0),
+      );
+    });
+
     test(
       'a snapshot moves the Core counters and leaves the host epoch alone',
       () async {
