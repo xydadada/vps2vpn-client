@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:async';
 import 'dart:convert';
 
@@ -309,6 +310,24 @@ void main() {
         expect(jsonDecode(stored!), isEmpty);
       },
     );
+
+    test('a note that could not be saved is not claimed as kept', () async {
+      vpsFeedbackSave = (_) async => throw const FileSystemException('full');
+      final outbox = container.read(vpsFeedbackOutboxProvider.notifier);
+      final answer = await outbox.send(base, {
+        'text': 'disk full',
+      }, (_, _) async => _answer(VpsFeedbackOutcome.unreachable));
+      expect(answer.outcome, VpsFeedbackOutcome.unreachable);
+      expect(outbox.lastKept, isFalse);
+      expect(container.read(vpsFeedbackOutboxProvider), isEmpty);
+
+      vpsFeedbackSave = (value) async => stored = value;
+      await outbox.send(base, {
+        'text': 'later',
+      }, (_, _) async => _answer(VpsFeedbackOutcome.unreachable));
+      expect(outbox.lastKept, isTrue);
+      expect(container.read(vpsFeedbackOutboxProvider), hasLength(1));
+    });
 
     test('a rate limit or a dead network keeps the note waiting', () async {
       final outbox = container.read(vpsFeedbackOutboxProvider.notifier);

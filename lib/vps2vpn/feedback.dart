@@ -304,15 +304,29 @@ class VpsFeedbackOutbox extends Notifier<List<VpsFeedbackDraft>> {
         ? body
         : {...body, 'request_id': vpsFeedbackRequestId()};
     final answer = await (post ?? _postFor(ref))(base, note);
+    lastKept = true;
     if (answer.outcome == VpsFeedbackOutcome.unreachable) {
-      state = [
-        ...state,
-        VpsFeedbackDraft(base: '$base', body: note, at: DateTime.now()),
-      ];
-      await _save();
+      final draft = VpsFeedbackDraft(
+        base: '$base',
+        body: note,
+        at: DateTime.now(),
+      );
+      state = [...state, draft];
+      if (!await _save()) {
+        // Not on disk: do not claim it is saved, and do not send it behind
+        // the user's back while they still hold the text to try again.
+        state = [
+          for (final d in state)
+            if (!identical(d, draft)) d,
+        ];
+        lastKept = false;
+      }
     }
     return answer;
   }
+
+  /// Whether the last unreachable [send] really kept its note on disk.
+  bool lastKept = true;
 
   /// The oldest note this panel refused, for the dialog to offer again.
   Future<VpsFeedbackDraft?> refusedFor(Uri base) async {
@@ -661,9 +675,10 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
     setState(() => _sending = false);
     if (!_isCurrent) return;
     final refused = _refused;
+    final kept = ref.read(vpsFeedbackOutboxProvider.notifier).lastKept;
     if (refused != null &&
         (answer.outcome == VpsFeedbackOutcome.sent ||
-            answer.outcome == VpsFeedbackOutcome.unreachable)) {
+            answer.outcome == VpsFeedbackOutcome.unreachable && kept)) {
       // sent, or queued as a new note: the earlier copy is no longer needed
       _refused = null;
       unawaited(ref.read(vpsFeedbackOutboxProvider.notifier).discard(refused));
@@ -676,6 +691,15 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
             context,
             '已发送。管理员回复后会提醒你',
             'Sent. You will hear when the admin answers',
+          ),
+        );
+      case VpsFeedbackOutcome.unreachable when !kept:
+        setState(
+          () => _error = tr(
+            context,
+            '现在连不上服务器，也没能存到本机。写的内容还在这里，稍后再点发送',
+            'The server is out of reach and the note could not be saved '
+                'here. What you wrote is kept; send again later',
           ),
         );
       case VpsFeedbackOutcome.unreachable:
