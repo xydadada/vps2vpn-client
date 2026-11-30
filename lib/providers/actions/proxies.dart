@@ -263,7 +263,36 @@ class ProxiesAction extends _$ProxiesAction {
     }
   }
 
-  Future<void> updateProvider(
+  /// What a provider refresh or side-load started under: the profile, the
+  /// Core's config epoch, and the provider's own kind and file. A config
+  /// switched meanwhile may carry a provider of the same name; the late
+  /// answer must not be written into it (#149).
+  ({int? profileId, int coreEpoch, String type, String? path}) _providerScope(
+    ExternalProvider provider,
+  ) => (
+    profileId: ref.read(currentProfileIdProvider),
+    coreEpoch: ref.read(routeTrackerProvider).coreEpoch,
+    type: provider.type,
+    path: provider.path,
+  );
+
+  bool _stillScoped(
+    ExternalProvider provider,
+    ({int? profileId, int coreEpoch, String type, String? path}) scope,
+  ) {
+    if (!ref.mounted) return false;
+    final current = ref
+        .read(providersProvider)
+        .where((item) => item.name == provider.name)
+        .firstOrNull;
+    return current != null &&
+        scope == _providerScope(current) &&
+        current.type == scope.type;
+  }
+
+  /// False when nothing was written: the sync was refused, or the profile,
+  /// the config or the provider changed while it ran.
+  Future<bool> updateProvider(
     ExternalProvider provider, {
     bool showLoading = false,
   }) async {
@@ -272,18 +301,22 @@ class ProxiesAction extends _$ProxiesAction {
               .read(updatingKeysProvider.notifier)
               .start(provider.updatingKey, scope: UpdatingScope.core)
         : null;
+    final scope = _providerScope(provider);
     try {
       final clashProvidersAction = ref.read(
         clashProvidersActionProvider.notifier,
       );
       final ruleSet = await clashProvidersAction.remoteProviderOf(provider);
+      if (!_stillScoped(provider, scope)) return false;
       if (ruleSet != null && !await clashProvidersAction.syncRemote(ruleSet)) {
-        return;
+        return false;
       }
+      if (!_stillScoped(provider, scope)) return false;
       await _core.updateExternalProvider(provider.name);
-      ref
-          .read(providersProvider.notifier)
-          .setProvider(await _core.getExternalProvider(provider.name));
+      final updated = await _core.getExternalProvider(provider.name);
+      if (!_stillScoped(provider, scope)) return false;
+      ref.read(providersProvider.notifier).setProvider(updated);
+      return true;
     } finally {
       if (operation != null) {
         ref
@@ -293,7 +326,9 @@ class ProxiesAction extends _$ProxiesAction {
     }
   }
 
-  Future<void> sideLoadExternalProvider(
+  /// False when the profile, the config or the provider changed first: then
+  /// neither the Core nor (see the caller) the file gets the old choice.
+  Future<bool> sideLoadExternalProvider(
     ExternalProvider provider,
     String data, {
     bool showLoading = false,
@@ -303,14 +338,17 @@ class ProxiesAction extends _$ProxiesAction {
               .read(updatingKeysProvider.notifier)
               .start(provider.updatingKey, scope: UpdatingScope.core)
         : null;
+    final scope = _providerScope(provider);
     try {
+      if (!_stillScoped(provider, scope)) return false;
       await _core.sideLoadExternalProvider(
         providerName: provider.name,
         data: data,
       );
-      ref
-          .read(providersProvider.notifier)
-          .setProvider(await _core.getExternalProvider(provider.name));
+      final updated = await _core.getExternalProvider(provider.name);
+      if (!_stillScoped(provider, scope)) return false;
+      ref.read(providersProvider.notifier).setProvider(updated);
+      return true;
     } finally {
       if (operation != null) {
         ref

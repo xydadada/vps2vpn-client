@@ -4,13 +4,14 @@ import 'dart:math';
 
 import 'package:path/path.dart' as p;
 
+import 'src/first_pass.dart';
 import 'src/test_config.dart';
 
 const _usage =
     '''
 Runs the root package tests from a few generated entrypoints.
 
-usage: dart run tool/test.dart [path ...] [-- flutter test arguments]
+usage: dart run tool/test.dart [--strict] [path ...] [-- flutter test arguments]
 
 Every *_test.dart under the given paths (default: test) is imported into one of
 $_bundleCount entrypoints under $_bundleDir, so `flutter test` compiles and
@@ -22,7 +23,11 @@ Files in one entrypoint share an isolate. A file that fails there is run again
 on its own, and that run decides the result; the files that pass alone are
 listed, since they depend on or are broken by state another file left. A
 failure in a file that already ran on its own, or one the report ties to no
-file, fails the run whatever the rerun finds.''';
+file, fails the run whatever the rerun finds.
+
+Any first-pass failure is reported as such (a GitHub warning and a job
+summary in CI), even when the rerun passes. With --strict, or
+VPS_TEST_STRICT=1, it also fails the run.''';
 
 // Fixed, so a commit groups its files the same way on every machine.
 const _bundleCount = 32;
@@ -50,7 +55,9 @@ class _Bundle {
 
 Future<void> main(List<String> arguments) async {
   final split = arguments.indexOf('--');
-  final paths = split < 0 ? arguments : arguments.sublist(0, split);
+  final given = split < 0 ? arguments : arguments.sublist(0, split);
+  final strict = strictFirstPass(given, Platform.environment);
+  final paths = given.where((a) => a != '--strict').toList();
   final flutterArguments = split < 0
       ? const <String>[]
       : arguments.sublist(split + 1);
@@ -104,6 +111,11 @@ Future<void> main(List<String> arguments) async {
       'state another file in its entrypoint left behind.',
     );
   }
+  _reportFirstPass(failures.tests, failed, rerunPassed: rerunCode == 0);
+  if (strict) {
+    stdout.writeln('\n--strict: the first pass decides the result.');
+    exit(code);
+  }
   if (failures.failsOutsideBundles) {
     stdout.writeln(
       '\nThe run still fails: other failures came from files that ran on '
@@ -112,6 +124,26 @@ Future<void> main(List<String> arguments) async {
     exit(code);
   }
   exit(rerunCode);
+}
+
+void _reportFirstPass(
+  int failedTests,
+  List<String> files, {
+  required bool rerunPassed,
+}) {
+  final text = describeFirstPass(
+    failedTests: failedTests,
+    files: files,
+    rerunPassed: rerunPassed,
+  );
+  stdout.writeln(text.log);
+  if (Platform.environment['GITHUB_ACTIONS'] == 'true') {
+    stdout.writeln(text.annotation);
+    final summary = Platform.environment['GITHUB_STEP_SUMMARY'];
+    if (summary != null && summary.isNotEmpty) {
+      File(summary).writeAsStringSync(text.summary, mode: FileMode.append);
+    }
+  }
 }
 
 Future<int> _flutterTest(List<String> arguments) async {
@@ -232,12 +264,12 @@ String _posix(String path) => p.posix.joinAll(p.split(path));
 
 /// The files behind every failed test in the JSON report; a bundle that failed
 /// to load stands for all of its files.
-({List<String> files, bool failsOutsideBundles}) _failures(
+({List<String> files, bool failsOutsideBundles, int tests}) _failures(
   List<({String path, List<String> files})> bundles,
 ) {
   final report = File(_reportPath);
   if (!report.existsSync()) {
-    return (files: const [], failsOutsideBundles: false);
+    return (files: const [], failsOutsideBundles: false, tests: 0);
   }
   final byPath = {
     for (final bundle in bundles) p.canonicalize(bundle.path): bundle.files,
@@ -247,7 +279,9 @@ String _posix(String path) => p.posix.joinAll(p.split(path));
   final passed = <int>{};
   final failed = <String>{};
   var failsOutsideBundles = false;
+  final failedIds = <int>{};
   void fail(int id) {
+    failedIds.add(id);
     final test = tests[id];
     final suite = test == null ? null : suites[test.suite];
     final files = suite == null ? null : byPath[p.canonicalize(suite)];
@@ -284,5 +318,6 @@ String _posix(String path) => p.posix.joinAll(p.split(path));
   return (
     files: failed.toList()..sort(),
     failsOutsideBundles: failsOutsideBundles,
+    tests: failedIds.length,
   );
 }

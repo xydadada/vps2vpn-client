@@ -1,5 +1,7 @@
 // vps2vpn "Servers": pick the line you use, see how fast each one answers.
 
+import 'dart:math';
+
 import 'package:fl_clash/common/dialog.dart' show dialogs;
 import 'package:fl_clash/common/service_probe.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -453,15 +455,26 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
           ],
         ),
         const SizedBox(height: 16),
-        LayoutBuilder(
-          builder: (context, c) {
-            final cols = c.maxWidth >= 820 ? 3 : (c.maxWidth >= 520 ? 2 : 1);
-            final w = (c.maxWidth - 12 * (cols - 1)) / cols;
-            return Wrap(
+      ],
+      // Rows of one to three cards, built as they scroll into view: a big
+      // subscription no longer mounts every card at once (#197).
+      lazy: (
+        count: (width) {
+          final cols = vpsNodeColumns(width);
+          return (proxies.length + cols - 1) ~/ cols;
+        },
+        builder: (context, row, width) {
+          final cols = vpsNodeColumns(width);
+          final w = (width - 12 * (cols - 1)) / cols;
+          final start = row * cols;
+          final end = min(start + cols, proxies.length);
+          return Padding(
+            padding: EdgeInsets.only(top: row == 0 ? 0 : 12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               spacing: 12,
-              runSpacing: 12,
               children: [
-                for (final proxy in proxies)
+                for (final proxy in proxies.sublist(start, end))
                   SizedBox(
                     key: ValueKey(proxy.name),
                     width: w,
@@ -483,13 +496,16 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
                     ),
                   ),
               ],
-            );
-          },
-        ),
-      ],
+            ),
+          );
+        },
+      ),
     );
   }
 }
+
+/// Cards per row for a content column [width] wide.
+int vpsNodeColumns(double width) => width >= 820 ? 3 : (width >= 520 ? 2 : 1);
 
 class _SortPill extends StatelessWidget {
   const _SortPill({required this.byLatency, required this.onChanged});

@@ -15,6 +15,7 @@ import 'package:fl_clash/vps2vpn/feedback_unread.dart';
 import 'package:fl_clash/vps2vpn/home.dart' show vpsMainGroupProvider;
 import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
+import 'package:fl_clash/vps2vpn/probe_session.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -150,7 +151,10 @@ List<VpsFeedbackStep> vpsFeedbackSteps(WidgetRef ref) {
     }
   }
   final last = vpsLastDiagnosis.value;
-  if (last != null) {
+  // Only a recent diagnosis of this same subscription, node and Core.
+  if (last != null &&
+      vpsProbeStill(ref.read, last.ticket) &&
+      DateTime.now().difference(last.at) < vpsDiagnosisFresh) {
     for (final MapEntry(key: leg, value: state) in last.legs.entries) {
       if (state != VpsLegState.ok && state != VpsLegState.failed) continue;
       steps.add((
