@@ -111,3 +111,34 @@ Future<void> safeDeletePath(String path) async {
   };
   await entity.safeDelete(recursive: true);
 }
+
+/// `<target>.<pid>.<suffix>.tmp`: the staging name every atomic writer here
+/// uses ([FileExt.writeAsStringAtomically], [FileExt.copyAtomically], profile
+/// and WebDAV downloads).
+final _stagingName = RegExp(r'^.+\.(\d+)\.[0-9A-Za-z_-]+\.tmp$');
+
+/// Removes staging files a killed process left under [root]: only names of
+/// that shape, from another process, untouched for [quiet]. A writer that is
+/// still running refreshes its file within seconds, so it is never touched.
+Future<int> cleanOrphanStaging(
+  Directory root, {
+  Duration quiet = const Duration(minutes: 10),
+  DateTime? now,
+}) async {
+  if (!await root.exists()) return 0;
+  final cutoff = (now ?? DateTime.now()).subtract(quiet);
+  var removed = 0;
+  await for (final entity in root.list(recursive: true, followLinks: false)) {
+    if (entity is! File) continue;
+    final match = _stagingName.firstMatch(entity.uri.pathSegments.last);
+    if (match == null || int.tryParse(match.group(1)!) == pid) continue;
+    try {
+      if ((await entity.lastModified()).isAfter(cutoff)) continue;
+      await entity.delete();
+      removed++;
+    } on FileSystemException {
+      // Held open or already gone: the next start tries again.
+    }
+  }
+  return removed;
+}

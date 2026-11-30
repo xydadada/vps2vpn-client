@@ -93,6 +93,9 @@ class Bootstrap {
     _resetMixedPort = unusableMixedPort(storedConfig?['patchClashConfig']);
     var config = await migration.run();
     await recoverInterruptedRestore();
+    unawaited(
+      appPath.homeDirPath.then((home) => cleanOrphanStaging(Directory(home))),
+    );
     if (_resetMixedPort != null) {
       await preferences.saveConfig(config);
     }
