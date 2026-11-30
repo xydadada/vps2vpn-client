@@ -1,8 +1,11 @@
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/vps2vpn/node_status.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/test_profiles.dart';
 
 Map<String, Object?> _me({Object? features, Object? nodes}) => {
   'name': 'Ann',
@@ -87,9 +90,12 @@ void main() {
   });
 
   test('down lines go to the Core last, crowded ones next to last', () {
-    final container = ProviderContainer();
+    final container = ProviderContainer(
+      overrides: [profilesProvider.overrideWith(TestProfiles.new)],
+    );
     addTearDown(container.dispose);
     final notifier = container.read(vpsNodeStatusProvider.notifier);
+    final owner = container.read(vpsNodeStatusOwnerProvider);
     expect(
       notifier.set([
         VpsNodeStatus.fromJson(_osaka)!,
@@ -98,7 +104,7 @@ void main() {
           'names': ['Seoul Reality'],
           'state': 'ok',
         })!,
-      ]),
+      ], owner: owner),
       isTrue,
     );
     final avoid = vpsLinesToAvoid(container.read(vpsNodeStatusProvider));
@@ -112,11 +118,11 @@ void main() {
       notifier.set([
         VpsNodeStatus.fromJson(_osaka)!,
         VpsNodeStatus.fromJson(_tokyo)!,
-      ]),
+      ], owner: owner),
       isFalse,
       reason: 'the same word twice rebuilds nothing',
     );
-    expect(notifier.set(const []), isTrue);
+    expect(notifier.set(const [], owner: owner), isTrue);
   });
 
   test('the Core hears about the lines only when there are any', () {

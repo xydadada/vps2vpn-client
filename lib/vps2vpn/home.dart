@@ -620,11 +620,7 @@ class _HeroState extends ConsumerState<_Hero> {
     final netFine = localNet?.value == VpsLocalNet.online;
     final pickedStatus =
         on && picked != vpsSmartGroupName && picked != vpsAIGroupName
-        ? ref.watch(
-            vpsNodeStatusProvider.select(
-              (nodes) => vpsNodeStatusByName(nodes)[picked],
-            ),
-          )
+        ? ref.watch(vpsNodeStatusIndexProvider.select((index) => index[picked]))
         : null;
     final pickedDown = pickedStatus?.state == VpsNodeState.maintenance
         ? pickedStatus
