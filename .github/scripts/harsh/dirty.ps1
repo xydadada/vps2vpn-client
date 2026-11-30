@@ -27,6 +27,44 @@ function Start-Rival($what, $root, $name) {
   $p
 }
 
+# #84: one curl per layer, each with its own error, and the routing state.
+function Show-DualTun($upstreamBefore) {
+  $fmt = 'code=%{http_code} exit=%{exitcode} ip=%{remote_ip} dns=%{time_namelookup} tcp=%{time_connect} tls=%{time_appconnect} err=%{errormsg}'
+  "--- dual TUN diagnostics"
+  "probe address resolved before vps2vpn: $script:probeIp"
+  "system DNS now: " + ((Resolve-DnsName www.gstatic.com -Type A -QuickTimeout -ErrorAction SilentlyContinue | Where-Object IPAddress | ForEach-Object IPAddress) -join ', ')
+  "public DNS over the wire now: " + ((Resolve-DnsName www.gstatic.com -Type A -Server 8.8.8.8 -DnsOnly -QuickTimeout -ErrorAction SilentlyContinue | Where-Object IPAddress | ForEach-Object IPAddress) -join ', ')
+  "no proxy, system DNS:      " + (& curl.exe -s -o NUL -w $fmt --max-time 15 --noproxy '*' $script:probeUrl)
+  if ($script:probeIp) {
+    "no proxy, fixed address:   " + (& curl.exe -s -o NUL -w $fmt --max-time 15 --noproxy '*' --resolve "www.gstatic.com:443:$($script:probeIp)" $script:probeUrl)
+    "no proxy, plain HTTP:      " + (& curl.exe -s -o NUL -w $fmt --max-time 15 --noproxy '*' --resolve "www.gstatic.com:80:$($script:probeIp)" 'http://www.gstatic.com/generate_204')
+  }
+  "our mixed port:            " + (& curl.exe -s -o NUL -w $fmt --max-time 15 -x "http://127.0.0.1:$(Get-AppPort)" $script:probeUrl)
+  "CI upstream directly:      " + (& curl.exe -s -o NUL -w $fmt --max-time 15 -x "http://127.0.0.1:$($script:upstreamPort)" $script:probeUrl)
+  "other TUN's mixed port:    " + (& curl.exe -s -o NUL -w $fmt --max-time 15 -x 'http://127.0.0.1:7891' $script:probeUrl)
+  "upstream saw since the TUN came up:"
+  if (Test-Path $script:upstreamLog) { Get-Content $script:upstreamLog | Select-Object -Skip ([math]::Max(0, $upstreamBefore)) | ForEach-Object { "  $_" } }
+  "interfaces:"
+  Get-NetIPInterface -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object ConnectionState -eq 'Connected' | Sort-Object InterfaceMetric |
+    ForEach-Object { "  if=$($_.ifIndex) $($_.InterfaceAlias) metric=$($_.InterfaceMetric) auto=$($_.AutomaticMetric)" }
+  Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { "  addr if=$($_.InterfaceIndex) $($_.IPAddress)/$($_.PrefixLength)" }
+  "IPv4 routes wider than /8 or on a TUN:"
+  Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.DestinationPrefix -match '/([0-8])$' -or $_.InterfaceAlias -match 'tun|vps2vpn|Meta' } |
+    Sort-Object DestinationPrefix, RouteMetric | ForEach-Object { "  $($_.DestinationPrefix) via $($_.NextHop) if=$($_.ifIndex) $($_.InterfaceAlias) metric=$($_.RouteMetric)" }
+  foreach ($target in @($script:probeIp, '8.8.8.8', '198.18.0.1') | Where-Object { $_ }) {
+    $r = Find-NetRoute -RemoteIPAddress $target -ErrorAction SilentlyContinue | Where-Object DestinationPrefix | Select-Object -First 1
+    "best route to $target`: $($r.DestinationPrefix) if=$($r.ifIndex) $($r.InterfaceAlias)"
+  }
+  "DNS servers:"
+  Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object ServerAddresses | ForEach-Object { "  $($_.InterfaceAlias): $($_.ServerAddresses -join ', ')" }
+  "TCP to 443 right now:"
+  Get-NetTCPConnection -RemotePort 443 -ErrorAction SilentlyContinue | ForEach-Object {
+    $name = (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).Name
+    "  $($_.LocalAddress):$($_.LocalPort) -> $($_.RemoteAddress):443 $($_.State) $name"
+  }
+  "--- end dual TUN diagnostics"
+}
+
 $completed = $false
 $failureType = ''
 try {
@@ -88,6 +126,7 @@ try {
     if ($by) { $port }
   })
   Check ((& curl.exe -s -o NUL -w '%{http_code}' --max-time 20 --noproxy '*' $script:probeUrl) -eq '204') 'baseline: the internet works through the other TUN'
+  $script:probeIp = (Resolve-DnsName www.gstatic.com -Type A -ErrorAction SilentlyContinue | Where-Object IPAddress | Select-Object -First 1).IPAddress
 
   # --- vps2vpn, takeover off: next to all of them ---
   Install-App $Setup $Out
@@ -128,6 +167,9 @@ try {
   $code = & curl.exe -s -o NUL -w '%{http_code}' --max-time 20 --noproxy '*' $script:probeUrl
   Check (Wait-Until 5 { (Get-UpstreamCount) -gt $before }) 'tun next to the other TUN: vps2vpn carried the request'
   if ($code -ne '204') { Note "tun next to the other TUN: curl with no proxy got $code (two TUNs with strict-route; not required)" }
+  # #84: record what each layer saw, so the 000 can be pinned to DNS, the
+  # route to the target, our TUN's own return path or the upstream leg.
+  Show-DualTun $before | Tee-Object (Join-Path $Out 'dual-tun.txt')
   Start-Sleep 20
   if ($core) { $core.Refresh(); $busy = $core.TotalProcessorTime.TotalSeconds - $cpu0; Check ($busy -lt 15) "tun next to the other TUN: the Core is not spinning ($([math]::Round($busy, 1)) s of CPU in about 25 s)" }
   Test-AppAlive 'tun next to the other TUN'
