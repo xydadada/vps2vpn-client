@@ -119,8 +119,9 @@ jobs:
     # The Windows leg runs on the owner's laptop (runner label vps2vpn-laptop, a NETWORK SERVICE account that
     # cannot touch the owner's proxy settings) when the owner pushes a branch: no wait for a shared slot, and
     # the Cargo build stays warm between runs. Pull requests and other people's pushes stay on GitHub, and so
-    # does everything when the repository variable LAPTOP_RUNNER is 'off' (laptop away).
-    runs-on: ${{ matrix.laptop && vars.LAPTOP_RUNNER != 'off' && github.event_name != 'pull_request' && github.actor == github.repository_owner && fromJSON('["self-hosted","vps2vpn-laptop"]') || matrix.os }}
+    # does everything when the repository variable LAPTOP_RUNNER is 'off' (laptop away). Release builds call this
+    # workflow too (github.workflow is then the caller's name) and always stay on GitHub.
+    runs-on: ${{ matrix.laptop && vars.LAPTOP_RUNNER != 'off' && github.workflow == 'Source verification' && github.event_name != 'pull_request' && github.actor == github.repository_owner && fromJSON('["self-hosted","vps2vpn-laptop"]') || matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
