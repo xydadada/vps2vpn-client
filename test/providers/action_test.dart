@@ -23,7 +23,7 @@ class _MockCoreHandlerInterface extends Mock implements CoreHandlerInterface {}
 
 void main() {
   group('ProfilesAction', () {
-    test('keeps edited profile data when remote update fails', () async {
+    test('keeps the other edits but not a new link that fails', () async {
       final original = Profile.normal(label: 'old label', url: 'bad-url');
       final edited = original.copyWith(
         label: 'new label',
@@ -43,13 +43,16 @@ void main() {
       );
 
       await expectLater(
-        container.read(profilesActionProvider.notifier).updateProfile(edited),
+        container
+            .read(profilesActionProvider.notifier)
+            .changeProfileSource(edited),
         throwsA(anything),
       );
 
       final profile = container.read(profilesProvider).getProfile(original.id);
       expect(profile?.label, edited.label);
-      expect(profile?.url, edited.url);
+      // #79: a link that brought nothing usable is not saved over the old one
+      expect(profile?.url, original.url);
     });
 
     test('updates selection and inserts the first profile', () {

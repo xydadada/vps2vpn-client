@@ -179,8 +179,18 @@ class ProfilesAction extends _$ProfilesAction {
     }
   }
 
+  /// Fetches the subscription again from its source as stored now: a queued
+  /// refresh that captured an older link never brings that link back (#79).
   Future<void> updateProfile(Profile profile, {bool showLoading = false}) =>
       _updateProfile(profile, showLoading: showLoading);
+
+  /// An explicit new link or key: the other edits are kept at once, while
+  /// the new source is only saved together with content fetched from it, so
+  /// a link that brings nothing usable leaves the old link and its YAML.
+  Future<void> changeProfileSource(
+    Profile profile, {
+    bool showLoading = false,
+  }) => _updateProfile(profile, showLoading: showLoading, sourceEdit: true);
 
   /// Like [updateProfile], but says whether new content was actually
   /// committed: false when the profile was deleted or its source changed
@@ -195,6 +205,7 @@ class ProfilesAction extends _$ProfilesAction {
     Profile profile, {
     bool showLoading = false,
     bool sourceOnly = false,
+    bool sourceEdit = false,
   }) {
     final owner = ref.read(profilesProvider.notifier);
     final source = owner.sourceIdentity(profile.id);
@@ -229,10 +240,25 @@ class ProfilesAction extends _$ProfilesAction {
         final sourceChanged =
             existing.url != profile.url ||
             existing.ageSecretKey != profile.ageSecretKey;
-        final target = sourceChanged ? profile : existing;
-        if (sourceChanged) {
-          ref.read(profilesProvider.notifier).put(profile);
+        final Profile target;
+        if (sourceChanged && sourceEdit) {
+          // Everything but the source now; the source with its content.
+          ref
+              .read(profilesProvider.notifier)
+              .put(
+                profile.copyWith(
+                  url: existing.url,
+                  ageSecretKey: existing.ageSecretKey,
+                ),
+              );
+          target = profile;
+        } else {
+          target = existing;
         }
+        final committedUrl = sourceEdit ? existing.url : target.url;
+        final committedKey = sourceEdit
+            ? existing.ageSecretKey
+            : target.ageSecretKey;
         // vps2vpn: the subscription card says what the update brought.
         final health = ref.read(vpsProfileHealthProvider.notifier);
         final before = await vpsReadSnapshot(target.id);
@@ -253,11 +279,12 @@ class ProfilesAction extends _$ProfilesAction {
           await clearEffect(target.id);
           return false;
         }
-        if (latest.url != target.url ||
-            latest.ageSecretKey != target.ageSecretKey) {
+        if (latest.url != committedUrl || latest.ageSecretKey != committedKey) {
           return false;
         }
-        final newProfile = latest.withUpdate(target: target, updated: updated);
+        final newProfile = latest
+            .withUpdate(target: target, updated: updated)
+            .copyWith(url: target.url, ageSecretKey: target.ageSecretKey);
         ref.read(profilesProvider.notifier).put(newProfile);
         applied = true;
         autoUpdateBackoff.succeed(target.id);

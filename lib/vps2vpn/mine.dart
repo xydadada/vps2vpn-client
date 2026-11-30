@@ -121,7 +121,7 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
     try {
       await container
           .read(profilesActionProvider.notifier)
-          .updateProfile(profile.copyWith(url: link), showLoading: true);
+          .changeProfileSource(profile.copyWith(url: link), showLoading: true);
     } catch (e) {
       // The old link stays until a new one works.
       final latest = container.read(profilesProvider).getProfile(profile.id);
