@@ -160,4 +160,40 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final width in [400.0, 700.0, 1100.0]) {
+    testWidgets('2000 nodes at ${width.toInt()} px are built only as they '
+        'scroll into view, and the last one is reachable', (tester) async {
+      tester.view.physicalSize = Size(width, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final nodes = [
+        for (var i = 0; i < 2000; i++) Proxy(name: 'Node $i', type: 'Vless'),
+      ];
+      await _pumpPage(
+        tester,
+        groups: [Group(name: 'Main', type: GroupType.Selector, all: nodes)],
+      );
+      final built = find.textContaining(RegExp(r'^Node \d+$'));
+      expect(built, findsWidgets);
+      expect(tester.widgetList(built).length, lessThan(200));
+      expect(find.text('Node 0'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Node 1999'),
+        4000,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(find.text('Node 1999'), findsOneWidget);
+      expect(find.text('Node 0'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  test('one to three cards per row, as before', () {
+    expect(vpsNodeColumns(300), 1);
+    expect(vpsNodeColumns(519), 1);
+    expect(vpsNodeColumns(520), 2);
+    expect(vpsNodeColumns(819), 2);
+    expect(vpsNodeColumns(820), 3);
+  });
 }

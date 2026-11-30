@@ -3,6 +3,7 @@
 // is off.
 
 import 'dart:io';
+import 'dart:math';
 import 'dart:ui' show ImageFilter;
 
 import 'package:fl_clash/common/common.dart';
@@ -632,12 +633,18 @@ class VpsPage extends StatelessWidget {
     this.subtitle,
     this.action,
     required this.children,
+    this.lazy,
   });
 
   final String title;
   final String? subtitle;
   final Widget? action;
   final List<Widget> children;
+
+  /// Rows after [children] that are built only as they scroll into view, for
+  /// a list that can be thousands long (#197). Both callbacks get the width
+  /// of the content column.
+  final VpsLazyRows? lazy;
 
   @override
   Widget build(BuildContext context) {
@@ -658,57 +665,85 @@ class VpsPage extends StatelessWidget {
                   style: vpsText(p, size: 14, color: p.soft),
                 ),
               );
-        return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-            side,
-            wide ? 30 : 18,
-            side,
-            // Below 760 the page already ends above the floating bar.
-            MediaQuery.sizeOf(context).width < 760 ? 10 : 36,
+        final padding = EdgeInsets.fromLTRB(
+          side,
+          wide ? 30 : 18,
+          side,
+          // Below 760 the page already ends above the floating bar.
+          MediaQuery.sizeOf(context).width < 760 ? 10 : 36,
+        );
+        Widget column(Widget child) => Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 940),
+            child: child,
           ),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 940),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+        );
+        final head = column(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: under
+                    ? CrossAxisAlignment.center
+                    : CrossAxisAlignment.end,
                 children: [
-                  Row(
-                    crossAxisAlignment: under
-                        ? CrossAxisAlignment.center
-                        : CrossAxisAlignment.end,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              title,
-                              style: vpsText(
-                                p,
-                                size: wide ? 28 : 23,
-                                weight: FontWeight.w600,
-                                spacing: -0.7,
-                              ),
-                            ),
-                            if (!under) ?note,
-                          ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: vpsText(
+                            p,
+                            size: wide ? 28 : 23,
+                            weight: FontWeight.w600,
+                            spacing: -0.7,
+                          ),
                         ),
-                      ),
-                      ?action,
-                    ],
+                        if (!under) ?note,
+                      ],
+                    ),
                   ),
-                  if (under) ?note,
-                  const SizedBox(height: 22),
-                  const VpsErrorNotice(),
-                  // Blocks arrive one after another, top to bottom.
-                  for (final (i, child) in children.indexed)
-                    VpsEnter(key: child.key, index: i, child: child),
+                  ?action,
                 ],
               ),
-            ),
+              if (under) ?note,
+              const SizedBox(height: 22),
+              const VpsErrorNotice(),
+              // Blocks arrive one after another, top to bottom.
+              for (final (i, child) in children.indexed)
+                VpsEnter(key: child.key, index: i, child: child),
+            ],
           ),
+        );
+        final lazy = this.lazy;
+        if (lazy == null) {
+          return SingleChildScrollView(padding: padding, child: head);
+        }
+        final width = min(c.maxWidth - padding.horizontal, 940.0);
+        return CustomScrollView(
+          slivers: [
+            SliverPadding(
+              padding: padding.copyWith(bottom: 0),
+              sliver: SliverToBoxAdapter(child: head),
+            ),
+            SliverPadding(
+              padding: padding.copyWith(top: 0),
+              sliver: SliverList.builder(
+                itemCount: lazy.count(width),
+                itemBuilder: (context, i) =>
+                    column(lazy.builder(context, i, width)),
+              ),
+            ),
+          ],
         );
       },
     );
   }
 }
+
+/// See [VpsPage.lazy].
+typedef VpsLazyRows = ({
+  int Function(double width) count,
+  Widget Function(BuildContext context, int index, double width) builder,
+});
