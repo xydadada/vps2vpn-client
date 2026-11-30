@@ -36,15 +36,18 @@ type routeTracker struct {
 	providerVersions map[string]uint32
 	ruleSets         map[string]any
 	watched          bool
-	watchSeq         uint64
-	stopPoll         context.CancelFunc
+	// The last change could not be queued (the state queue was full): the
+	// next look sends it again even though nothing moved since.
+	unsent   bool
+	watchSeq uint64
+	stopPoll context.CancelFunc
 }
 
 var (
 	currentRoute routeTracker
 
-	publishRoute = func(state RouteState) {
-		sendMessage(RouteChangedMessage, state)
+	publishRoute = func(state RouteState) (queued bool) {
+		return sendMessage(RouteChangedMessage, state)
 	}
 )
 
@@ -111,18 +114,26 @@ func refreshRouteLocked(change routeChange) {
 		currentRoute.epoch++
 		currentRoute.running = isRunning.Load()
 	}
-	if change == routeUnchanged {
+	if change == routeUnchanged && !(currentRoute.unsent && currentRoute.watched) {
 		currentRoute.mu.Unlock()
 		return
 	}
-	currentRoute.version++
+	if change != routeUnchanged {
+		currentRoute.version++
+	}
 	if !currentRoute.watched {
 		currentRoute.mu.Unlock()
 		return
 	}
 	state := routeStateLocked()
 	currentRoute.mu.Unlock()
-	publishRoute(state)
+	queued := publishRoute(state)
+	currentRoute.mu.Lock()
+	// Only the newest state matters: a later change that got through clears it.
+	if state.CoreEpoch == currentRoute.epoch && state.RouteVersion == currentRoute.version {
+		currentRoute.unsent = !queued
+	}
+	currentRoute.mu.Unlock()
 }
 
 func changeRoute(change routeChange) {
