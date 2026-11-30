@@ -897,15 +897,11 @@ void _startGuard(Ref ref) {
         ourPort: ref.read(patchClashConfigProvider).mixedPort,
       );
       if (!state.systemProxy || !isCurrent()) return;
-      final proxy = await readSystemProxy();
-      if (!isCurrent()) return;
-      final needsRefresh = state.pacScript != null
-          ? (proxy == null || !proxy.active || (proxy.pac ?? '').isEmpty)
-          : (proxy != null && !proxy.isOurs(state.port));
-      if (needsRefresh) {
-        await _noteContender(proxy);
-        await systemProxyQueue?.refresh(isCurrent: isCurrent);
-      }
+      await systemProxyQueue?.repairDrift(
+        expectedState: state,
+        isCurrent: isCurrent,
+        onMismatch: () async => _noteContender(await readSystemProxy()),
+      );
     } finally {
       reading = false;
     }

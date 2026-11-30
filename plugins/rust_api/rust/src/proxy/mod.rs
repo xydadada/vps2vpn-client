@@ -1,3 +1,5 @@
+use std::sync::Mutex;
+
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 mod command;
 #[cfg(any(target_os = "linux", all(test, unix)))]
@@ -12,6 +14,10 @@ mod pac;
 mod windows;
 #[cfg(any(windows, test))]
 mod wininet;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) mod wininet_state;
+
+static OPERATION: Mutex<()> = Mutex::new(());
 
 const PROXY_HOST: &str = "127.0.0.1";
 
@@ -42,6 +48,9 @@ pub enum Target<'a> {
 }
 
 pub fn start(port: u32, bypass_domain: &[String], pac_script: Option<&str>) -> bool {
+    let _operation = OPERATION
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let port = match u16::try_from(port) {
         Ok(port) if port != 0 => port,
         _ => return false,
@@ -63,10 +72,39 @@ pub fn start(port: u32, bypass_domain: &[String], pac_script: Option<&str>) -> b
 }
 
 pub fn stop() -> bool {
+    let _operation = OPERATION
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let stopped = platform::stop();
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    pac::clear();
+    pac::clear_after_stop(stopped);
     stopped
+}
+
+pub fn ownership() -> Option<wininet_state::OwnershipSnapshot> {
+    #[cfg(windows)]
+    {
+        Some(windows::ownership())
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+pub fn refresh(generation: u64) -> bool {
+    let _operation = OPERATION
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    #[cfg(windows)]
+    {
+        windows::refresh(generation)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = generation;
+        false
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
