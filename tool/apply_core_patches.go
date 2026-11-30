@@ -38,6 +38,13 @@ var websocketPatch = patchSpec{
 	after:    "8139fbe3acf62425839126b71c33ce81b58013de",
 }
 
+var expectedStatusPatch = patchSpec{
+	revision: "5b453f80dbcee6b3ecfb0415bcace24a48c88707",
+	diff:     "539375a740fa9ad9ad7a4bc6a5ae9a3b74ad3f1b",
+	before:   "f268ee16537b8929baec6d05807daba0281dc19b",
+	after:    "b8c5fbf5b7f9451d743e85c4290de36c77af4219",
+}
+
 const coreSubmodule = "core/Clash.Meta"
 const controllerSource = "hub/route/server.go"
 const controllerDiff = "tool/patches/clash-meta-controller-lifecycle.patch"
@@ -45,6 +52,8 @@ const fallbackSource = "adapter/outboundgroup/fallback.go"
 const fallbackDiff = "tool/patches/clash-meta-fallback-concurrency.patch"
 const websocketSource = "transport/vmess/websocket.go"
 const websocketDiff = "tool/patches/clash-meta-websocket-control-bounds.patch"
+const expectedStatusSource = "adapter/provider/patch.go"
+const expectedStatusDiff = "tool/patches/clash-meta-provider-expected-status.patch"
 
 func gitOutput(directory string, args ...string) (string, error) {
 	command := exec.Command("git", args...)
@@ -139,6 +148,9 @@ func main() {
 		}
 		if err == nil {
 			err = applyVerifiedCorePatch(root, websocketPatch, websocketSource, websocketDiff)
+		}
+		if err == nil {
+			err = applyVerifiedCorePatch(root, expectedStatusPatch, expectedStatusSource, expectedStatusDiff)
 		}
 	}
 	if err != nil {

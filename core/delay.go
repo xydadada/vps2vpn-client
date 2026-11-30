@@ -18,8 +18,7 @@ const (
 )
 
 var (
-	delayTestSlots     = make(slots, delayTestConcurrency)
-	anyDelayTestStatus utils.IntRanges[uint16]
+	delayTestSlots = make(slots, delayTestConcurrency)
 
 	testURL                 atomic.Pointer[string]
 	missingDelayTestProxyAt atomic.Int64
@@ -99,7 +98,7 @@ func handleTestDelay(params *TestDelayParams) *Delay {
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	delay, err := proxy.URLTest(ctx, url, anyDelayTestStatus)
+	delay, err := proxy.URLTest(ctx, url, configuredExpectedStatus(proxy.Name(), url))
 	if err != nil {
 		delay = 0
 	}
@@ -128,4 +127,33 @@ func configuredTestTimeout(name, url string) (time.Duration, bool) {
 		}
 	}
 	return longest, longest > 0
+}
+
+type expectedStatusProvider interface {
+	ExpectedStatus(url string) (utils.IntRanges[uint16], bool)
+}
+
+// URLTest records whether the proxy is alive for url, and fallback and url-test
+// groups pick by that record. A manual test of a url a health check also tests
+// must hold the answer to that check's expected-status, or a status the check
+// rejects marks the proxy alive until the next check. Checks that disagree
+// leave any status accepted: no single answer would be right for all of them.
+func configuredExpectedStatus(name, url string) utils.IntRanges[uint16] {
+	var found utils.IntRanges[uint16]
+	seen := false
+	for _, pd := range tunnel.ProvidersSnapshot() {
+		checked, ok := pd.(expectedStatusProvider)
+		if !ok {
+			continue
+		}
+		status, ok := checked.ExpectedStatus(url)
+		if !ok || !slices.ContainsFunc(pd.Proxies(), func(p constant.Proxy) bool { return p.Name() == name }) {
+			continue
+		}
+		if seen && status.String() != found.String() {
+			return nil
+		}
+		found, seen = status, true
+	}
+	return found
 }
