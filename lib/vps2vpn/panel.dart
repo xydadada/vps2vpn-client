@@ -347,6 +347,7 @@ class VpsMember {
     this.nextResetDay,
     this.nodes,
     this.feedback = false,
+    this.feedbackReceipts = false,
     this.feedbackUnread = 0,
     this.devices = false,
     this.configVersion,
@@ -377,6 +378,10 @@ class VpsMember {
   /// Null unless the panel has `features.node_status` on.
   final List<VpsNodeStatus>? nodes;
   final bool feedback;
+
+  /// The panel takes a request_id on a note and marks replies read only when
+  /// told they were shown (server 0.2.55+).
+  final bool feedbackReceipts;
   final int feedbackUnread;
   final bool devices;
 
@@ -441,6 +446,10 @@ class VpsMember {
       },
       feedback: switch (json['features']) {
         final Map features => features['feedback'] == true,
+        _ => false,
+      },
+      feedbackReceipts: switch (json['features']) {
+        final Map features => features['feedback_receipts'] == true,
         _ => false,
       },
       feedbackUnread: _int(json['feedback_unread']),
@@ -989,11 +998,12 @@ Future<List<VpsFeedbackItem>?> vpsFetchFeedback(
   int? proxyPort,
   String? proxyAuth,
   Set<String> pinnedSha256 = const {},
+  bool peek = false,
 }) async {
   for (final port in [null, ?proxyPort]) {
     try {
       final (code, text) = await _send(
-        base.resolve('feedback'),
+        base.resolve(peek ? 'feedback?peek=1' : 'feedback'),
         proxyPort: port,
         proxyAuth: port == null ? null : proxyAuth,
         pinnedSha256: pinnedSha256,
@@ -1005,6 +1015,30 @@ Future<List<VpsFeedbackItem>?> vpsFetchFeedback(
     } catch (_) {}
   }
   return null;
+}
+
+/// Tells the panel these replies were shown, so only they become read.
+Future<bool> vpsMarkFeedbackSeen(
+  Uri base,
+  List<int> ids, {
+  int? proxyPort,
+  String? proxyAuth,
+  Set<String> pinnedSha256 = const {},
+}) async {
+  if (ids.isEmpty) return true;
+  for (final port in [null, ?proxyPort]) {
+    try {
+      final (code, _) = await _send(
+        base.resolve('feedback/seen'),
+        body: {'ids': ids.take(50).toList()},
+        proxyPort: port,
+        proxyAuth: port == null ? null : proxyAuth,
+        pinnedSha256: pinnedSha256,
+      );
+      return code == HttpStatus.ok;
+    } catch (_) {}
+  }
+  return false;
 }
 
 /// Direct first, then through our own proxy; a gateway error tries the other

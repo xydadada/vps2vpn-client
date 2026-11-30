@@ -341,18 +341,80 @@ void main() {
       expect(container.read(vpsFeedbackOutboxProvider), isEmpty);
     });
 
-    test('a saved note the server turned off is dropped and told', () async {
+    test(
+      'a saved note the server refused is kept for the user and told',
+      () async {
+        final outbox = container.read(vpsFeedbackOutboxProvider.notifier);
+        await outbox.send(base, {
+          'text': 'a',
+        }, (_, _) async => _answer(VpsFeedbackOutcome.unreachable));
+        final told = <VpsFeedbackOutcome>[];
+        await outbox.flush(
+          (_, answer) => told.add(answer.outcome),
+          (_, _) async => _answer(VpsFeedbackOutcome.featureOff),
+        );
+        expect(told, [VpsFeedbackOutcome.featureOff]);
+        final [kept] = container.read(vpsFeedbackOutboxProvider);
+        expect((kept.refused, kept.text), (true, 'a'));
+        expect(jsonDecode(stored!), [containsPair('refused', true)]);
+        // not sent again by itself
+        await outbox.flush(
+          (_, _) => fail('a refused note is not retried'),
+          (_, _) async => fail('a refused note is not retried'),
+        );
+        // the dialog offers it again, and drops it once dealt with
+        final offered = await outbox.refusedFor(base);
+        expect(offered?.text, 'a');
+        await outbox.discard(offered!);
+        expect(container.read(vpsFeedbackOutboxProvider), isEmpty);
+        expect(await outbox.refusedFor(base), isNull);
+      },
+    );
+
+    test(
+      'a retried note carries the request_id it was first sent with',
+      () async {
+        final outbox = container.read(vpsFeedbackOutboxProvider.notifier);
+        final ids = <Object?>[];
+        await outbox.send(base, {'text': 'a'}, (_, body) async {
+          ids.add(body['request_id']);
+          return _answer(VpsFeedbackOutcome.unreachable);
+        });
+        final restarted = ProviderContainer();
+        addTearDown(restarted.dispose);
+        await restarted.read(vpsFeedbackOutboxProvider.notifier).flush(
+          (_, _) {},
+          (_, body) async {
+            ids.add(body['request_id']);
+            return _answer(VpsFeedbackOutcome.sent);
+          },
+        );
+        expect(ids, hasLength(2));
+        expect(ids.first, isA<String>());
+        expect(
+          RegExp(
+            r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+          ).hasMatch(ids.first! as String),
+          isTrue,
+        );
+        expect(ids.last, ids.first);
+        expect(vpsFeedbackRequestId(), isNot(vpsFeedbackRequestId()));
+      },
+    );
+
+    test('loading twice at once keeps what was saved', () async {
+      stored = jsonEncode([
+        VpsFeedbackDraft(
+          base: '$base',
+          body: const {'text': 'saved'},
+          at: DateTime(2026),
+        ).toJson(),
+      ]);
       final outbox = container.read(vpsFeedbackOutboxProvider.notifier);
-      await outbox.send(base, {
-        'text': 'a',
-      }, (_, _) async => _answer(VpsFeedbackOutcome.unreachable));
-      final told = <VpsFeedbackOutcome>[];
-      await outbox.flush(
-        (_, answer) => told.add(answer.outcome),
-        (_, _) async => _answer(VpsFeedbackOutcome.featureOff),
-      );
-      expect(told, [VpsFeedbackOutcome.featureOff]);
-      expect(container.read(vpsFeedbackOutboxProvider), isEmpty);
+      await Future.wait([outbox.refusedFor(base), outbox.refusedFor(base)]);
+      expect(container.read(vpsFeedbackOutboxProvider).map((d) => d.text), [
+        'saved',
+      ]);
     });
   });
 }

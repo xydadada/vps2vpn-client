@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/models/models.dart' show Profile;
@@ -200,16 +201,27 @@ class VpsFeedbackDraft {
     required this.base,
     required this.body,
     required this.at,
+    this.refused = false,
   });
 
   final String base;
   final Map<String, Object?> body;
   final DateTime at;
 
+  /// The panel answered and would not take it: kept for the user to copy or
+  /// send again by hand, never retried by itself.
+  final bool refused;
+
+  String get text => '${body['text'] ?? ''}';
+
+  VpsFeedbackDraft asRefused() =>
+      VpsFeedbackDraft(base: base, body: body, at: at, refused: true);
+
   Map<String, Object?> toJson() => {
     'base': base,
     'body': body,
     'at': at.millisecondsSinceEpoch,
+    if (refused) 'refused': true,
   };
 
   static VpsFeedbackDraft? fromJson(Object? json) => switch (json) {
@@ -218,6 +230,7 @@ class VpsFeedbackDraft {
         base: base,
         body: body.cast<String, Object?>(),
         at: DateTime.fromMillisecondsSinceEpoch(at),
+        refused: json['refused'] == true,
       ),
     _ => null,
   };
@@ -231,82 +244,145 @@ Future<String?> Function() vpsFeedbackLoad = () =>
 Future<void> Function(String) vpsFeedbackSave = (value) =>
     preferences.setVpsFeedback('Outbox', value);
 
-/// Notes that could not reach the panel, kept until it answers: what the
-/// user wrote is never lost to a failed send.
+final _random = Random.secure();
+
+/// A lowercase random (v4) UUID: one per note, kept with it, so a note sent
+/// again after a lost answer is the same note to the panel.
+String vpsFeedbackRequestId() {
+  final b = List<int>.generate(16, (_) => _random.nextInt(256));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  final h = b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
+  return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-'
+      '${h.substring(16, 20)}-${h.substring(20)}';
+}
+
+/// Notes that could not reach the panel, kept until it answers, and notes it
+/// refused, kept until the user deals with them: what the user wrote is never
+/// lost to a failed send.
 class VpsFeedbackOutbox extends Notifier<List<VpsFeedbackDraft>> {
-  var _loaded = false;
+  Future<void>? _loading;
   var _flushing = false;
 
   @override
   List<VpsFeedbackDraft> build() => const [];
 
-  Future<void> _load() async {
-    if (_loaded) return;
-    _loaded = true;
+  /// One load for every caller: a second caller waits for the first instead
+  /// of running ahead of what was saved.
+  Future<void> _load() => _loading ??= () async {
     try {
       final raw = await vpsFeedbackLoad();
       if (raw == null || !ref.mounted) return;
       final list = jsonDecode(raw);
       if (list is! List) return;
       state = [
-        ...state,
         for (final item in list) ?VpsFeedbackDraft.fromJson(item),
+        ...state,
       ];
     } catch (_) {}
-  }
+  }();
 
-  Future<void> _save() async {
+  Future<bool> _save() async {
     try {
       await vpsFeedbackSave(jsonEncode([for (final d in state) d.toJson()]));
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      commonPrint.log('Could not save the feedback outbox');
+      return false;
+    }
   }
 
+  /// Sends [body]; when the panel cannot be reached the note is kept and goes
+  /// out later with the same request_id.
   Future<VpsFeedbackAnswer> send(
     Uri base,
     Map<String, Object?> body, [
     VpsFeedbackPost? post,
   ]) async {
     await _load();
-    final answer = await (post ?? _postFor(ref))(base, body);
+    final note = body['request_id'] is String
+        ? body
+        : {...body, 'request_id': vpsFeedbackRequestId()};
+    final answer = await (post ?? _postFor(ref))(base, note);
     if (answer.outcome == VpsFeedbackOutcome.unreachable) {
       state = [
         ...state,
-        VpsFeedbackDraft(base: '$base', body: body, at: DateTime.now()),
+        VpsFeedbackDraft(base: '$base', body: note, at: DateTime.now()),
       ];
       await _save();
     }
     return answer;
   }
 
-  /// Sends what waits, oldest first, stopping at the first that still cannot
-  /// go; [told] hears each one's fate.
-  Future<List<VpsFeedbackItem>?> replies(Uri base) async {
+  /// The oldest note this panel refused, for the dialog to offer again.
+  Future<VpsFeedbackDraft?> refusedFor(Uri base) async {
+    await _load();
+    for (final d in state) {
+      if (d.refused && d.base == '$base') return d;
+    }
+    return null;
+  }
+
+  Future<void> discard(VpsFeedbackDraft draft) async {
+    await _load();
+    state = [
+      for (final d in state)
+        if (!identical(d, draft)) d,
+    ];
+    await _save();
+  }
+
+  /// This account's last notes and the admin's answers. On a panel with
+  /// receipts the replies stay unread until [seen] says they were shown.
+  Future<List<VpsFeedbackItem>?> replies(Uri base, {bool peek = false}) async {
     final route = await vpsPanelRoute(ref, base);
     return vpsFetchFeedback(
       base,
       proxyPort: route.port,
       proxyAuth: route.auth,
       pinnedSha256: route.pins,
+      peek: peek,
     );
   }
 
+  Future<bool> seen(Uri base, List<int> ids) async {
+    final route = await vpsPanelRoute(ref, base);
+    return vpsMarkFeedbackSeen(
+      base,
+      ids,
+      proxyPort: route.port,
+      proxyAuth: route.auth,
+      pinnedSha256: route.pins,
+    );
+  }
+
+  /// Sends what waits, oldest first, stopping at the first that still cannot
+  /// go; [told] hears each one's fate. A refused note stays, marked, for the
+  /// user; it is not sent again by itself.
   Future<void> flush(
     void Function(VpsFeedbackDraft draft, VpsFeedbackAnswer answer) told, [
     VpsFeedbackPost? post,
   ]) async {
     final postOne = post ?? _postFor(ref);
     await _load();
-    if (_flushing || state.isEmpty) return;
+    if (_flushing) return;
     _flushing = true;
     try {
-      while (state.isNotEmpty && ref.mounted) {
-        final draft = state.first;
+      while (ref.mounted) {
+        final draft = state.where((d) => !d.refused).firstOrNull;
+        if (draft == null) return;
         final answer = await postOne(Uri.parse(draft.base), draft.body);
         if (answer.outcome == VpsFeedbackOutcome.unreachable ||
             answer.outcome == VpsFeedbackOutcome.rateLimited) {
           return;
         }
-        state = state.skip(1).toList();
+        state = [
+          for (final d in state)
+            if (!identical(d, draft))
+              d
+            else if (answer.outcome != VpsFeedbackOutcome.sent)
+              d.asRefused(),
+        ];
         await _save();
         told(draft, answer);
       }
@@ -362,11 +438,14 @@ void vpsSynchronizeFeedback(Ref ref, {VpsFeedbackUnread? notices}) {
               )
             : tr(
                 context,
-                '之前保存的反馈发送失败（${_why(context, answer)}），可以在「设置」→「反馈问题」中复制，然后发给管理员',
+                '之前保存的反馈发送失败（${_why(context, answer)}），点这里打开反馈，写的内容还在',
                 'The feedback you saved could not be sent '
-                    '(${_why(context, answer)}); copy it from Settings > '
-                    'Feedback and send it to the admin',
+                    '(${_why(context, answer)}); ${vpsClick(start: false)} '
+                    'to open Feedback, what you wrote is still there',
               ),
+        onTap: answer.outcome == VpsFeedbackOutcome.sent
+            ? null
+            : () => unawaited(vpsShowFeedback()),
       );
     }),
   );
@@ -444,6 +523,7 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
   var _off = false;
   String? _error;
   Future<List<VpsFeedbackItem>?>? _replies;
+  VpsFeedbackDraft? _refused;
   late final Profile? _profile;
   late final List<VpsFeedbackStep> _steps;
   late final String _log;
@@ -509,13 +589,46 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
   void _loadReplies() {
     final base = _base;
     if (base == null || _replies != null) return;
+    final outbox = ref.read(vpsFeedbackOutboxProvider.notifier);
+    final peek =
+        ref.read(vpsMemberProvider).value?.member?.feedbackReceipts == true;
+    unawaited(_offerRefused(outbox, base));
     _replies = () async {
-      final items = await ref
-          .read(vpsFeedbackOutboxProvider.notifier)
-          .replies(base);
-      if (_isCurrent && items != null) ref.invalidate(vpsMemberProvider);
+      final items = await outbox.replies(base, peek: peek);
+      if (!_isCurrent || items == null) return items;
+      if (!peek) {
+        ref.invalidate(vpsMemberProvider);
+        return items;
+      }
+      // Read only once on screen: a lost answer leaves the replies unread.
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!_isCurrent) return;
+        final shown = [
+          for (final item in items)
+            if (item.answer.isNotEmpty) item.id,
+        ];
+        await outbox.seen(base, shown);
+        if (_isCurrent) ref.invalidate(vpsMemberProvider);
+      });
       return items;
     }();
+  }
+
+  /// A note the panel refused earlier comes back into the box, to fix or copy.
+  Future<void> _offerRefused(VpsFeedbackOutbox outbox, Uri base) async {
+    final draft = await outbox.refusedFor(base);
+    if (draft == null || !mounted || !_isCurrent) return;
+    if (_text.text.trim().isNotEmpty) return;
+    setState(() {
+      _refused = draft;
+      _text.text = draft.text;
+      _error = tr(
+        context,
+        '这条之前没发出去，内容已放回输入框，可以改一下再发或复制',
+        'This note did not go out earlier; it is back in the box to edit, '
+            'send again or copy',
+      );
+    });
   }
 
   @override
@@ -547,6 +660,14 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
     if (!mounted) return;
     setState(() => _sending = false);
     if (!_isCurrent) return;
+    final refused = _refused;
+    if (refused != null &&
+        (answer.outcome == VpsFeedbackOutcome.sent ||
+            answer.outcome == VpsFeedbackOutcome.unreachable)) {
+      // sent, or queued as a new note: the earlier copy is no longer needed
+      _refused = null;
+      unawaited(ref.read(vpsFeedbackOutboxProvider.notifier).discard(refused));
+    }
     switch (answer.outcome) {
       case VpsFeedbackOutcome.sent:
         Navigator.of(context).pop();
