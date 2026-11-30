@@ -2,15 +2,22 @@ name: Source verification
 
 on:
   push:
+    branches: ['**']   # tags point at commits their branch already verified
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A newer push to the same branch or PR cancels the older run.
 concurrency:
   group: verify-${{ github.ref }}
   cancel-in-progress: true
+
+# Runner slots are shared by every branch of both repositories, and a run spends far longer waiting for one
+# than running. A PR from a branch of this repository already has the push run on the same commit, whose
+# checks show on the PR, so its pull_request run skips every job. A PR from a fork runs in full.
+# Docs-only changes still run: test/lint/internal_marks_test.dart checks Markdown too.
 
 env:
   GO_VERSION: '1.27.4'
@@ -18,6 +25,7 @@ env:
 
 jobs:
   go:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -42,6 +50,7 @@ jobs:
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags=with_gvisor -o "$RUNNER_TEMP/vps2vpnCore.exe" ./cmd/core
 
   dart:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -98,6 +107,7 @@ jobs:
           if-no-files-found: warn
 
   rust:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
       fail-fast: false
       matrix:
