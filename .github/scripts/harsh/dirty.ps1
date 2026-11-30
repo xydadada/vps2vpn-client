@@ -158,17 +158,23 @@ try {
   Check $ours 'tun: our adapter is up next to the other TUN'
   $core = Get-Process vps2vpnCore -ErrorAction SilentlyContinue | Select-Object -First 1
   $cpu0 = if ($core) { $core.TotalProcessorTime.TotalSeconds } else { 0 }
-  # The request reaches the CI upstream, but the answer is not required: our
-  # strict-route (on by default on Windows against the DNS leak) blocks DNS on
-  # every other interface, the other TUN's own lookups included, so the
-  # upstream's direct leg can fail. What matters next to another TUN: we carry
-  # the request, do not loop or spin, and the other TUN works again after.
+  # #84: both TUNs up, a request with no proxy must get its answer. The 000
+  # seen before came from the first seconds after our adapter is up, the
+  # same window Test-NoProxy waits out with one TUN; once past it every layer
+  # answered 204 with the other TUN still up (dual-tun.txt records each one).
   $before = Get-UpstreamCount
-  $code = & curl.exe -s -o NUL -w '%{http_code}' --max-time 20 --noproxy '*' $script:probeUrl
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  $tries = @()
+  do {
+    $try = & curl.exe -s -o NUL -w '%{http_code} dns=%{time_namelookup} total=%{time_total} %{errormsg}' --max-time 10 --noproxy '*' $script:probeUrl
+    $tries += "  at $([int]$clock.Elapsed.TotalSeconds)s: $try"
+    $code = ($try -split ' ')[0]
+    if ($code -ne '204') { Start-Sleep 1 }
+  } while ($code -ne '204' -and $clock.Elapsed.TotalSeconds -lt 45)
+  "requests with no proxy next to the other TUN:"; $tries
+  if ($tries.Count -gt 1) { Note "tun next to the other TUN: the first answer came after $([int]$clock.Elapsed.TotalSeconds)s and $($tries.Count) tries" }
+  Check ($code -eq '204') "tun next to the other TUN: curl with no proxy answers 204 (got $code)"
   Check (Wait-Until 5 { (Get-UpstreamCount) -gt $before }) 'tun next to the other TUN: vps2vpn carried the request'
-  if ($code -ne '204') { Note "tun next to the other TUN: curl with no proxy got $code (two TUNs with strict-route; not required)" }
-  # #84: record what each layer saw, so the 000 can be pinned to DNS, the
-  # route to the target, our TUN's own return path or the upstream leg.
   Show-DualTun $before | Tee-Object (Join-Path $Out 'dual-tun.txt')
   Start-Sleep 20
   if ($core) { $core.Refresh(); $busy = $core.TotalProcessorTime.TotalSeconds - $cpu0; Check ($busy -lt 15) "tun next to the other TUN: the Core is not spinning ($([math]::Round($busy, 1)) s of CPU in about 25 s)" }
