@@ -9,6 +9,7 @@ import 'package:fl_clash/common/service_probe.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/vps2vpn/home.dart' show vpsMainGroupProvider;
 import 'package:fl_clash/vps2vpn/kit.dart';
+import 'package:fl_clash/vps2vpn/probe_session.dart';
 import 'package:fl_clash/vps2vpn/profile_health.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -85,9 +86,15 @@ Future<bool> vpsReachesInternet({
   return answers.contains(true);
 }
 
-/// The last finished diagnosis, for a note to the admin.
+/// The last finished diagnosis, for a note to the admin, with the session
+/// it was made in so another subscription's note does not carry it.
 final vpsLastDiagnosis =
-    ValueNotifier<({DateTime at, Map<VpsLeg, VpsLegState> legs})?>(null);
+    ValueNotifier<
+      ({DateTime at, Map<VpsLeg, VpsLegState> legs, VpsProbeTicket ticket})?
+    >(null);
+
+/// A diagnosis older than this says little about the line now.
+const vpsDiagnosisFresh = Duration(minutes: 30);
 
 class VpsDiagnoseCard extends ConsumerStatefulWidget {
   const VpsDiagnoseCard({super.key});
@@ -135,8 +142,24 @@ class _VpsDiagnoseCardState extends ConsumerState<VpsDiagnoseCard> {
     }
   }
 
+  /// Ends the run in progress and clears its answers: they described a
+  /// subscription, node or Core that is no longer the one in use.
+  void _sessionChanged() {
+    _run++;
+    if (!mounted) return;
+    setState(() {
+      _running = false;
+      _failed = null;
+      for (final leg in VpsLeg.values) {
+        _states[leg] = VpsLegState.waiting;
+      }
+    });
+  }
+
   Future<void> _start() async {
     final run = ++_run;
+    final ticket = vpsProbeTicket(ref.read);
+    bool live() => mounted && run == _run && vpsProbeStill(ref.read, ticket);
     setState(() {
       _running = true;
       _failed = null;
@@ -145,10 +168,10 @@ class _VpsDiagnoseCardState extends ConsumerState<VpsDiagnoseCard> {
       }
     });
     for (final leg in VpsLeg.values) {
-      if (!mounted || run != _run) return;
+      if (!live()) return _endStale(run);
       setState(() => _states[leg] = VpsLegState.running);
       final ok = await _check(leg);
-      if (!mounted || run != _run) return;
+      if (!live()) return _endStale(run);
       setState(() => _states[leg] = ok ? VpsLegState.ok : VpsLegState.failed);
       if (!ok) {
         setState(() {
@@ -160,14 +183,23 @@ class _VpsDiagnoseCardState extends ConsumerState<VpsDiagnoseCard> {
         break;
       }
     }
-    if (mounted && run == _run) {
+    if (live()) {
       setState(() => _running = false);
-      vpsLastDiagnosis.value = (at: DateTime.now(), legs: Map.of(_states));
+      vpsLastDiagnosis.value = (
+        at: DateTime.now(),
+        legs: Map.of(_states),
+        ticket: ticket,
+      );
     }
+  }
+
+  void _endStale(int run) {
+    if (run == _run) _sessionChanged();
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(vpsProbeOwnerProvider, (_, _) => _sessionChanged());
     final p = VpsPalette.of(context);
     final on = ref.watch(isStartProvider);
     final profileId = ref.watch(currentProfileIdProvider);

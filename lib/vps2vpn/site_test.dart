@@ -7,6 +7,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/vps2vpn/home.dart' show vpsMainGroupProvider;
 import 'package:fl_clash/vps2vpn/kit.dart';
+import 'package:fl_clash/vps2vpn/probe_session.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -104,26 +105,39 @@ class _VpsSiteTestCardState extends ConsumerState<VpsSiteTestCard> {
         group.all.where((p) => p.name == group.now).firstOrNull;
   }
 
+  /// Bumped when the subscription, node or Core changes: the batches not
+  /// yet sent for the old one are dropped and the button frees at once.
+  int _run = 0;
+
   Future<void> _testAll() async {
     final proxy = _through();
     if (proxy == null || _testing) return;
+    final run = ++_run;
+    final ticket = vpsProbeTicket(ref.read);
     setState(() => _testing = true);
     try {
       final action = ref.read(proxiesActionProvider.notifier);
       final sites = [..._sites];
-      for (var i = 0; i < sites.length && mounted; i += 4) {
+      for (var i = 0; i < sites.length; i += 4) {
+        if (!mounted || run != _run || !vpsProbeStill(ref.read, ticket)) break;
         await Future.wait([
           for (final site in sites.skip(i).take(4))
             action.delayTest([proxy], site.url),
         ]);
       }
     } finally {
-      if (mounted) setState(() => _testing = false);
+      if (mounted && run == _run) setState(() => _testing = false);
     }
+  }
+
+  void _sessionChanged() {
+    _run++;
+    if (mounted && _testing) setState(() => _testing = false);
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(vpsProbeOwnerProvider, (_, _) => _sessionChanged());
     final p = VpsPalette.of(context);
     final on = ref.watch(isStartProvider);
     final group = ref.watch(vpsMainGroupProvider);
