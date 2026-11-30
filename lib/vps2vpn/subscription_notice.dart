@@ -72,12 +72,16 @@ class _Announcement extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    var style = DefaultTextStyle.of(
-      context,
-    ).style.merge(vpsText(VpsPalette.of(context), size: 13, height: 1.45));
-    if (MediaQuery.boldTextOf(context)) {
-      style = style.copyWith(fontWeight: FontWeight.bold);
-    }
+    final style = DefaultTextStyle.of(context).style.merge(
+      vpsText(
+        VpsPalette.of(context),
+        size: 13,
+        height: 1.45,
+        weight: MediaQuery.boldTextOf(context)
+            ? FontWeight.bold
+            : FontWeight.w400,
+      ),
+    );
     final title = context.appLocalizations.subscriptionAnnounce;
     return LayoutBuilder(
       builder: (context, constraints) {
