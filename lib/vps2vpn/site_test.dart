@@ -5,7 +5,7 @@ import 'package:fl_clash/common/preferences.dart';
 import 'package:fl_clash/common/system.dart' show system;
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
-import 'package:fl_clash/vps2vpn/home.dart' show mainGroup;
+import 'package:fl_clash/vps2vpn/home.dart' show vpsMainGroupProvider;
 import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -97,7 +97,7 @@ class _VpsSiteTestCardState extends ConsumerState<VpsSiteTestCard> {
   /// The selection of the main group, so the sites are timed through the
   /// node the user is on.
   Proxy? _through() {
-    final group = mainGroup(ref.read(currentGroupsStateProvider).value);
+    final group = ref.read(vpsMainGroupProvider);
     if (group == null) return null;
     final name = ref.read(selectedProxyNameProvider(group.name)) ?? group.now;
     return group.all.where((p) => p.name == name).firstOrNull ??
@@ -126,7 +126,7 @@ class _VpsSiteTestCardState extends ConsumerState<VpsSiteTestCard> {
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
     final on = ref.watch(isStartProvider);
-    final group = mainGroup(ref.watch(currentGroupsStateProvider).value);
+    final group = ref.watch(vpsMainGroupProvider);
     final selected = group == null
         ? null
         : ref.watch(selectedProxyNameProvider(group.name)) ?? group.now;
