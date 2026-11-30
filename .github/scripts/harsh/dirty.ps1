@@ -176,6 +176,24 @@ try {
   Check ($code -eq '204') "tun next to the other TUN: curl with no proxy answers 204 (got $code)"
   Check (Wait-Until 5 { (Get-UpstreamCount) -gt $before }) 'tun next to the other TUN: vps2vpn carried the request'
   Show-DualTun $before | Tee-Object (Join-Path $Out 'dual-tun.txt')
+  # EXPERIMENT (#84, not for merge): how long until the first answer after a
+  # restart, with and without our adapter's interface metric forced to 1.
+  foreach ($variant in 'plain', 'metric1', 'plain', 'metric1') {
+    Stop-App
+    Wait-Until 30 { -not (Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -match 'vps2vpn' }) } | Out-Null
+    Clear-DnsClientCache
+    Start-Process $script:exe | Out-Null
+    $a = Wait-Until 120 { Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -match 'Wintun|Meta|vps2vpn' -and $_.Name -ne 'other-tun' } }
+    if ($variant -eq 'metric1' -and $a) { Set-NetIPInterface -InterfaceIndex $a.ifIndex -InterfaceMetric 1 -ErrorAction SilentlyContinue }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+      $r = & curl.exe -s -o NUL -w '%{http_code} dns=%{time_namelookup} %{errormsg}' --max-time 10 --noproxy '*' $script:probeUrl
+      "EXPERIMENT $variant at $([math]::Round($clock.Elapsed.TotalSeconds,1))s: $r"
+      if (-not $r.StartsWith('204')) { Start-Sleep 1 }
+    } while (-not $r.StartsWith('204') -and $clock.Elapsed.TotalSeconds -lt 60)
+    Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object ServerAddresses | ForEach-Object { "EXPERIMENT $variant dns $($_.InterfaceAlias) if=$($_.InterfaceIndex) $($_.ServerAddresses -join ',')" }
+    Get-NetIPInterface -AddressFamily IPv4 | Where-Object InterfaceAlias -in 'vps2vpn','other-tun' | ForEach-Object { "EXPERIMENT $variant metric $($_.InterfaceAlias) $($_.InterfaceMetric)" }
+  }
   Start-Sleep 20
   if ($core) { $core.Refresh(); $busy = $core.TotalProcessorTime.TotalSeconds - $cpu0; Check ($busy -lt 15) "tun next to the other TUN: the Core is not spinning ($([math]::Round($busy, 1)) s of CPU in about 25 s)" }
   Test-AppAlive 'tun next to the other TUN'
