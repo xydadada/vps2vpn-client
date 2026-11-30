@@ -164,10 +164,13 @@ class _ProviderItemState extends ConsumerState<ProviderItem> {
 
   Future<void> _handleSideLoadProvider() async {
     final proxiesAction = ref.read(proxiesActionProvider.notifier);
+    // The row the user tapped, not whatever this row shows once the picker
+    // closes.
+    final target = provider;
     await globalState.safeRun<void>(() async {
       final platformFile = await picker.pickerFile();
-      if (platformFile == null) return;
-      await _sideLoadProvider(ref, provider, await platformFile.readBytes());
+      if (platformFile == null || !mounted) return;
+      await _sideLoadProvider(ref, target, await platformFile.readBytes());
     });
     proxiesAction.updateGroupsDebounce();
   }
@@ -424,10 +427,11 @@ Future<void> _sideLoadProvider(
   final path = provider.path;
   if (path == null) return;
   final data = _decodeProviderFile(bytes);
-  await ref
+  final loaded = await ref
       .read(proxiesActionProvider.notifier)
       .sideLoadExternalProvider(provider, data, showLoading: true);
-  await File(path).safeWriteAsBytes(bytes);
+  // Only into the file of the provider the Core just took it for.
+  if (loaded) await File(path).safeWriteAsBytes(bytes);
 }
 
 class _EditProviderView extends ConsumerStatefulWidget {
