@@ -3,30 +3,48 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('a Core that keeps dying is restarted only a few times', () {
-    final start = DateTime(2026, 11, 23, 12);
-    var now = start;
-    final restarts = VpsCrashRestarts(now: () => now);
+    var elapsed = Duration.zero;
+    final restarts = VpsCrashRestarts(elapsed: () => elapsed);
     for (var minute = 0; minute < 3; minute++) {
-      now = start.add(Duration(minutes: minute));
+      elapsed = Duration(minutes: minute);
       expect(restarts.take(), isTrue, reason: 'crash at minute $minute');
     }
     expect(restarts.take(), isFalse);
-    now = start.add(const Duration(minutes: 4, seconds: 59));
+    elapsed = const Duration(minutes: 4, seconds: 59);
     expect(restarts.take(), isFalse);
     // Once the first crash is five minutes old, one more restart fits.
-    now = start.add(const Duration(minutes: 5));
+    elapsed = const Duration(minutes: 5);
     expect(restarts.take(), isTrue);
     expect(restarts.take(), isFalse);
   });
 
-  test('a clock set back does not lock restarts out for good (C11-04)', () {
-    var now = DateTime(2026, 11, 23, 12);
-    final restarts = VpsCrashRestarts(now: () => now);
+  test('a regressing injected clock cannot release the restart budget', () {
+    var elapsed = const Duration(hours: 1);
+    final restarts = VpsCrashRestarts(elapsed: () => elapsed);
     for (var i = 0; i < 3; i++) {
       expect(restarts.take(), isTrue);
     }
     expect(restarts.take(), isFalse);
-    now = now.subtract(const Duration(hours: 1));
+    elapsed = Duration.zero;
+    expect(restarts.take(), isFalse);
+    elapsed = const Duration(hours: 1, minutes: 4, seconds: 59);
+    expect(restarts.take(), isFalse);
+    elapsed = const Duration(hours: 1, minutes: 5);
+    expect(restarts.take(), isTrue);
+  });
+
+  test('wall-clock corrections leave elapsed-time accounting unchanged', () {
+    var elapsed = Duration.zero;
+    var wallClock = DateTime.utc(2026, 1, 1);
+    final restarts = VpsCrashRestarts(elapsed: () => elapsed);
+    for (var i = 0; i < 3; i++) {
+      expect(restarts.take(), isTrue);
+    }
+    for (final shift in [const Duration(days: 30), const Duration(days: -60)]) {
+      wallClock = wallClock.add(shift);
+      expect(restarts.take(), isFalse, reason: wallClock.toIso8601String());
+    }
+    elapsed = const Duration(minutes: 5);
     expect(restarts.take(), isTrue);
   });
 }
