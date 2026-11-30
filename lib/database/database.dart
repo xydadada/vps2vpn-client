@@ -519,6 +519,7 @@ class Database extends _$Database {
     List<MitmModule> mitmModules = const [],
     bool isOverride = false,
     bool allowEmptyOverride = false,
+    String? commitMark,
   }) async {
     if (!(isOverride && allowEmptyOverride) &&
         profiles.isEmpty &&
@@ -561,7 +562,33 @@ class Database extends _$Database {
         mitmModulesDao.putAllWithBatch(b, mitmModules);
       });
       await _purgeOrphans();
+      if (commitMark != null) {
+        // Same transaction as the rows: an interrupted restore's journal can
+        // tell whether they made it (see RestoreJournal).
+        await customStatement(_restoreMarksTable);
+        await customStatement(
+          'INSERT OR REPLACE INTO restore_marks (id) VALUES (?)',
+          [commitMark],
+        );
+      }
     });
+  }
+
+  static const _restoreMarksTable =
+      'CREATE TABLE IF NOT EXISTS restore_marks (id TEXT PRIMARY KEY)';
+
+  Future<bool> hasRestoreMark(String id) async {
+    await customStatement(_restoreMarksTable);
+    final rows = await customSelect(
+      'SELECT 1 FROM restore_marks WHERE id = ?',
+      variables: [Variable.withString(id)],
+    ).get();
+    return rows.isNotEmpty;
+  }
+
+  Future<void> forgetRestoreMark(String id) async {
+    await customStatement(_restoreMarksTable);
+    await customStatement('DELETE FROM restore_marks WHERE id = ?', [id]);
   }
 
   Future<void> deleteProfile(int profileId) {

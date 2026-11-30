@@ -60,6 +60,23 @@ extension FileExt on File {
     }
   }
 
+  /// Replaces [target] with a copy of this file in one rename, so a reader
+  /// or a crash never sees it half written.
+  Future<void> copyAtomically(String target) async {
+    final random = Random.secure();
+    final temp = File(
+      '$target.$pid.${random.nextInt(1 << 32).toRadixString(36)}.tmp',
+    );
+    try {
+      await temp.parent.create(recursive: true);
+      await copy(temp.path);
+      await temp._renameRetryingWhileHeldOpen(target);
+    } catch (_) {
+      await temp.delete().then((_) {}, onError: (_) {});
+      rethrow;
+    }
+  }
+
   Future<void> _renameRetryingWhileHeldOpen(String target) async {
     for (var attempt = 1; ; attempt++) {
       try {

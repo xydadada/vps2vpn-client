@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/restore_journal.dart';
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -70,6 +71,7 @@ class _FailingRestoreDatabase extends Database {
     List<MitmModule> mitmModules = const [],
     bool isOverride = false,
     bool allowEmptyOverride = false,
+    String? commitMark,
   }) async {
     await beforeFailure();
     throw StateError('synthetic restore refusal');
@@ -305,10 +307,12 @@ void main() {
         ),
       );
 
-      final kept = (await recoveryDirs()).single;
-      final original = File(
-        join(kept.path, 'staging', 'replaced', 'profiles', '41.yaml'),
+      // The old copy stays in the data directory's restore journal, which the
+      // next start tries again (#228).
+      final kept = Directory(
+        join(await appPath.homeDirPath, restoreJournalDirName),
       );
+      final original = File(join(kept.path, 'old', 'profiles', '41.yaml'));
       expect(await original.readAsString(), 'old first');
       expect(await second.readAsString(), 'old second');
       expect(
@@ -316,6 +320,13 @@ void main() {
         'Current one',
       );
       expect(setup.applies, 0);
+
+      // The directory in the way is gone by the next start: the old file
+      // comes back then, and the journal goes.
+      await Directory(first.path).delete();
+      expect(await recoverInterruptedRestore(), RestoreRecovery.rolledBack);
+      expect(await first.readAsString(), 'old first');
+      expect(await kept.exists(), isFalse);
     },
   );
 }

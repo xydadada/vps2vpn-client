@@ -12,6 +12,26 @@ class _RestoreRollbackFailure implements Exception {
   final String directory;
 }
 
+/// Finishes a restore the process did not live to finish: the rows decide,
+/// through the mark committed with them, whether the old files go back or the
+/// new ones stay. Runs at start, before the profiles are read.
+Future<RestoreRecovery> recoverInterruptedRestore() async {
+  final journal = RestoreJournal(await appPath.homeDirPath);
+  final result = await journal.recover(
+    committed: database.hasRestoreMark,
+    forget: database.forgetRestoreMark,
+  );
+  if (result != RestoreRecovery.none) {
+    commonPrint.log(
+      'interrupted restore: ${result.name}',
+      logLevel: result == RestoreRecovery.failed
+          ? LogLevel.warning
+          : LogLevel.info,
+    );
+  }
+  return result;
+}
+
 @Riverpod(keepAlive: true)
 class BackupAction extends _$BackupAction {
   @override
@@ -130,7 +150,7 @@ class BackupAction extends _$BackupAction {
         (!await setup.setRunning(false) || setup.wantsRunning)) {
       throw MessageException(currentAppLocalizations.restoreStopFailed);
     }
-    final putBack = stagingDirPath == null
+    final journal = stagingDirPath == null
         ? null
         : await _copyStagedFiles(data, stagingDirPath);
     try {
@@ -146,10 +166,17 @@ class BackupAction extends _$BackupAction {
         mitmModules: data.mitmModules,
         isOverride: isOverride,
         allowEmptyOverride: data.hasDatabaseSnapshot,
+        commitMark: journal?.id,
       );
     } catch (_) {
-      await putBack?.call();
+      if (journal != null && !await journal.journal.rollBack()) {
+        throw _RestoreRollbackFailure(journal.journal.dirPath);
+      }
       rethrow;
+    }
+    if (journal != null) {
+      await journal.journal.finish();
+      await database.forgetRestoreMark(journal.id);
     }
     await _clearReplacedProviderCaches(previousProviders);
     await _clearOutdatedCompiledRuleSets(data.clashProviders);
@@ -203,56 +230,41 @@ class BackupAction extends _$BackupAction {
     }
   }
 
-  /// The files go in before the rows that name them, so the returned callback
-  /// is how a restore whose rows fail takes them back out.
-  Future<Future<void> Function()> _copyStagedFiles(
+  /// The files go in before the rows that name them. The journal keeps the
+  /// files they replace in the data directory until the rows are committed,
+  /// so a failure now or a process killed before the commit (see
+  /// [recoverInterruptedRestore]) takes them back out.
+  Future<({RestoreJournal journal, String id})> _copyStagedFiles(
     MigrationData data,
     String stagingDirPath,
   ) async {
-    final homeDirPath = await appPath.homeDirPath;
-    final replacedDirPath = join(stagingDirPath, 'replaced');
-    final copied = <String, bool>{};
-    Future<void> putBack() async {
-      var failed = false;
-      for (final MapEntry(key: entry, value: replaced) in copied.entries) {
-        final target = BackupEntries.resolve(homeDirPath, entry);
-        try {
-          if (replaced) {
-            await File(target).parent.create(recursive: true);
-            await File(
-              BackupEntries.resolve(replacedDirPath, entry),
-            ).copy(target);
-          } else {
-            await File(target).safeDelete();
-          }
-        } catch (_) {
-          failed = true;
-        }
-      }
-      if (failed) {
-        throw _RestoreRollbackFailure(stagingDirPath);
+    final journal = RestoreJournal(await appPath.homeDirPath);
+    // One left by a restore that could not put its files back: try again first.
+    if (await recoverInterruptedRestore() == RestoreRecovery.failed) {
+      throw _RestoreRollbackFailure(journal.dirPath);
+    }
+    final id = RestoreJournal.newId();
+    final entries = <String>[];
+    for (final entry in BackupEntries.ofData(data)) {
+      if (await File(BackupEntries.resolve(stagingDirPath, entry)).exists()) {
+        entries.add(entry);
       }
     }
-
+    await journal.begin(id, entries);
     try {
-      for (final entry in BackupEntries.ofData(data)) {
-        final staged = File(BackupEntries.resolve(stagingDirPath, entry));
-        if (!await staged.exists()) {
-          continue;
-        }
-        final target = File(BackupEntries.resolve(homeDirPath, entry));
-        final replaced = await target.exists();
-        if (replaced) {
-          await target.safeCopy(BackupEntries.resolve(replacedDirPath, entry));
-        }
-        copied[entry] = replaced;
-        await staged.safeCopy(target.path);
+      for (final entry in entries) {
+        await journal.publish(
+          entry,
+          BackupEntries.resolve(stagingDirPath, entry),
+        );
       }
     } catch (_) {
-      await putBack();
+      if (!await journal.rollBack()) {
+        throw _RestoreRollbackFailure(journal.dirPath);
+      }
       rethrow;
     }
-    return putBack;
+    return (journal: journal, id: id);
   }
 
   Future<void> _clearReplacedProviderCaches(
