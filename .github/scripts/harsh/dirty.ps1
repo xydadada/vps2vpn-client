@@ -178,13 +178,17 @@ try {
   Show-DualTun $before | Tee-Object (Join-Path $Out 'dual-tun.txt')
   # EXPERIMENT (#84, not for merge): how long until the first answer after a
   # restart, with and without our adapter's interface metric forced to 1.
-  foreach ($variant in 'plain', 'metric1', 'plain', 'metric1') {
+  foreach ($variant in 'plain', 'metric1', 'plain', 'metric1') { try {
     Stop-App
     Wait-Until 30 { -not (Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -match 'vps2vpn' }) } | Out-Null
     Clear-DnsClientCache
     Start-Process $script:exe | Out-Null
     $a = Wait-Until 120 { Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -match 'Wintun|Meta|vps2vpn' -and $_.Name -ne 'other-tun' } }
-    if ($variant -eq 'metric1' -and $a) { Set-NetIPInterface -InterfaceIndex $a.ifIndex -InterfaceMetric 1 -ErrorAction SilentlyContinue }
+    $a = @($a) | Select-Object -First 1
+    if ($variant -eq 'metric1' -and $a) {
+      try { Set-NetIPInterface -InterfaceIndex ([int]$a.ifIndex) -AddressFamily IPv4 -InterfaceMetric 1 -ErrorAction Stop; "EXPERIMENT set metric on if=$($a.ifIndex)" }
+      catch { "EXPERIMENT Set-NetIPInterface failed: $_"; & netsh interface ipv4 set interface ([int]$a.ifIndex) metric=1 }
+    }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
       $r = & curl.exe -s -o NUL -w '%{http_code} dns=%{time_namelookup} %{errormsg}' --max-time 10 --noproxy '*' $script:probeUrl
@@ -192,8 +196,8 @@ try {
       if (-not $r.StartsWith('204')) { Start-Sleep 1 }
     } while (-not $r.StartsWith('204') -and $clock.Elapsed.TotalSeconds -lt 60)
     Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object ServerAddresses | ForEach-Object { "EXPERIMENT $variant dns $($_.InterfaceAlias) if=$($_.InterfaceIndex) $($_.ServerAddresses -join ',')" }
-    Get-NetIPInterface -AddressFamily IPv4 | Where-Object InterfaceAlias -in 'vps2vpn','other-tun' | ForEach-Object { "EXPERIMENT $variant metric $($_.InterfaceAlias) $($_.InterfaceMetric)" }
-  }
+    & netsh interface ipv4 show interfaces | ForEach-Object { "EXPERIMENT $variant netsh $_" }
+  } catch { "EXPERIMENT $variant threw: $_" } }
   Start-Sleep 20
   if ($core) { $core.Refresh(); $busy = $core.TotalProcessorTime.TotalSeconds - $cpu0; Check ($busy -lt 15) "tun next to the other TUN: the Core is not spinning ($([math]::Round($busy, 1)) s of CPU in about 25 s)" }
   Test-AppAlive 'tun next to the other TUN'
