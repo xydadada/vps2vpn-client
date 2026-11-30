@@ -1,9 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:fl_clash/vps2vpn/profile_health.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/test_app.dart';
 
 VpsProfileSnapshot _snap(List<String> nodes) => vpsSnapshotOf(
   utf8.encode(
@@ -77,9 +82,209 @@ void main() {
 
   test('only a server out of reach counts as unreachable', () {
     expect(vpsUnreachable(const SocketException('Failed host lookup')), isTrue);
-    expect(vpsUnreachable(Exception('connection timed out')), isTrue);
+    expect(vpsUnreachable(TimeoutException('operation')), isTrue);
+    expect(vpsUnreachable(Exception('connection timed out')), isFalse);
     expect(vpsUnreachable(Exception('HTTP 403 Forbidden')), isFalse);
+    final request = RequestOptions(path: 'https://example.com/');
+    expect(
+      vpsUnreachable(
+        DioException(
+          requestOptions: request,
+          type: DioExceptionType.connectionTimeout,
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      vpsUnreachable(
+        DioException(
+          requestOptions: request,
+          type: DioExceptionType.badResponse,
+          response: Response(requestOptions: request, statusCode: 503),
+          message: 'timeout connecting to upstream',
+        ),
+      ),
+      isFalse,
+    );
+    expect(
+      vpsUnreachable(
+        DioException(
+          requestOptions: request,
+          type: DioExceptionType.cancel,
+          message: 'connection timed out',
+        ),
+      ),
+      isFalse,
+    );
   });
+
+  for (final language in ['en', 'zh']) {
+    testWidgets('failure copy does not assert usable nodes in $language', (
+      tester,
+    ) async {
+      final cases = [
+        const VpsProfileHealth(ok: false, unreachable: true, failures: 1),
+        VpsProfileHealth(
+          ok: false,
+          unreachable: true,
+          failures: 2,
+          failingSince: DateTime.now().subtract(const Duration(hours: 2)),
+        ),
+        VpsProfileHealth(
+          ok: false,
+          unreachable: true,
+          failures: 4,
+          failingSince: DateTime.now().subtract(const Duration(days: 4)),
+        ),
+        const VpsProfileHealth(ok: false, error: 'HTTP 403'),
+      ];
+      for (final health in cases) {
+        late String text;
+        await tester.pumpWidget(
+          TestApp(
+            locale: Locale(language),
+            child: Builder(
+              builder: (context) {
+                text = vpsFailingText(context, health)!;
+                return Text(text);
+              },
+            ),
+          ),
+        );
+        expect(
+          text,
+          contains(
+            language == 'en'
+                ? 'node availability has not been verified'
+                : '节点可用性尚未验证',
+          ),
+        );
+        expect(
+          text,
+          isNot(contains(language == 'en' ? 'nodes still work' : '现有节点仍可使用')),
+        );
+      }
+    });
+  }
+
+  test('HTTP and transport failures do not share an unreachable streak', () {
+    final c = ProviderContainer();
+    addTearDown(c.dispose);
+    final health = c.read(vpsProfileHealthProvider.notifier);
+    const down = SocketException('network unreachable');
+    health.failed(1, down, 'offline');
+    health.failed(1, down, 'offline');
+    final rejected = health.failed(1, Exception('HTTP 403'), 'rejected');
+    expect(rejected.failures, 1);
+    expect(rejected.unreachable, isFalse);
+    final after = health.failed(1, down, 'offline');
+    expect(after.failures, 1);
+    expect(after.deadAt(DateTime.now().add(vpsDeadAfter)), isFalse);
+    const http = VpsProfileHealth(ok: false, failures: 10);
+    expect(http.deadAt(DateTime.now().add(vpsDeadAfter)), isFalse);
+    final longHttp = VpsProfileHealth(
+      ok: false,
+      failures: 10,
+      failingSince: DateTime(2020),
+    );
+    expect(longHttp.deadAt(DateTime(2026)), isFalse);
+  });
+
+  test(
+    'legacy records do not assert a classified historical failure streak',
+    () {
+      final h = VpsProfileHealth.fromJson({
+        'ok': false,
+        'unreachable': true,
+        'failures': 10,
+        'failingSince': DateTime(2020).millisecondsSinceEpoch,
+        'changed': true,
+      });
+      expect(h.failures, 0);
+      expect(h.failingSince, isNull);
+      expect(h.changeKnown, isFalse);
+      expect(h.nodesKnown, isFalse);
+      expect(h.deadAt(DateTime(2026)), isFalse);
+    },
+  );
+
+  testWidgets('missing digests are unknown rather than changed or unchanged', (
+    tester,
+  ) async {
+    final c = ProviderContainer();
+    addTearDown(c.dispose);
+    vpsReadSnapshot = (_) async => (nodes: null, digest: null);
+    final h = await c
+        .read(vpsProfileHealthProvider.notifier)
+        .succeeded(1, _snap(['A']));
+    expect(h.ok, isTrue);
+    expect(h.changeKnown, isFalse);
+    expect(h.changed, isFalse);
+    expect(h.nodesKnown, isFalse);
+    await tester.pumpWidget(
+      TestApp(
+        locale: const Locale('en'),
+        child: Builder(
+          builder: (context) =>
+              Text(vpsUpdateResultText(context, 'Example', h)),
+        ),
+      ),
+    );
+    expect(
+      find.text('"Example" updated; content changes could not be compared'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('nothing changed'), findsNothing);
+  });
+
+  testWidgets('readable provider-only bytes do not claim equal node lists', (
+    tester,
+  ) async {
+    final c = ProviderContainer();
+    addTearDown(c.dispose);
+    final before = vpsSnapshotOf(utf8.encode('proxy-providers: {}\nrules: []'));
+    vpsReadSnapshot = (_) async => vpsSnapshotOf(
+      utf8.encode('proxy-providers: {}\nrules: [MATCH,DIRECT]'),
+    );
+    final h = await c
+        .read(vpsProfileHealthProvider.notifier)
+        .succeeded(1, before);
+    expect(h.changeKnown, isTrue);
+    expect(h.changed, isTrue);
+    expect(h.nodesKnown, isFalse);
+    await tester.pumpWidget(
+      TestApp(
+        locale: const Locale('zh'),
+        child: Builder(
+          builder: (context) =>
+              Text(vpsUpdateResultText(context, 'Example', h)),
+        ),
+      ),
+    );
+    expect(find.text('「Example」已更新，节点变化未能核对'), findsOneWidget);
+    expect(find.textContaining('节点没有增减'), findsNothing);
+  });
+
+  test(
+    'known unchanged bytes preserve evidence and recent added tags',
+    () async {
+      final c = ProviderContainer();
+      addTearDown(c.dispose);
+      final after = _snap(['A', 'B']);
+      vpsReadSnapshot = (_) async => after;
+      final changed = await c
+          .read(vpsProfileHealthProvider.notifier)
+          .succeeded(1, _snap(['A']));
+      expect(changed.nodesKnown, isTrue);
+      final same = await c
+          .read(vpsProfileHealthProvider.notifier)
+          .succeeded(1, after);
+      expect(same.changeKnown, isTrue);
+      expect(same.changed, isFalse);
+      expect(same.isNew('B', DateTime.now()), isTrue);
+      expect(VpsProfileHealth.fromJson(same.toJson()).changeKnown, isTrue);
+    },
+  );
 
   test('round-trips through its saved form', () {
     final h = VpsProfileHealth(

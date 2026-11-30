@@ -55,22 +55,31 @@ final vpsStaleRefreshProvider = Provider.autoDispose<void>((ref) {
   _triedAt[profile.id] = now;
   final action = ref.read(profilesActionProvider.notifier);
   final health = ref.read(vpsProfileHealthProvider.notifier);
+  final before = health.of(profile.id);
   unawaited(() async {
     try {
       await action.updateProfile(profile);
     } catch (_) {
       return;
     }
+    if (!ref.mounted) return;
+    final current = ref.read(currentProfileProvider);
+    if (current?.id != profile.id || current?.url != profile.url) return;
     final h = health.of(profile.id);
-    if (h == null || !h.ok || !h.changed) return;
+    if (h == null ||
+        identical(h, before) ||
+        !h.ok ||
+        !h.changeKnown ||
+        !h.changed) {
+      return;
+    }
     final context = globalState.navigatorKey.currentContext;
     if (context == null || !context.mounted) return;
     dialogs.showBanner(
       tr(
         context,
-        '线路没有响应，订阅里的线路地址已变更，已自动更新',
-        'The line stopped answering; its address had changed in the '
-            'subscription, which was updated by itself',
+        '线路没有响应；订阅内容已更新，请重试连接',
+        'The line stopped answering. The subscription content was updated; retry the connection.',
       ),
     );
   }());
