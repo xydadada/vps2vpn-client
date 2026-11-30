@@ -1150,5 +1150,8 @@
   "subscriptionAnnounce": "服务商通知",
   "subscriptionWebPage": "我的页面",
   "subscriptionSupport": "联系客服",
-  "subscriptionLinkOpenFailed": "无法打开该链接"
+  "subscriptionLinkOpenFailed": "无法打开该链接",
+  "restoreStopFailed": "连接未能停止，尚未写入备份数据。请先断开连接，再重试。",
+  "restoreApplyFailed": "数据已恢复，但连接配置未能生效。请重新连接以重试。",
+  "restoreRollbackFailed": "恢复失败，部分文件未能还原。恢复材料保留在 {path}。重试前请保留此文件夹。"
 }

@@ -1,4 +1,4 @@
-// Applies the reviewed controller fix to the pinned Core dependency.
+// Applies reviewed fixes to the pinned Core dependency.
 package main
 
 import (
@@ -31,11 +31,20 @@ var controllerPatch = patchSpec{
 	after:    "edae0d6beff38ebf3df994da317a4fac7d6944c1",
 }
 
+var websocketPatch = patchSpec{
+	revision: "5b453f80dbcee6b3ecfb0415bcace24a48c88707",
+	diff:     "75dea9aeabf4d1ac2998046789adab9d506b27d5",
+	before:   "0e4d38ec9313c525570fb18c6f1ffef3d265507c",
+	after:    "8139fbe3acf62425839126b71c33ce81b58013de",
+}
+
 const coreSubmodule = "core/Clash.Meta"
 const controllerSource = "hub/route/server.go"
 const controllerDiff = "tool/patches/clash-meta-controller-lifecycle.patch"
 const fallbackSource = "adapter/outboundgroup/fallback.go"
 const fallbackDiff = "tool/patches/clash-meta-fallback-concurrency.patch"
+const websocketSource = "transport/vmess/websocket.go"
+const websocketDiff = "tool/patches/clash-meta-websocket-control-bounds.patch"
 
 func gitOutput(directory string, args ...string) (string, error) {
 	command := exec.Command("git", args...)
@@ -127,6 +136,9 @@ func main() {
 		err = applyControllerPatch(root, controllerPatch)
 		if err == nil {
 			err = applyVerifiedCorePatch(root, fallbackPatch, fallbackSource, fallbackDiff)
+		}
+		if err == nil {
+			err = applyVerifiedCorePatch(root, websocketPatch, websocketSource, websocketDiff)
 		}
 	}
 	if err != nil {

@@ -5,13 +5,14 @@ on:
     branches: ['**']   # tags point at commits their branch already verified
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 # A newer push to the same branch or PR cancels the older run.
 concurrency:
-  group: verify-${{ github.ref }}
+  group: verify-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'source' }}
   cancel-in-progress: true
 
 # Runner slots are shared by every branch of both repositories, and a run spends far longer waiting for one

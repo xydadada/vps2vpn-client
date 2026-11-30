@@ -29,7 +29,7 @@ extension CacheManagerExt on CacheManager {
       }
     } on Object catch (e) {
       cacheLogger.log(
-        'CacheManager: Failed to load cached file for $url with error:\n$e',
+        'CacheManager: Failed to load cached file (${e.runtimeType})',
         CacheManagerLogLevel.debug,
       );
     }
@@ -39,7 +39,7 @@ extension CacheManagerExt on CacheManager {
         streamController.add(res);
       } on Object catch (e) {
         cacheLogger.log(
-          'CacheManager: Failed to download file from $url with error:\n$e',
+          'CacheManager: Failed to download file (${e.runtimeType})',
           CacheManagerLogLevel.debug,
         );
       }

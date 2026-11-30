@@ -362,6 +362,9 @@ void main() {
 
   group('applyRestore writes the settings providers', () {
     test('restores every settings provider the config carries', () async {
+      await testDatabase.profilesDao.putAll([
+        _profile(42, 'Saved').toCompanion(),
+      ]);
       final source = buildContainer();
       source
           .read(appSettingProvider.notifier)

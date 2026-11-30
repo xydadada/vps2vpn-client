@@ -880,12 +880,13 @@ where
 {
     ensure_core_sha256_configured()?;
 
-    let (_, server) = warp::serve(routes())
-        .try_bind_with_graceful_shutdown(([127, 0, 0, 1], LISTEN_PORT), shutdown)
-        .map_err(|error| anyhow::anyhow!("bind helper server: {error}"))?;
+    let incoming =
+        warp::hyper::server::conn::AddrIncoming::bind(&([127, 0, 0, 1], LISTEN_PORT).into())
+            .map_err(|error| anyhow::anyhow!("bind helper server: {error}"))?;
     on_started()?;
-    server.await;
+    let served = super::http::serve_http1(incoming, shutdown).await;
     release_managed_core_on_shutdown();
+    served.map_err(|error| anyhow::anyhow!("serve helper HTTP/1.1: {error}"))?;
 
     Ok(())
 }
