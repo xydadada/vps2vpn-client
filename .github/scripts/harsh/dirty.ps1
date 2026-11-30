@@ -158,10 +158,11 @@ try {
   Check $ours 'tun: our adapter is up next to the other TUN'
   $core = Get-Process vps2vpnCore -ErrorAction SilentlyContinue | Select-Object -First 1
   $cpu0 = if ($core) { $core.TotalProcessorTime.TotalSeconds } else { 0 }
-  # #84: both TUNs up, a request with no proxy must get its answer. The 000
-  # seen before came from the first seconds after our adapter is up, the
-  # same window Test-NoProxy waits out with one TUN; once past it every layer
-  # answered 204 with the other TUN still up (dual-tun.txt records each one).
+  # #84: both TUNs up, a request with no proxy must get its answer. For the
+  # first 10-30 s it does not: Windows asks the other TUN's DNS server first,
+  # which our strict-route blocks, and waits it out before asking ours. Routes
+  # and both proxies answer at once (dual-tun.txt records each layer). With
+  # one TUN the first request answers at once.
   $before = Get-UpstreamCount
   $clock = [Diagnostics.Stopwatch]::StartNew()
   $tries = @()
@@ -176,28 +177,6 @@ try {
   Check ($code -eq '204') "tun next to the other TUN: curl with no proxy answers 204 (got $code)"
   Check (Wait-Until 5 { (Get-UpstreamCount) -gt $before }) 'tun next to the other TUN: vps2vpn carried the request'
   Show-DualTun $before | Tee-Object (Join-Path $Out 'dual-tun.txt')
-  # EXPERIMENT (#84, not for merge): how long until the first answer after a
-  # restart, with and without our adapter's interface metric forced to 1.
-  foreach ($variant in 'plain', 'metric1', 'plain', 'metric1') { try {
-    Stop-App
-    Wait-Until 30 { -not (Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -match 'vps2vpn' }) } | Out-Null
-    Clear-DnsClientCache
-    Start-Process $script:exe | Out-Null
-    $a = Wait-Until 120 { Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -match 'Wintun|Meta|vps2vpn' -and $_.Name -ne 'other-tun' } }
-    $a = @($a) | Select-Object -First 1
-    if ($variant -eq 'metric1' -and $a) {
-      try { Set-NetIPInterface -InterfaceIndex ([int]$a.ifIndex) -AddressFamily IPv4 -InterfaceMetric 1 -ErrorAction Stop; "EXPERIMENT set metric on if=$($a.ifIndex)" }
-      catch { "EXPERIMENT Set-NetIPInterface failed: $_"; & netsh interface ipv4 set interface ([int]$a.ifIndex) metric=1 }
-    }
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    do {
-      $r = & curl.exe -s -o NUL -w '%{http_code} dns=%{time_namelookup} %{errormsg}' --max-time 10 --noproxy '*' $script:probeUrl
-      "EXPERIMENT $variant at $([math]::Round($clock.Elapsed.TotalSeconds,1))s: $r"
-      if (-not $r.StartsWith('204')) { Start-Sleep 1 }
-    } while (-not $r.StartsWith('204') -and $clock.Elapsed.TotalSeconds -lt 60)
-    Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object ServerAddresses | ForEach-Object { "EXPERIMENT $variant dns $($_.InterfaceAlias) if=$($_.InterfaceIndex) $($_.ServerAddresses -join ',')" }
-    & netsh interface ipv4 show interfaces | ForEach-Object { "EXPERIMENT $variant netsh $_" }
-  } catch { "EXPERIMENT $variant threw: $_" } }
   Start-Sleep 20
   if ($core) { $core.Refresh(); $busy = $core.TotalProcessorTime.TotalSeconds - $cpu0; Check ($busy -lt 15) "tun next to the other TUN: the Core is not spinning ($([math]::Round($busy, 1)) s of CPU in about 25 s)" }
   Test-AppAlive 'tun next to the other TUN'
