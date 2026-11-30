@@ -1,6 +1,5 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'l10n.dart';
 
 // ignore_for_file: type=lint
@@ -723,6 +722,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get loopback => 'UWP loopback exemption';
+
+  @override
+  String get loopbackDesc =>
+      'Checked Store (UWP) apps may reach the local proxy. Each change asks for administrator rights and goes through Windows\' own CheckNetIsolation.';
+
+  @override
+  String get loopbackNoApps => 'No Store apps found';
 
   @override
   String get providers => 'External resources';
@@ -3186,7 +3192,8 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           '$label SUB-RULE rules were dropped, since custom profiles do not support sub-rules',
-      one: '1 SUB-RULE rule was dropped, since custom profiles do not support sub-rules',
+      one:
+          '1 SUB-RULE rule was dropped, since custom profiles do not support sub-rules',
     );
     return '$_temp0';
   }

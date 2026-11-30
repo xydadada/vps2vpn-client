@@ -88,8 +88,6 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/legal/NOTICE.txt"
   "${CMAKE_CURRENT_SOURCE_DIR}/legal/OFL.txt"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/legal"
   COMPONENT Runtime)
-install(FILES "EnableLoopback.exe" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
-  COMPONENT Runtime)
 
 # Ship the MSVC runtime next to the executable. Neither the installer nor the
 # portable archive can assume a machine already carries VCRedist, and without
