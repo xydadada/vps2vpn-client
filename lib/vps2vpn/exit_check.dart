@@ -89,6 +89,14 @@ Future<OutboundIpResult?> vpsAskCore(
 bool vpsWatchRoute(Ref ref) {
   ref.watch(currentProfileProvider.select((p) => p?.id));
   ref.watch(selectedMapProvider);
+  // The Core's own route counters too: a fallback switch, a re-applied
+  // config or a new network moves the exit without any pick changing here,
+  // and an answer from before that must not sit beside one from after (#196).
+  ref.watch(
+    routeTrackerProvider.select(
+      (s) => (s.coreEpoch, s.routeVersion, s.hostEpoch),
+    ),
+  );
   return ref.watch(isStartProvider);
 }
 

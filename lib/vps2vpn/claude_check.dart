@@ -114,7 +114,8 @@ List<VpsFinding> vpsClaudeFindings(
         if (t != null) t.ip,
     ];
     final split = seen.any((ip) => !vpsSameIp(ip, seen.first));
-    final missing = traces.values.any((t) => t == null);
+    // An empty map or a host left out is missing too, never "one exit".
+    final missing = vpsClaudeHosts.any((host) => traces[host] == null);
     final apart =
         !split &&
         general != null &&
