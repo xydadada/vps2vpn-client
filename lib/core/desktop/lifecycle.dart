@@ -332,7 +332,7 @@ final class DesktopCoreLifecycle implements DesktopCoreLifecycleController {
       } catch (error) {
         commonPrint.log(
           'IPC reset before stopping Core ${lease.pid} failed: '
-          '${compactError(error)}',
+          '${error.runtimeType}',
           logLevel: LogLevel.warning,
         );
       }
@@ -480,7 +480,7 @@ final class DesktopCoreLifecycle implements DesktopCoreLifecycleController {
       } catch (error) {
         // The lease stays the leftover Core and the next intent retries it.
         commonPrint.log(
-          'Leftover Core ${lease.pid} not released: ${compactError(error)}',
+          'Leftover Core ${lease.pid} not released: ${error.runtimeType}',
           logLevel: LogLevel.warning,
         );
       }

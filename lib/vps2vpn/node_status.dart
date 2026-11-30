@@ -1,6 +1,9 @@
 // vps2vpn: our panel's word on its servers, down for maintenance or crowded.
 
 import 'package:collection/collection.dart';
+import 'package:fl_clash/models/profile.dart';
+import 'package:fl_clash/providers/config.dart';
+import 'package:fl_clash/providers/database.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 enum VpsNodeState { ok, maintenance, congested }
@@ -69,17 +72,43 @@ Map<String, VpsNodeStatus> vpsNodeStatusByName(List<VpsNodeStatus> nodes) => {
       for (final name in node.names) name: node,
 };
 
+class _NodeStatusOwner extends Notifier<Object> {
+  @override
+  Object build() {
+    ref.listen(currentProfileIdProvider, (_, _) => state = Object());
+    ref.listen(profilesProvider, (before, after) {
+      final id = ref.read(currentProfileIdProvider);
+      final was = before?.getProfile(id);
+      final now = after.getProfile(id);
+      if (was?.type != now?.type ||
+          was?.url != now?.url ||
+          was?.ageSecretKey != now?.ageSecretKey) {
+        state = Object();
+      }
+    });
+    return Object();
+  }
+}
+
+final vpsNodeStatusOwnerProvider = NotifierProvider<_NodeStatusOwner, Object>(
+  _NodeStatusOwner.new,
+);
+
 /// The last word from the panel; it outlives a failed fetch, so a panel
 /// that is briefly out of reach does not undo it.
 class VpsNodeStatusNotifier extends Notifier<List<VpsNodeStatus>> {
   @override
-  List<VpsNodeStatus> build() => const [];
+  List<VpsNodeStatus> build() {
+    ref.watch(vpsNodeStatusOwnerProvider);
+    return const [];
+  }
 
-  bool set(List<VpsNodeStatus> nodes) {
-    final kept = [
+  bool set(List<VpsNodeStatus> nodes, {required Object owner}) {
+    if (!identical(owner, ref.read(vpsNodeStatusOwnerProvider))) return false;
+    final kept = List<VpsNodeStatus>.unmodifiable([
       for (final node in nodes)
         if (node.state != VpsNodeState.ok) node,
-    ];
+    ]);
     if (const ListEquality<VpsNodeStatus>().equals(kept, state)) return false;
     state = kept;
     return true;
@@ -90,6 +119,13 @@ final vpsNodeStatusProvider =
     NotifierProvider<VpsNodeStatusNotifier, List<VpsNodeStatus>>(
       VpsNodeStatusNotifier.new,
     );
+
+final vpsNodeStatusIndexProvider = Provider<Map<String, VpsNodeStatus>>((ref) {
+  final nodes = ref.watch(vpsNodeStatusProvider);
+  return nodes.isEmpty
+      ? const {}
+      : Map.unmodifiable(vpsNodeStatusByName(nodes));
+});
 
 /// The line names the Core's smart and AI lines try last, and next to last.
 ({List<String> down, List<String> busy}) vpsLinesToAvoid(

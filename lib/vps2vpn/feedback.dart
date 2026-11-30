@@ -6,10 +6,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/models/models.dart' show Profile;
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/vps2vpn/diagnose.dart';
-import 'package:fl_clash/vps2vpn/home.dart' show mainGroup;
+import 'package:fl_clash/vps2vpn/feedback_unread.dart';
+import 'package:fl_clash/vps2vpn/home.dart' show vpsMainGroupProvider;
 import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
 import 'package:flutter/services.dart';
@@ -45,8 +47,8 @@ final _longToken = RegExp(
   r'(?<![\w+/=-])(?=[\w+/=-]*\d)(?=[\w+/=-]*[A-Za-z])[\w+/=-]{24,}',
 );
 
-/// Subscription tokens, passwords and keys (quoted or not), credentials in a
-/// link or an auth header, UUIDs, and the last half of every IP address; the panel masks again, but nothing leaves unmasked.
+/// Masks known credential forms. Arbitrary prose and private URLs can still
+/// contain sensitive data, so producers must omit it from diagnostic logs.
 String vpsMaskSecrets(String text) {
   var s = text.replaceAll(_subPath, '/s/***');
   s = s.replaceAllMapped(_userInfo, (m) => '${m[1]}***@');
@@ -133,7 +135,7 @@ String _clockOf(DateTime at) =>
 List<VpsFeedbackStep> vpsFeedbackSteps(WidgetRef ref) {
   final on = ref.read(isStartProvider) && !ref.read(suspendProvider);
   final steps = <VpsFeedbackStep>[(id: 'connected', ok: on, detail: '')];
-  final group = mainGroup(ref.read(currentGroupsStateProvider).value);
+  final group = ref.read(vpsMainGroupProvider);
   if (on && group != null) {
     final delay = ref.read(
       delayProvider(proxyName: group.name, testUrl: group.testUrl),
@@ -164,9 +166,14 @@ String vpsFeedbackLog(WidgetRef ref, {int lines = 200}) {
   final logs = ref.read(logsProvider).list;
   return [
     for (final log in logs.skip(logs.length > lines ? logs.length - lines : 0))
-      '${log.dateTime} [${log.logLevel.name}] ${log.payload}',
+      '${log.dateTime} [${log.logLevel.name}] ${_feedbackLogPayload(log.payload)}',
   ].join('\n');
 }
+
+String _feedbackLogPayload(String payload) =>
+    payload.startsWith('[APP] Wi-fi SSID:')
+    ? '[APP] Wi-Fi name omitted from legacy log'
+    : payload;
 
 /// The note as text, for another provider's support or for an issue.
 String vpsFeedbackText(Map<String, Object?> body) {
@@ -325,13 +332,23 @@ VpsFeedbackPost _postFor(Ref ref) => (base, body) async {
   );
 };
 
-int? _toldUnread;
+final _unreadNotices = VpsFeedbackUnread(
+  load: preferences.getVpsFeedback,
+  save: preferences.setVpsFeedback,
+);
 
 /// Once the panel answers, what waits goes out; a new reply is told once.
 final vpsFeedbackSyncProvider = Provider.autoDispose<void>((ref) {
   if (Platform.environment.containsKey('FLUTTER_TEST')) return;
-  final member = ref.watch(vpsMemberProvider).value?.member;
-  if (member == null || !member.feedback) return;
+  vpsSynchronizeFeedback(ref);
+});
+
+void vpsSynchronizeFeedback(Ref ref, {VpsFeedbackUnread? notices}) {
+  final profile = ref.watch(currentProfileProvider);
+  final result = ref.watch(vpsMemberProvider);
+  if (result.isLoading || result.hasError) return;
+  final member = result.value?.member;
+  if (profile == null || member == null || !member.feedback) return;
   unawaited(
     ref.read(vpsFeedbackOutboxProvider.notifier).flush((draft, answer) {
       final context = globalState.navigatorKey.currentContext;
@@ -353,26 +370,36 @@ final vpsFeedbackSyncProvider = Provider.autoDispose<void>((ref) {
       );
     }),
   );
-  final unread = member.feedbackUnread;
-  unawaited(() async {
-    _toldUnread ??=
-        int.tryParse(await preferences.getVpsFeedback('ToldUnread') ?? '') ?? 0;
-    if (unread == _toldUnread) return;
-    final more = unread > _toldUnread!;
-    _toldUnread = unread;
-    await preferences.setVpsFeedback('ToldUnread', '$unread');
-    if (!more) return;
-    final context = globalState.navigatorKey.currentContext;
-    if (context == null || !context.mounted) return;
-    dialogs.showBanner(
-      tr(
-        context,
-        '管理员回复了你的反馈，请到「设置」→「反馈问题」查看',
-        'The admin replied to your feedback; see Settings > Feedback',
-      ),
-    );
-  }());
-});
+  unawaited(
+    (notices ?? _unreadNotices)
+        .observe(
+          key: vpsFeedbackUnreadKey(profile.id, profile.url),
+          unread: member.feedbackUnread,
+          isCurrent: () =>
+              ref.mounted &&
+              ref.read(currentProfileProvider)?.id == profile.id &&
+              ref.read(currentProfileProvider)?.url == profile.url &&
+              !ref.read(vpsMemberProvider).isLoading &&
+              !ref.read(vpsMemberProvider).hasError &&
+              identical(ref.read(vpsMemberProvider).value?.member, member),
+          show: () {
+            final context = globalState.navigatorKey.currentContext;
+            if (context == null || !context.mounted) return false;
+            dialogs.showBanner(
+              tr(
+                context,
+                '管理员回复了你的反馈，请到「设置」→「反馈问题」查看',
+                'The admin replied to your feedback; see Settings > Feedback',
+              ),
+            );
+            return true;
+          },
+        )
+        .catchError((Object _) {
+          commonPrint.log('Could not persist the feedback notice count');
+        }),
+  );
+}
 
 String _why(BuildContext context, VpsFeedbackAnswer answer) =>
     switch (answer.outcome) {
@@ -415,12 +442,50 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
   var _off = false;
   String? _error;
   Future<List<VpsFeedbackItem>?>? _replies;
+  late final Profile? _profile;
+  late final List<VpsFeedbackStep> _steps;
+  late final String _log;
+  bool _invalidated = false;
+  Object? _source;
 
-  Uri? get _base => vpsApiBase(ref.read(currentProfileProvider)?.url ?? '');
+  Uri? get _base => vpsApiBase(_profile?.url ?? '');
+
+  bool get _isCurrent {
+    if (!mounted || _invalidated) return false;
+    final current = ref.read(currentProfileProvider);
+    return _profile != null &&
+        current?.id == _profile.id &&
+        current?.url == _profile.url &&
+        identical(
+          ref.read(profilesProvider.notifier).sourceIdentity(_profile.id),
+          _source,
+        );
+  }
 
   @override
   void initState() {
     super.initState();
+    _profile = ref.read(currentProfileProvider);
+    if (_profile case final profile?) {
+      _source = ref.read(profilesProvider.notifier).sourceIdentity(profile.id);
+    }
+    // The selected ID changes synchronously, including A -> B -> A before
+    // derived Profile listeners rebuild. Once stale, this draft stays local.
+    ref.listenManual(currentProfileIdProvider, (old, next) {
+      if (next != _profile?.id && mounted) {
+        setState(() => _invalidated = true);
+      }
+    });
+    ref.listenManual(currentProfileProvider.select((p) => (p?.id, p?.url)), (
+      old,
+      next,
+    ) {
+      if (next.$1 != _profile?.id || next.$2 != _profile?.url) {
+        if (mounted) setState(() => _invalidated = true);
+      }
+    });
+    _steps = vpsFeedbackSteps(ref);
+    _log = vpsFeedbackLog(ref);
     _off = !vpsFeedbackOpen(ref);
     final base = _base;
     if (!_off && base != null) {
@@ -428,7 +493,7 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
         final items = await ref
             .read(vpsFeedbackOutboxProvider.notifier)
             .replies(base);
-        if (mounted && items != null) ref.invalidate(vpsMemberProvider);
+        if (_isCurrent && items != null) ref.invalidate(vpsMemberProvider);
         return items;
       }();
     }
@@ -443,18 +508,16 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
   Map<String, Object?> _body() => vpsFeedbackBody(
     text: _text.text,
     client: vpsFeedbackClient(),
-    steps: _withSteps ? vpsFeedbackSteps(ref) : const [],
-    log: _withLog ? vpsFeedbackLog(ref) : '',
+    steps: _withSteps ? _steps : const [],
+    log: _withLog ? _log : '',
   );
 
   bool get _empty =>
-      _text.text.trim().isEmpty &&
-      !_withSteps &&
-      (!_withLog || ref.read(logsProvider).list.isEmpty);
+      _text.text.trim().isEmpty && !_withSteps && (!_withLog || _log.isEmpty);
 
   Future<void> _send() async {
     final base = _base;
-    if (base == null || _sending) return;
+    if (base == null || _sending || !_isCurrent || _off) return;
     setState(() {
       _sending = true;
       _error = null;
@@ -464,6 +527,7 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
         .send(base, _body());
     if (!mounted) return;
     setState(() => _sending = false);
+    if (!_isCurrent) return;
     switch (answer.outcome) {
       case VpsFeedbackOutcome.sent:
         Navigator.of(context).pop();
@@ -560,6 +624,8 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(currentProfileProvider.select((p) => (p?.id, p?.url)));
+    final current = _isCurrent;
     final p = VpsPalette.of(context);
     return AlertDialog(
       title: tr(context, '反馈问题', 'Feedback'),
@@ -568,7 +634,7 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: Text(tr(context, '关闭', 'Close')),
         ),
-        if (_off) ...[
+        if (_off || !current) ...[
           TextButton(
             onPressed: () => unawaited(
               launchUrl(vpsIssuesPage, mode: LaunchMode.externalApplication),
@@ -597,7 +663,15 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                _off
+                !current
+                    ? tr(
+                        context,
+                        '订阅已变更，发送已暂停。文字和打开时的诊断信息仍保留，可复制后关闭。',
+                        'The subscription changed; sending is paused. Your '
+                            'note and the details captured when this dialog '
+                            'opened are kept. Copy them before closing.',
+                      )
+                    : _off
                     ? tr(
                         context,
                         '这个订阅的服务器不收反馈。复制诊断信息（已打码）发给你的服务提供者；只有客户端本身的 bug 才到 GitHub 提。',
@@ -670,7 +744,7 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
                     ),
                   ),
                 ),
-              if (_replies != null)
+              if (current && _replies != null)
                 FutureBuilder<List<VpsFeedbackItem>?>(
                   future: _replies,
                   builder: (context, snap) {

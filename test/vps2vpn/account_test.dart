@@ -109,7 +109,9 @@ void main() {
     expect(find.text('12 days left'), findsOneWidget);
   });
 
-  testWidgets("the panel's own day wins over the timestamp", (tester) async {
+  testWidgets("the panel's calendar date labels a future expiry", (
+    tester,
+  ) async {
     final now = DateTime.now();
     final day = DateTime(now.year, now.month, now.day + 12);
     await _pump(
@@ -119,7 +121,7 @@ void main() {
         member: VpsMember(
           name: 'Ann',
           enabled: true,
-          expireAt: now.add(const Duration(days: 30)),
+          expireAt: DateTime(day.year, day.month, day.day, 23, 59, 59),
           expireDay: VpsDay(day),
           nextResetDay: VpsDay(DateTime(day.year, day.month, day.day - 2)),
         ),
@@ -131,7 +133,7 @@ void main() {
       return d.year == now.year ? text : '$text, ${d.year}';
     }
 
-    expect(find.text('12 days left · until ${iso(day)}'), findsOneWidget);
+    expect(find.text('Expires on ${iso(day)} (panel date)'), findsOneWidget);
     expect(
       find.text(
         'Data resets on ${iso(DateTime(day.year, day.month, day.day - 2))}',
@@ -330,6 +332,30 @@ void main() {
     );
     expect(find.text('Version 1.1.0 is available'), findsNothing);
     expect(find.text('Version and updates'), findsOneWidget);
+  });
+
+  testWidgets('the settings mirror uses its actual platform version', (
+    tester,
+  ) async {
+    final platform = Platform.operatingSystem;
+    final release = VpsClientRelease.fromJson({
+      'version': '1.0.9',
+      'url': 'https://example.com/download',
+      'notes': 'Global release notes',
+      'files': {
+        platform: 'https://example.com/vps2vpn-1.0.8-$platform-amd64.zip',
+      },
+      'versions': {platform: '1.0.8'},
+    })!;
+    final member = VpsMemberResult(
+      member: VpsMember(name: 'Example', enabled: true, client: release),
+    );
+    await _pump(tester, const VpsUpdateCard(currentVersion: '1.0.7'), member);
+    expect(find.text('Version 1.0.8 is available'), findsOneWidget);
+    expect(find.textContaining('1.0.9'), findsNothing);
+    expect(find.text('Global release notes'), findsNothing);
+    await _pump(tester, const VpsUpdateCard(currentVersion: '1.0.8'), member);
+    expect(find.text('Version 1.0.8 is available'), findsNothing);
   });
 
   testWidgets('a release page opens in the browser; another platform is hidden', (

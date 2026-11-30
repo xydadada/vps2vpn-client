@@ -33,7 +33,6 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
   late final TextEditingController _ageSecretKeyController;
   late final TextEditingController _autoUpdateDurationController;
   late bool _autoUpdate;
-  Uint8List? _editedData;
   bool _attempted = false;
   final _fileInfoNotifier = ValueNotifier<FileInfo?>(null);
   late SetupAction _setupAction;
@@ -192,12 +191,16 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
   }
 
   Future<void> _handleSaveEdit(BuildContext context, Uint8List data) async {
-    final issue = await globalState.safeRun(
-      () => ref
-          .read(profilesActionProvider.notifier)
-          .validateConfigWithData(data),
+    final validation = await globalState.safeRun(
+      () async => (
+        issue: await ref
+            .read(profilesActionProvider.notifier)
+            .validateConfigWithData(data),
+      ),
       silence: false,
     );
+    if (validation == null) return;
+    final issue = validation.issue;
     if (issue != null) {
       unawaited(
         dialogs.showAlert(
@@ -216,11 +219,11 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
     final title = widget.profile.label.takeFirstValid([
       widget.profile.id.toString(),
     ]);
-    final editedData = _editedData;
+    final fileData = _fileData;
     final editorPage = EditorPage(
       title: title,
-      load: () async => editedData != null
-          ? CodeForgeDocument.fromUtf8(editedData)
+      load: () async => fileData != null
+          ? CodeForgeDocument.fromUtf8(fileData)
           : openEditorFile(
               await appPath.getProfilePath(widget.profile.id.toString()),
             ),
@@ -249,7 +252,6 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
     if (data == null || !mounted) {
       return;
     }
-    _editedData = data;
     setState(() {
       _fileData = data;
     });
@@ -410,10 +412,14 @@ Future<void> renameProfile(
       validator: (value) => validateProfileName(appLocalizations, value),
     ),
   );
-  if (label == null || label == profile.label) {
+  if (label == null || label == profile.label || !context.mounted) {
     return;
   }
-  profilesAction.putProfile(profile.copyWith(label: label));
+  final current = ref.read(profilesProvider).getProfile(profile.id);
+  if (current == null) {
+    return;
+  }
+  profilesAction.putProfile(current.copyWith(label: label));
 }
 
 class _ProfileNameField extends StatelessWidget {

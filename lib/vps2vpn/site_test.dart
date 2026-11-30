@@ -5,7 +5,7 @@ import 'package:fl_clash/common/preferences.dart';
 import 'package:fl_clash/common/system.dart' show system;
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
-import 'package:fl_clash/vps2vpn/home.dart' show mainGroup;
+import 'package:fl_clash/vps2vpn/home.dart' show vpsMainGroupProvider;
 import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -97,7 +97,7 @@ class _VpsSiteTestCardState extends ConsumerState<VpsSiteTestCard> {
   /// The selection of the main group, so the sites are timed through the
   /// node the user is on.
   Proxy? _through() {
-    final group = mainGroup(ref.read(currentGroupsStateProvider).value);
+    final group = ref.read(vpsMainGroupProvider);
     if (group == null) return null;
     final name = ref.read(selectedProxyNameProvider(group.name)) ?? group.now;
     return group.all.where((p) => p.name == name).firstOrNull ??
@@ -126,7 +126,7 @@ class _VpsSiteTestCardState extends ConsumerState<VpsSiteTestCard> {
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
     final on = ref.watch(isStartProvider);
-    final group = mainGroup(ref.watch(currentGroupsStateProvider).value);
+    final group = ref.watch(vpsMainGroupProvider);
     final selected = group == null
         ? null
         : ref.watch(selectedProxyNameProvider(group.name)) ?? group.now;
@@ -223,11 +223,12 @@ class _SiteRow extends StatefulWidget {
 
 class _SiteRowState extends State<_SiteRow> {
   var _hover = false;
+  var _focused = false;
 
   @override
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
-    final shown = _hover || !system.isDesktop;
+    final shown = _hover || _focused || !system.isDesktop;
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
@@ -243,8 +244,9 @@ class _SiteRowState extends State<_SiteRow> {
                 style: vpsText(p, size: 14, weight: FontWeight.w500),
               ),
             ),
-            ExcludeFocus(
-              excluding: !shown,
+            Focus(
+              canRequestFocus: false,
+              onFocusChange: (value) => setState(() => _focused = value),
               child: IgnorePointer(
                 ignoring: !shown,
                 child: AnimatedOpacity(
@@ -252,7 +254,11 @@ class _SiteRowState extends State<_SiteRow> {
                   duration: VpsMotion.fast,
                   child: VpsPressable(
                     onTap: widget.onRemove,
-                    semanticLabel: tr(context, '移除', 'Remove'),
+                    semanticLabel: tr(
+                      context,
+                      '移除 ${widget.name}',
+                      'Remove ${widget.name}',
+                    ),
                     child: SizedBox(
                       width: 28,
                       height: 28,

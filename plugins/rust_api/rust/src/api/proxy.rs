@@ -9,3 +9,11 @@ pub fn start_system_proxy(
 pub fn stop_system_proxy() -> bool {
     crate::proxy::stop()
 }
+
+pub fn read_system_proxy_ownership() -> Option<crate::proxy::wininet_state::OwnershipSnapshot> {
+    crate::proxy::ownership()
+}
+
+pub fn refresh_system_proxy(expected_generation: u64) -> bool {
+    crate::proxy::refresh(expected_generation)
+}

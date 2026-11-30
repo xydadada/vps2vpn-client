@@ -141,10 +141,8 @@ class _VpsTakeoverNoticeState extends ConsumerState<VpsTakeoverNotice> {
         final en = <String>[];
         var warn = false;
         if (r.closed.isNotEmpty) {
-          zh.add('已为你退出 ${r.closed.join('、')}，网络已由 vps2vpn 接管');
-          en.add(
-            '${r.closed.join(', ')} closed. vps2vpn now runs your network',
-          );
+          zh.add('已退出 ${r.closed.join('、')}');
+          en.add('Closed ${r.closed.join(', ')}');
         }
         if (r.stillRunning.isNotEmpty) {
           warn = true;

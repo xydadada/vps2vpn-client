@@ -284,7 +284,9 @@ Future<void> precacheTargetIcons(Iterable<String> srcs) async {
             }
           }
         } catch (error) {
-          commonPrint.log('Failed to precache icon $src: $error');
+          commonPrint.log(
+            'Failed to precache icon (${diagnosticError(error)})',
+          );
         }
       });
   await Future.wait(pending);
@@ -340,7 +342,7 @@ class _ImageCacheWidgetState extends State<ImageCacheWidget> {
         }
       },
       onError: (Object error) {
-        commonPrint.log('Failed to read icon $src: $error');
+        commonPrint.log('Failed to read icon (${diagnosticError(error)})');
       },
       onDone: () {
         if (mounted && _bytesNotifier.value == null) {

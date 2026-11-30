@@ -17,7 +17,7 @@ import 'package:fl_clash/vps2vpn/exit_check.dart';
 import 'package:fl_clash/vps2vpn/home.dart' show countryName;
 import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/shell.dart';
-import 'package:fl_clash/vps2vpn/takeover.dart' show vpsSystemTool;
+import 'package:fl_clash/vps2vpn/terminal_proxy.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -63,48 +63,6 @@ IpInfo? vpsClaudeExit(IpInfo? exit, Map<String, IpInfo?>? traces) {
   return seen.first;
 }
 
-const _proxyKeys = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY'];
-
-String? vpsProxyFromRegistry(String output) {
-  for (final key in _proxyKeys) {
-    final m = RegExp(
-      '^\\s*$key\\s+REG_\\w+\\s+(.*)\$',
-      multiLine: true,
-      caseSensitive: false,
-    ).firstMatch(output);
-    final value = m?[1]?.trim();
-    if (value != null && value.isNotEmpty) return value;
-  }
-  return null;
-}
-
-/// Read afresh on Windows: this process kept the variables it started with.
-Future<String?> _terminalProxy() async {
-  if (Platform.isWindows) {
-    try {
-      final r = await Process.run(vpsSystemTool('reg'), [
-        'query',
-        r'HKCU\Environment',
-      ]);
-      if (r.exitCode == 0) return vpsProxyFromRegistry('${r.stdout}');
-    } catch (_) {}
-  }
-  final env = Platform.environment;
-  for (final key in _proxyKeys) {
-    final value = env[key] ?? env[key.toLowerCase()];
-    if (value != null && value.isNotEmpty) return value;
-  }
-  return null;
-}
-
-bool vpsPointsHere(String proxy, int port) {
-  final uri = Uri.tryParse(proxy.contains('://') ? proxy : 'http://$proxy');
-  return uri != null &&
-      uri.hasPort &&
-      uri.port == port &&
-      const ['127.0.0.1', 'localhost', '::1'].contains(uri.host.toLowerCase());
-}
-
 /// The rows only this page has: Claude itself, where it is reached from,
 /// and the terminal proxy Claude Code uses.
 List<VpsFinding> vpsClaudeFindings(
@@ -113,7 +71,7 @@ List<VpsFinding> vpsClaudeFindings(
   required IpInfo? exit,
   required IpInfo? general,
   required Map<String, IpInfo?>? traces,
-  required String? terminalProxy,
+  required AsyncValue<VpsTerminalProxyEvidence> terminalProxy,
   required int port,
 }) {
   final rows = <VpsFinding>[];
@@ -188,28 +146,68 @@ List<VpsFinding> vpsClaudeFindings(
     );
   }
   if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
-    final proxy = terminalProxy;
-    final ours = proxy != null && vpsPointsHere(proxy, port);
+    final evidence = terminalProxy.isLoading ? null : terminalProxy.value;
+    VpsFinding row(String title, VpsProxyEnvironment? source) {
+      final kind = source?.assess(port);
+      final text = switch (kind) {
+        null =>
+          terminalProxy.isLoading
+              ? tr(context, '正在读取可见配置', 'Reading visible settings')
+              : tr(context, '无法读取', 'Could not read'),
+        VpsProxyEvidenceKind.absent => tr(
+          context,
+          '这里未设置代理变量',
+          'No proxy variables in this source',
+        ),
+        VpsProxyEvidenceKind.localAddress => tr(
+          context,
+          '地址和端口匹配；连接未验证',
+          'Address and port match; connection unverified',
+        ),
+        VpsProxyEvidenceKind.otherAddress => tr(
+          context,
+          '配置了其他地址或端口',
+          'Another address or port is configured',
+        ),
+        VpsProxyEvidenceKind.uncertain => tr(
+          context,
+          '配置需核对；协议、认证或绕过规则未验证',
+          'Check settings; protocol, authentication or bypass is unverified',
+        ),
+      };
+      return VpsFinding(
+        title,
+        text,
+        kind == VpsProxyEvidenceKind.otherAddress ||
+                kind == VpsProxyEvidenceKind.uncertain
+            ? VpsFindingLevel.warn
+            : VpsFindingLevel.none,
+      );
+    }
+
+    if (evidence?.registryAttempted == true || Platform.isWindows) {
+      rows.add(
+        row(
+          tr(context, 'Windows 用户默认代理变量', 'Windows user proxy defaults'),
+          evidence?.userDefaults,
+        ),
+      );
+    }
+    rows.add(
+      row(
+        tr(context, '本应用继承的代理变量', 'Proxy variables inherited by this app'),
+        evidence?.appEnvironment,
+      ),
+    );
     rows.add(
       VpsFinding(
-        tr(context, '终端代理（Claude Code）', 'Terminal proxy (Claude Code)'),
-        proxy == null
-            ? tr(context, '没有设置', 'Not set')
-            : ours
-            ? tr(context, '指向 vps2vpn', 'Points to vps2vpn')
-            : tr(context, '指向别处', 'Points elsewhere'),
-        proxy == null
-            ? VpsFindingLevel.none
-            : ours
-            ? VpsFindingLevel.good
-            : VpsFindingLevel.warn,
-        problem: proxy != null && !ours
-            ? tr(
-                context,
-                '终端代理没有指向 vps2vpn',
-                'the terminal proxy does not point to vps2vpn',
-              )
-            : null,
+        tr(context, '实际终端（Claude Code）', 'Actual terminal (Claude Code)'),
+        tr(
+          context,
+          '无法从这里确认；请在使用它的终端核对',
+          'Cannot confirm here; check in the terminal that runs it',
+        ),
+        VpsFindingLevel.none,
       ),
     );
   }
@@ -226,7 +224,6 @@ class VpsClaudePage extends ConsumerStatefulWidget {
 class _VpsClaudePageState extends ConsumerState<VpsClaudePage> {
   late final ServiceStatus _services;
   late final OutboundIpProbe _ip;
-  String? _terminal;
 
   @override
   void initState() {
@@ -234,7 +231,7 @@ class _VpsClaudePageState extends ConsumerState<VpsClaudePage> {
     _services = ref.read(serviceStatusProvider.notifier)
       ..watch(ServiceTarget.claude);
     _ip = ref.read(outboundIpProbeProvider.notifier)..watch(routedOutbound);
-    _readTerminal();
+    ref.invalidate(vpsTerminalProxyEvidenceProvider);
   }
 
   @override
@@ -244,17 +241,12 @@ class _VpsClaudePageState extends ConsumerState<VpsClaudePage> {
     super.dispose();
   }
 
-  Future<void> _readTerminal() async {
-    final proxy = await _terminalProxy();
-    if (mounted) setState(() => _terminal = proxy);
-  }
-
   void _recheck() {
     _ip.refresh([routedOutbound]);
     _services.refresh([ServiceTarget.claude]);
     ref.invalidate(vpsExitFactsProvider);
     ref.invalidate(vpsClaudeTraceProvider);
-    _readTerminal();
+    ref.invalidate(vpsTerminalProxyEvidenceProvider);
   }
 
   @override
@@ -308,14 +300,14 @@ class _VpsClaudePageState extends ConsumerState<VpsClaudePage> {
         exit: exit,
         general: general,
         traces: traces.value,
-        terminalProxy: _terminal,
+        terminalProxy: ref.watch(vpsTerminalProxyEvidenceProvider),
         port: port,
       ),
       ...vpsExitFindings(
         context,
         exit: exit,
         quality: quality,
-        facts: facts.value,
+        facts: facts.value ?? (facts.isLoading ? null : const VpsExitFacts()),
         offset: DateTime.now().timeZoneOffset,
         localeName: Platform.localeName,
       ),

@@ -1,6 +1,7 @@
 import 'package:fl_clash/core/event.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 
 class _RecordingListener with CoreEventListener {
@@ -29,6 +30,53 @@ class _RecordingListener with CoreEventListener {
 }
 
 void main() {
+  test('malformed event logs omit values from the rejected payload', () {
+    final logs = <String>[];
+    final previousDebugPrint = debugPrint;
+    debugPrint = (message, {wrapWidth}) => logs.add(message ?? '');
+    addTearDown(() => debugPrint = previousDebugPrint);
+
+    final events = coreEventsFromData([
+      {'type': 'REDACTED_PAYLOAD', 'data': 'REDACTED_DATA'},
+      {'type': 'loaded', 'data': 'provider-a'},
+    ]);
+
+    expect(events, hasLength(1));
+    expect(events.single.type, CoreEventType.loaded);
+    expect(logs.single, contains('Unable to parse Core event: ArgumentError'));
+    expect(logs.join(), isNot(contains('REDACTED')));
+  });
+
+  test(
+    'listener error logs omit details and remaining listeners run',
+    () async {
+      final logs = <String>[];
+      final previousDebugPrint = debugPrint;
+      debugPrint = (message, {wrapWidth}) => logs.add(message ?? '');
+      addTearDown(() => debugPrint = previousDebugPrint);
+      final first = _RecordingListener(
+        onLoadedCallback: () =>
+            throw const FormatException('REDACTED_MESSAGE', 'REDACTED_SOURCE'),
+      );
+      final second = _RecordingListener();
+      coreEventManager.addListener(first);
+      coreEventManager.addListener(second);
+      addTearDown(() {
+        coreEventManager.removeListener(first);
+        coreEventManager.removeListener(second);
+      });
+
+      coreEventManager.sendEvent(
+        const CoreEvent(type: CoreEventType.loaded, data: 'provider-a'),
+      );
+      await pumpEventQueue();
+
+      expect(second.loaded, ['provider-a']);
+      expect(logs.single, contains('loaded: FormatException'));
+      expect(logs.join(), isNot(contains('REDACTED')));
+    },
+  );
+
   test(
     'a listener may unregister itself while an event is dispatched',
     () async {

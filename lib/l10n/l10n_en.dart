@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'l10n.dart';
 
 // ignore_for_file: type=lint
@@ -147,7 +148,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get tun => 'TUN';
 
   @override
-  String get tunDesc => 'TUN works only in administrator mode.';
+  String get tunDesc =>
+      'TUN needs permission to manage network traffic. Follow the system authorization prompt when asked.';
 
   @override
   String get minimizeOnExit => 'Minimize on exit';
@@ -980,7 +982,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get disclaimerPrivacyContent =>
-      'The Software does not collect or upload your subscription URLs, node details, configuration content, visited websites, connection records, traffic content, or logs. This data stays on your device and the developers have no access to it.\n\nThe Software only reaches the network when you use a feature that needs it, such as fetching the subscription URL you provided when updating a profile, or contacting GitHub when checking for updates.\n\nThe Software includes no analytics or crash reporting service on any platform.';
+      'Settings, subscription URLs, configurations and logs are stored on this device. Features that communicate with other services send the data needed for those features; they are not all local-only.\n\nFor a recognized vps2vpn subscription, when the panel enables device management, connecting and periodic check-ins while connected send a persistent device ID, device name (normally the computer or phone hostname), platform and app version to that subscription\'s panel. Connected line health reporting sends the line name, availability and node host to that panel. The panel operator receives these data; it is not necessarily the application developer.\n\nSending feedback shares your message and the diagnostic steps or masked log excerpts you select with that subscription\'s panel. Queued feedback may be retried after connectivity returns. Review what you choose to send. A WebDAV backup that you start uploads an archive of settings, the database and included profile/script/provider/module files to the WebDAV server you configured; it can contain subscription URLs and credentials. Treat exported backups and shared subscription links as private.\n\nSubscription updates contact your configured subscription source. Update checks and downloads contact GitHub or the subscription panel\'s download service. Exit IP, service availability and website tests contact their corresponding external services. Network endpoints can observe the requests they receive. The app does not include a general analytics or crash reporting service; this does not remove the network interactions described above.';
 
   @override
   String get disclaimerLicenseTitle => 'Open-source license';
@@ -1938,7 +1940,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get coreBlockedBySmartAppControlTip =>
-      'Windows Smart App Control blocked vps2vpnCore.exe because it is not signed. Open Windows Security → App & browser control → Smart App Control settings, choose Off, then start vps2vpn again. Smart App Control cannot be turned back on without reinstalling Windows.';
+      'Windows Smart App Control blocked the unsigned vps2vpnCore.exe. You can review its settings in Windows Security → App & browser control → Smart App Control settings. Turning it off affects protection for the whole device; whether it can be turned back on without reinstalling Windows depends on your Windows version and settings.';
 
   @override
   String get hideFromList => 'Hide from list';
@@ -3184,8 +3186,7 @@ class AppLocalizationsEn extends AppLocalizations {
       locale: localeName,
       other:
           '$label SUB-RULE rules were dropped, since custom profiles do not support sub-rules',
-      one:
-          '1 SUB-RULE rule was dropped, since custom profiles do not support sub-rules',
+      one: '1 SUB-RULE rule was dropped, since custom profiles do not support sub-rules',
     );
     return '$_temp0';
   }
@@ -3410,7 +3411,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mitmAndroidRootDesc =>
-      'Without root, only apps that trust user certificates, mostly browsers, can be decrypted. With root, every app can.';
+      'Without root, decryption needs apps that trust user certificates. Root can add the CA to the system store, but apps with certificate pinning or their own trust store may still reject it.';
 
   @override
   String get mitmCertificateLinuxTip =>
@@ -3459,7 +3460,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mitmInstallSystemCaTip =>
-      'Root was found, so the certificate goes into the system\'s trusted certificates as a FlClash MITM CA module for Magisk, KernelSU or APatch. Every app on this device will then trust it, and anyone holding its private key could decrypt this device\'s HTTPS traffic. To undo it, regenerate the certificate or remove the module in the root manager and restart. If root is denied, it is installed as a user certificate instead.';
+      'Root was found, so the certificate goes into the system\'s trusted certificates as a FlClash MITM CA module for Magisk, KernelSU or APatch. Apps that use the system CA store can trust it, but certificate pinning or a separate trust store may still reject it. Anyone holding its private key could decrypt traffic that trusts this CA. To undo it, regenerate the certificate or remove the module in the root manager and restart. If root is denied, it is installed as a user certificate instead.';
 
   @override
   String get mitmInstallUserCaTip =>
@@ -3988,6 +3989,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get subscriptionTooLarge => 'The subscription is too large to load';
 
   @override
+  String get resourceTooLarge => 'The downloaded file is too large to load';
+
+  @override
   String get subscriptionAnnounce => 'Notice from your provider';
 
   @override
@@ -3998,4 +4002,17 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get subscriptionLinkOpenFailed => 'Couldn\'t open the link';
+
+  @override
+  String get restoreStopFailed =>
+      'Could not stop the connection. No backup data was written. Disconnect and try again.';
+
+  @override
+  String get restoreApplyFailed =>
+      'Your data was restored, but the connection settings could not be applied. Reconnect to retry.';
+
+  @override
+  String restoreRollbackFailed(Object path) {
+    return 'Restore failed and some files could not be put back. Recovery files were kept at $path. Keep this folder before retrying.';
+  }
 }

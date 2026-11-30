@@ -20,6 +20,14 @@ def summarize(name, text, sub=SUB):
 
 
 class SummaryTest(unittest.TestCase):
+    def test_literal_addresses_and_non_address_diagnostics(self):
+        for line in (HERE / 'address_redaction_cases.tsv').read_text(encoding='utf-8').splitlines():
+            original, expected = line.split('\t')
+            with self.subTest(original=original):
+                for name in ('instrumentation.results', 'logcat'):
+                    out = summarize(name, f'NOTE  vps2vpn-testlab {original}', sub='')
+                    self.assertIn(f'NOTE  vps2vpn-testlab {expected}', out)
+
     def test_escaped_links_in_failures_are_hidden(self):
         for value in (SUB, html.escape(SUB), SUB.replace('&', '&#38;'),
                       SUB.replace('&', '&#x26;'), SUB.replace('s', '&#115;')):

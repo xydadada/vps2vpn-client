@@ -14,7 +14,13 @@ abstract interface class SystemProxy {
   Future<bool> stop();
 }
 
-class _NativeSystemProxy implements SystemProxy {
+abstract interface class SystemProxyOwnership {
+  Future<rust_api.OwnershipSnapshot?> readOwnership();
+
+  Future<bool> refreshIfCurrent(BigInt generation);
+}
+
+class _NativeSystemProxy implements SystemProxy, SystemProxyOwnership {
   const _NativeSystemProxy();
 
   @override
@@ -28,6 +34,14 @@ class _NativeSystemProxy implements SystemProxy {
 
   @override
   Future<bool> stop() => rust_api.stopSystemProxy();
+
+  @override
+  Future<rust_api.OwnershipSnapshot?> readOwnership() =>
+      rust_api.readSystemProxyOwnership();
+
+  @override
+  Future<bool> refreshIfCurrent(BigInt generation) =>
+      rust_api.refreshSystemProxy(expectedGeneration: generation);
 }
 
 final systemProxyQueue = system.isDesktop && !safeModeBuild
@@ -73,6 +87,46 @@ class SystemProxyQueue {
         return;
       }
       await _start(state);
+    });
+  }
+
+  Future<void> repairDrift({
+    required ProxyState expectedState,
+    required bool Function() isCurrent,
+    Future<void> Function()? onMismatch,
+  }) {
+    return _enqueue(() async {
+      final proxy = _proxy;
+      bool allowed() =>
+          !_closed &&
+          identical(expectedState, _desired) &&
+          expectedState.isStart &&
+          expectedState.systemProxy &&
+          isCurrent();
+      if (proxy is! SystemProxyOwnership || !allowed()) return;
+      final ownership = proxy as SystemProxyOwnership;
+      final rust_api.OwnershipSnapshot? observed;
+      try {
+        observed = await ownership.readOwnership();
+      } catch (error) {
+        commonPrint.log(
+          'Unable to verify system proxy ownership: ${error.runtimeType}',
+          logLevel: LogLevel.warning,
+        );
+        return;
+      }
+      if (!allowed() || observed?.status != rust_api.OwnershipStatus.mismatch) {
+        return;
+      }
+      await onMismatch?.call();
+      if (!allowed()) return;
+      try {
+        await vpsBeforeSystemProxy?.call(expectedState.port);
+      } catch (_) {}
+      if (!allowed()) return;
+      final ok = await ownership.refreshIfCurrent(observed!.generation);
+      _applied = true;
+      if (!ok) _logFailure();
     });
   }
 

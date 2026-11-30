@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:fl_clash/vps2vpn/local_network.dart';
+import 'package:fl_clash/vps2vpn/probe_process.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 VpsNic _card(String name, List<String> addresses) =>
@@ -45,6 +46,30 @@ void main() {
     expect(read('WLAN|LocalAccess\n'), VpsLocalNet.offline);
     expect(read('WLAN|LocalAccess\n', viaTun: true), VpsLocalNet.unknown);
     expect(read(''), VpsLocalNet.unknown);
+    expect(read('WLAN|InternetAccess\npartial failure'), VpsLocalNet.unknown);
+    expect(read('WLAN|Unexpected'), VpsLocalNet.unknown);
+    expect(read('WLAN|East|InternetAccess'), VpsLocalNet.online);
+  });
+
+  test('disposed generation does not start a late Windows query', () async {
+    final cancel = VpsProbeCancellation();
+    var asks = 0;
+    final result = await vpsCheckLocalNetwork(
+      viaTun: true,
+      cancellation: cancel,
+      cards: () async {
+        cancel.cancel();
+        return [
+          _card('WLAN', ['198.51.100.1']),
+        ];
+      },
+      connectivity: () async {
+        asks++;
+        return 'WLAN|InternetAccess';
+      },
+    );
+    expect(result, VpsLocalNet.unknown);
+    expect(asks, 0);
   });
 
   test(

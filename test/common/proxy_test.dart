@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fl_clash/common/proxy.dart';
 import 'package:fl_clash/models/models.dart' show ProxyState;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rust_api/rust_api.dart' as rust_api;
 
 class _FakeProxy implements SystemProxy {
   final List<String> calls = [];
@@ -30,6 +31,39 @@ class _FakeProxy implements SystemProxy {
   Future<bool> stop() => _call('stop');
 }
 
+class _OwnedProxy extends _FakeProxy implements SystemProxyOwnership {
+  Future<rust_api.OwnershipSnapshot?>? observation;
+  BigInt generation = BigInt.one;
+  int repaired = 0;
+
+  @override
+  Future<rust_api.OwnershipSnapshot?> readOwnership() {
+    calls.add('observe');
+    return observation ??
+        Future.value(_ownership(rust_api.OwnershipStatus.mismatch));
+  }
+
+  @override
+  Future<bool> refreshIfCurrent(BigInt expectedGeneration) async {
+    calls.add('refresh $expectedGeneration');
+    if (expectedGeneration != generation) return false;
+    repaired++;
+    generation += BigInt.one;
+    return true;
+  }
+}
+
+rust_api.OwnershipSnapshot _ownership(rust_api.OwnershipStatus status) {
+  return rust_api.OwnershipSnapshot(
+    generation: BigInt.one,
+    status: status,
+    ownedCount: 0,
+    mismatchCount: 0,
+    unknownCount: 0,
+    partialCount: 0,
+  );
+}
+
 ProxyState _state({required bool isStart}) {
   return ProxyState(
     isStart: isStart,
@@ -40,6 +74,112 @@ ProxyState _state({required bool isStart}) {
 }
 
 void main() {
+  test(
+    'repair uses only a confirmed native mismatch and sampled generation',
+    () async {
+      final proxy = _OwnedProxy();
+      final queue = SystemProxyQueue(proxy);
+      final state = _state(isStart: true);
+      await queue.apply(state);
+
+      await queue.repairDrift(expectedState: state, isCurrent: () => true);
+
+      expect(proxy.calls, ['start 7890', 'observe', 'refresh 1']);
+      expect(proxy.repaired, 1);
+    },
+  );
+
+  test(
+    'unknown partial inactive owned and unsupported observations do not write',
+    () async {
+      for (final status in [
+        rust_api.OwnershipStatus.unknown,
+        rust_api.OwnershipStatus.partiallyApplied,
+        rust_api.OwnershipStatus.inactive,
+        rust_api.OwnershipStatus.owned,
+        null,
+      ]) {
+        final proxy = _OwnedProxy()
+          ..observation = Future.value(
+            status == null ? null : _ownership(status),
+          );
+        final queue = SystemProxyQueue(proxy);
+        final state = _state(isStart: true);
+        await queue.apply(state);
+
+        await queue.repairDrift(expectedState: state, isCurrent: () => true);
+
+        expect(proxy.calls, ['start 7890', 'observe']);
+        expect(proxy.repaired, 0);
+      }
+    },
+  );
+
+  test(
+    'a newer desired configuration invalidates a delayed observation',
+    () async {
+      final probe = Completer<rust_api.OwnershipSnapshot?>();
+      final proxy = _OwnedProxy()..observation = probe.future;
+      final queue = SystemProxyQueue(proxy);
+      final state = _state(isStart: true);
+      await queue.apply(state);
+      final repair = queue.repairDrift(
+        expectedState: state,
+        isCurrent: () => true,
+      );
+      await pumpEventQueue();
+      final stop = queue.apply(_state(isStart: false));
+      probe.complete(_ownership(rust_api.OwnershipStatus.mismatch));
+      await Future.wait([repair, stop]);
+
+      expect(proxy.calls, ['start 7890', 'observe', 'stop']);
+      expect(proxy.repaired, 0);
+    },
+  );
+
+  test(
+    'revoked takeover authorization prevents a sampled mismatch from writing',
+    () async {
+      final proxy = _OwnedProxy();
+      final queue = SystemProxyQueue(proxy);
+      final state = _state(isStart: true);
+      await queue.apply(state);
+      var allowed = true;
+      var beforeRefresh = 0;
+      addTearDown(() => vpsBeforeSystemProxy = null);
+      vpsBeforeSystemProxy = (_) async => beforeRefresh++;
+
+      await queue.repairDrift(
+        expectedState: state,
+        isCurrent: () => allowed,
+        onMismatch: () async => allowed = false,
+      );
+
+      expect(proxy.calls, ['start 7890', 'observe']);
+      expect(proxy.repaired, 0);
+      expect(beforeRefresh, 0);
+    },
+  );
+
+  test(
+    'native generation refusal cannot be replaced with an unconditional start',
+    () async {
+      final proxy = _OwnedProxy();
+      final queue = SystemProxyQueue(proxy);
+      final state = _state(isStart: true);
+      await queue.apply(state);
+
+      await queue.repairDrift(
+        expectedState: state,
+        isCurrent: () => true,
+        onMismatch: () async => proxy.generation = BigInt.two,
+      );
+
+      expect(proxy.calls, ['start 7890', 'observe', 'refresh 1']);
+      expect(proxy.repaired, 0);
+    },
+  );
+
   test('the port to be replaced is noted before our proxy goes on', () async {
     final proxy = _FakeProxy();
     final queue = SystemProxyQueue(proxy);

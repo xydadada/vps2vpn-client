@@ -261,6 +261,10 @@ func vpsProxyServer(p map[string]any) string {
 }
 
 func vpsNameTaken(raw *config.RawConfig, name string) bool {
+	switch name {
+	case "DIRECT", "REJECT", "REJECT-DROP", "COMPATIBLE", "PASS", "PASS-RULE", "GLOBAL":
+		return true
+	}
 	if _, exists := raw.ProxyProvider[name]; exists {
 		return true
 	}
@@ -776,14 +780,12 @@ func vpsLineStem(name string) string {
 
 // vpsServerGroup is what the smart line lists for one server's lines (best
 // protocol first): the line itself when it is the only one, a fallback group
-// of the subscription's that holds exactly these lines, or else a new hidden
+// of the subscription's that holds these lines in this order, or a new hidden
 // fallback group of them.
 func vpsServerGroup(raw *config.RawConfig, names []string) string {
 	if len(names) == 1 {
 		return names[0]
 	}
-	want := slices.Clone(names)
-	slices.Sort(want)
 	for _, g := range raw.ProxyGroup {
 		if strings.ToLower(strings.TrimSpace(fmt.Sprint(g["type"]))) != "fallback" {
 			continue
@@ -798,8 +800,15 @@ func vpsServerGroup(raw *config.RawConfig, names []string) string {
 		case []string:
 			have = slices.Clone(values)
 		}
-		slices.Sort(have)
-		if _, hasUse := g["use"]; !hasUse && slices.Equal(have, want) && vpsName(g) != "" {
+		static := true
+		for _, field := range []string{"use", "use-position", "include-all", "include-all-proxies",
+			"include-all-providers", "filter", "exclude-filter", "exclude-type"} {
+			if _, present := g[field]; present {
+				static = false
+				break
+			}
+		}
+		if static && slices.Equal(have, names) && vpsName(g) != "" {
 			return vpsName(g)
 		}
 	}
@@ -819,7 +828,7 @@ func vpsServerGroup(raw *config.RawConfig, names []string) string {
 		}
 	}
 	name := stem
-	for i := 1; vpsNameTaken(raw, name); i++ {
+	for i := 1; name == vpsSmartGroup || vpsNameTaken(raw, name); i++ {
 		name = "⚡ " + stem
 		if i > 1 {
 			name = fmt.Sprintf("⚡ %s (%d)", stem, i)

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:fl_clash/common/print.dart';
@@ -41,4 +42,39 @@ void main() {
   test('compactError keeps other exception messages', () {
     expect(compactError(StateError('boom')), contains('boom'));
   });
+
+  test('diagnostics omit arbitrary exception messages and source data', () {
+    for (final error in <Object>[
+      const FormatException('REDACTED_MESSAGE', 'REDACTED_SOURCE'),
+      const FileSystemException('REDACTED_MESSAGE', 'REDACTED_PATH'),
+      StateError('REDACTED_MESSAGE'),
+      _UnprintableError(),
+    ]) {
+      final text = diagnosticError(error);
+      expect(text, contains('${error.runtimeType}'));
+      expect(text, isNot(contains('REDACTED')));
+    }
+  });
+
+  test('diagnostics keep Dio type and status without request data', () {
+    final options = RequestOptions(
+      path: 'https://example.com/REDACTED_PATH?token=REDACTED_QUERY',
+    );
+    final error = DioException(
+      requestOptions: options,
+      message: 'REDACTED_MESSAGE',
+      type: DioExceptionType.badResponse,
+      response: Response(
+        requestOptions: options,
+        statusCode: 404,
+        data: 'REDACTED_BODY',
+      ),
+    );
+    expect(diagnosticError(error), 'DioException(badResponse, HTTP 404)');
+  });
+}
+
+class _UnprintableError implements Exception {
+  @override
+  String toString() => throw StateError('An error message must not be read');
 }

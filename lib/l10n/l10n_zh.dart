@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'l10n.dart';
 
 // ignore_for_file: type=lint
@@ -147,7 +148,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tun => '虚拟网卡';
 
   @override
-  String get tunDesc => '虚拟网卡仅在管理员模式生效。';
+  String get tunDesc => '虚拟网卡需要管理网络流量的权限。出现系统授权提示时，请按提示操作。';
 
   @override
   String get minimizeOnExit => '退出时最小化';
@@ -679,7 +680,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get runTime => '运行时长';
 
   @override
-  String get stop => '暂停';
+  String get stop => '停止';
 
   @override
   String get key => '键';
@@ -951,7 +952,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get disclaimerPrivacyContent =>
-      '本软件不会收集或上传你的订阅地址、节点信息、配置内容、访问的网站、连接记录、流量内容和日志，这些数据仅保存在你的设备本地，开发者无法获取。\n\n本软件只会在你使用相应功能时访问外部网络，例如更新订阅时访问你提供的订阅地址、检查更新时访问 GitHub。\n\n本软件在所有平台上均未集成任何数据统计或崩溃上报服务。';
+      '设置、订阅地址、配置和日志保存在本机。与外部服务通信的功能会发送完成该功能所需的数据，并非所有数据都仅在本地使用。\n\n对已识别的 vps2vpn 订阅，若面板开启设备管理，连接及连接期间的定期签到会向该订阅的面板发送持久设备标识、设备名（通常取自电脑或手机的主机名）、系统平台和应用版本。连接期间的线路健康上报会向该面板发送线路名、可用状态和节点主机地址。接收者是面板运营方，不一定是本应用的开发者。\n\n发送反馈会将你的文字以及你勾选的诊断步骤、打码日志片段发送至该订阅面板；排队的反馈可能在网络恢复后重试，请核对选择发送的内容。你发起的 WebDAV 备份会把设置、数据库和所包含的订阅、脚本、提供器及模块文件打包上传至你配置的 WebDAV 服务器，其中可能包含订阅地址和凭据。导出的备份与分享的订阅链接应作为私密资料保管。\n\n更新订阅会访问你配置的订阅来源；检查和下载更新会访问 GitHub 或订阅面板的下载服务；出口 IP、服务可用性及网站检测会访问对应的外部服务。网络服务可以看到它收到的请求。本应用未集成通用数据统计或崩溃上报服务，这不代表没有上述网络通信。';
 
   @override
   String get disclaimerLicenseTitle => '开源协议';
@@ -1551,16 +1552,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connecting => '连接中…';
 
   @override
-  String get restartCoreTip => '您确定要重启核心吗？';
+  String get restartCoreTip => '您确定要重启内核吗？';
 
   @override
-  String get forceRestartCoreTip => '您确定要强制重启核心吗？';
+  String get forceRestartCoreTip => '您确定要强制重启内核吗？';
 
   @override
   String get dnsHijacking => 'DNS劫持';
 
   @override
-  String get coreStatus => '核心状态';
+  String get coreStatus => '内核状态';
 
   @override
   String get appendSystemDns => '追加系统DNS';
@@ -1614,7 +1615,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get editGlobalRules => '编辑全局规则';
 
   @override
-  String get confirmForceCrashCore => '确定要强制崩溃核心？';
+  String get confirmForceCrashCore => '确定要强制崩溃内核？';
 
   @override
   String get confirmClearAllData => '确定要清除所有数据？';
@@ -1830,7 +1831,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get coreBlockedBySmartAppControlTip =>
-      'Windows 智能应用控制拦截了未签名的 vps2vpnCore.exe。请打开 Windows 安全中心 → 应用和浏览器控制 → 智能应用控制设置，选择「关闭」后重新启动 vps2vpn。智能应用控制关闭后无法再开启，除非重装 Windows。';
+      'Windows 智能应用控制拦截了未签名的 vps2vpnCore.exe。可在 Windows 安全中心 → 应用和浏览器控制 → 智能应用控制设置中查看。关闭它会影响整台设备的保护；能否不重装 Windows 就重新开启，取决于 Windows 版本和系统设置。';
 
   @override
   String get hideFromList => '从列表中隐藏';
@@ -3209,7 +3210,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get mitmAndroidRootDesc =>
-      '未 root 时只能解密信任用户证书的应用，多为浏览器；root 后可解密所有应用。';
+      '未 root 时，只能解密信任用户证书的应用。root 可将 CA 加入系统证书库，但固定证书或使用独立证书库的应用仍可能拒绝它。';
 
   @override
   String get mitmCertificateLinuxTip => 'Flatpak 版浏览器需要手动导入导出的证书。';
@@ -3255,7 +3256,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get mitmInstallSystemCaTip =>
-      '检测到 root，证书将以 Magisk、KernelSU 或 APatch 模块“FlClash MITM CA”加入系统信任的根证书。之后本机所有应用都会信任它，持有其私钥的人可以解密本机的 HTTPS 流量。如需撤销，可重新生成证书，或在 root 管理器中移除该模块并重启。若拒绝 root 授权，将改为安装用户证书。';
+      '检测到 root，证书将以 Magisk、KernelSU 或 APatch 模块“FlClash MITM CA”加入系统信任的根证书。使用系统证书库的应用可以信任它，但固定证书或使用独立证书库的应用仍可能拒绝它。持有其私钥的人可以解密信任该 CA 的 HTTPS 流量。如需撤销，可重新生成证书，或在 root 管理器中移除该模块并重启。若拒绝 root 授权，将改为安装用户证书。';
 
   @override
   String get mitmInstallUserCaTip =>
@@ -3604,7 +3605,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get stopUpdateDownloadTip => '要停止下载更新吗？';
 
   @override
-  String get forceRestartCoreAsk => '强制重启核心？';
+  String get forceRestartCoreAsk => '强制重启内核？';
 
   @override
   String get forceRestartCoreAskDesc => '进行中的连接会断开';
@@ -3669,14 +3670,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get liveStatus => '实时状态';
 
   @override
-  String get coreStopped => '核心已停止';
+  String get coreStopped => '内核已停止';
 
   @override
-  String get coreStoppedDesc => '应用与核心的连接已断开';
+  String get coreStoppedDesc => '应用与内核的连接已断开';
 
   @override
   String coreStoppedWithReason(Object reason) {
-    return '应用与核心的连接已断开：$reason';
+    return '应用与内核的连接已断开：$reason';
   }
 
   @override
@@ -3685,7 +3686,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get restartCore => '重启核心';
+  String get restartCore => '重启内核';
 
   @override
   String get installUpdate => '安装更新';
@@ -3696,16 +3697,16 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get coreStarting => '正在启动核心';
+  String get coreStarting => '正在启动内核';
 
   @override
-  String get coreStartingDesc => '正在连接核心';
+  String get coreStartingDesc => '正在连接内核';
 
   @override
-  String get coreRunning => '核心运行中';
+  String get coreRunning => '内核运行中';
 
   @override
-  String get coreRunningDesc => '应用已连接到核心';
+  String get coreRunningDesc => '应用已连接到内核';
 
   @override
   String get forceRestartCore => '强制重启';
@@ -3759,6 +3760,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get subscriptionTooLarge => '订阅内容过大，无法加载';
 
   @override
+  String get resourceTooLarge => '下载的文件过大，无法加载';
+
+  @override
   String get subscriptionAnnounce => '服务商通知';
 
   @override
@@ -3769,4 +3773,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get subscriptionLinkOpenFailed => '无法打开该链接';
+
+  @override
+  String get restoreStopFailed => '连接未能停止，尚未写入备份数据。请先断开连接，再重试。';
+
+  @override
+  String get restoreApplyFailed => '数据已恢复，但连接配置未能生效。请重新连接以重试。';
+
+  @override
+  String restoreRollbackFailed(Object path) {
+    return '恢复失败，部分文件未能还原。恢复材料保留在 $path。重试前请保留此文件夹。';
+  }
 }

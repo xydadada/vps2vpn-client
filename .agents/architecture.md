@@ -253,14 +253,14 @@ callers must not try to reuse a closed platform implementation.
 
 Application exit is centralized in `SystemAction` and `SystemExitCoordinator`:
 
-1. Optionally save config and clean up DNS, system proxy, and tray resources in parallel.
+1. Optionally save config, shut down tray and system proxy integration, and mark the boot record closed.
 2. Close the desktop window.
 3. Call terminal `CoreController.close()`.
 4. Exit the application exactly once.
 
 The coordinator is idempotent, continues later cleanup steps after an earlier error, preserves the first error for the
-caller, and uses a three-second watchdog as an emergency application-exit path. `Application.dispose()` and
-`CoreManager.onCrash()` do not independently destroy Core; this avoids competing shutdown owners.
+caller, and uses an eight-second watchdog over the whole cleanup sequence as an emergency application-exit path.
+`Application.dispose()` and `CoreManager.onCrash()` do not independently destroy Core; this avoids competing shutdown owners.
 
 ### Applying Setting Changes
 
@@ -1592,7 +1592,11 @@ directives, so consumers continue to import the same public API:
 - `BackupAction`: backup/restore orchestration over a per-run temp work directory; the view supplies where an archive
   goes (local save, WebDAV upload) or comes from. The archive format lives in `lib/common/backup.dart`, which stages a
   restore without touching the data directory; files, database rows and settings are applied only after the whole
-  archive has been read and validated.
+  archive has been read and validated. A present empty database clears rows only in override mode; a settings-only
+  archive keeps them. A running connection must accept a stop before files or rows change. Restoring reconciles the
+  selection, forces the resulting configuration to apply, and leaves the connection stopped. An apply failure is
+  reported as data restored but configuration unapplied. If file compensation fails, the work directory and its
+  `staging/replaced` files are retained for recovery; this is not a crash-safe transaction across SQLite and files.
 - `CoreAction`: core lifecycle, initialization, coalesced restart, and post-restart profile/running-state application.
 - `SystemAction`: system integration, tray, coordinated resource cleanup, terminal Core close, exit, and brightness.
 - `StoreAction`: profile storage operations.
@@ -1837,10 +1841,11 @@ NDK version stands in for the hook's cache.
 ## Local Plugins
 
 - `setup`: build-time harness for Go core artifacts and the Rust helper, driven by a Dart build hook; no runtime Dart API.
-- `rust_api`: runtime Flutter Rust Bridge FFI package built through Native Assets. See below.
-- `window`: desktop window control for Linux, macOS and Windows. Written for FlClash; replaced the
-  `window_manager` fork. See below.
+- `rust_api`: runtime Flutter Rust Bridge FFI package built through Native Assets, including the `window/` module
+  for desktop window control that replaced the `window_manager` fork. There is no separate `plugins/window` package.
 - `code_forge`: the text editor behind `EditorPage`, derived from upstream `code_forge`. See below.
+- `dynamic_color`: native system color lookup used during bootstrap.
+- `prism_ui`: UI component library, checked out as a Git submodule.
 
 ## code_forge Plugin
 

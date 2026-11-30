@@ -21,9 +21,9 @@ use windows_sys::Win32::NetworkManagement::Rras::{
 use windows_sys::Win32::Networking::WinInet::{
     InternetQueryOptionW, InternetSetOptionW, INTERNET_OPTION_PER_CONNECTION_OPTION,
     INTERNET_OPTION_REFRESH, INTERNET_OPTION_SETTINGS_CHANGED, INTERNET_PER_CONN_AUTOCONFIG_URL,
-    INTERNET_PER_CONN_FLAGS, INTERNET_PER_CONN_OPTIONW, INTERNET_PER_CONN_OPTIONW_0,
-    INTERNET_PER_CONN_OPTION_LISTW, INTERNET_PER_CONN_PROXY_BYPASS, INTERNET_PER_CONN_PROXY_SERVER,
-    PROXY_TYPE_AUTO_PROXY_URL, PROXY_TYPE_DIRECT, PROXY_TYPE_PROXY,
+    INTERNET_PER_CONN_FLAGS, INTERNET_PER_CONN_FLAGS_UI, INTERNET_PER_CONN_OPTIONW,
+    INTERNET_PER_CONN_OPTIONW_0, INTERNET_PER_CONN_OPTION_LISTW, INTERNET_PER_CONN_PROXY_BYPASS,
+    INTERNET_PER_CONN_PROXY_SERVER, PROXY_TYPE_AUTO_PROXY_URL, PROXY_TYPE_DIRECT, PROXY_TYPE_PROXY,
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -33,159 +33,92 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::wininet::{bypass_list, local_pac_port, local_proxy_port};
+use super::wininet_state::{Backend, Desired, OwnershipSnapshot, Settings, State, WriteFields};
 use super::{Target, PROXY_HOST};
 
 static APPLIED: AtomicBool = AtomicBool::new(false);
-static SETTINGS: Mutex<Option<Restore>> = Mutex::new(None);
+static SETTINGS: Mutex<State> = Mutex::new(State::new());
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Settings {
-    flags: u32,
-    server: String,
-    bypass: String,
-    pac: String,
-}
+struct NativeBackend;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Ours {
-    Server(String),
-    Pac(String),
-}
+impl Backend for NativeBackend {
+    fn connections(&mut self) -> Option<Vec<Option<String>>> {
+        let mut names = Vec::new();
+        let complete = for_each_connection(|connection| {
+            names.push(connection_name(connection));
+            true
+        });
+        complete.then_some(names)
+    }
 
-impl Settings {
-    fn is(&self, ours: &Ours) -> bool {
-        match ours {
-            Ours::Server(server) => self.flags & PROXY_TYPE_PROXY != 0 && &self.server == server,
-            Ours::Pac(url) => self.flags & PROXY_TYPE_AUTO_PROXY_URL != 0 && &self.pac == url,
-        }
+    fn read(&mut self, name: &Option<String>) -> Option<Settings> {
+        with_connection(name, read_settings)
+    }
+
+    fn write(&mut self, name: &Option<String>, settings: &Settings, fields: WriteFields) -> bool {
+        with_connection(name, |connection| {
+            write_settings(connection, settings, fields)
+        })
+    }
+
+    fn notify(&mut self) -> bool {
+        notify_settings_changed()
+    }
+
+    fn restoration(&mut self, original: &Settings) -> Settings {
+        restored_settings(original, |port| !is_port_listening(port))
     }
 }
 
-struct Restore {
-    ours: Ours,
-    saved: Vec<(Option<String>, Settings)>,
+fn with_connection<T>(name: &Option<String>, action: impl FnOnce(PWSTR) -> T) -> T {
+    let mut name = name.as_deref().map(wide);
+    action(name.as_mut().map_or(null_mut(), |name| name.as_mut_ptr()))
 }
 
 pub fn start(target: &Target) -> bool {
     watch_session_end();
-    let mut state = lock_settings();
-    // A start that reports failure can still have written the setting.
-    APPLIED.store(true, Ordering::SeqCst);
-    let ours = match target {
-        Target::Manual { port, .. } => Ours::Server(format!("{PROXY_HOST}:{port}")),
-        Target::Pac { url } => Ours::Pac(url.clone()),
-    };
-    match state.as_mut() {
-        Some(restore) => restore.ours = ours,
-        None => {
-            let saved = snapshot(&ours);
-            *state = Some(Restore { ours, saved });
-        }
-    }
-    match target {
+    let desired = match target {
         Target::Manual {
             port,
             bypass_domain,
-        } => {
-            let mut server = wide(&format!("{PROXY_HOST}:{port}"));
-            let mut bypass = wide(&bypass_list(bypass_domain));
-            apply_to_connections(&mut [
-                flags_option(PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY),
-                string_option(INTERNET_PER_CONN_PROXY_SERVER, server.as_mut_ptr()),
-                string_option(INTERNET_PER_CONN_PROXY_BYPASS, bypass.as_mut_ptr()),
-            ])
-        }
-        Target::Pac { url } => {
-            let mut url = wide(url);
-            apply_to_connections(&mut [
-                flags_option(PROXY_TYPE_DIRECT | PROXY_TYPE_AUTO_PROXY_URL),
-                string_option(INTERNET_PER_CONN_AUTOCONFIG_URL, url.as_mut_ptr()),
-            ])
-        }
-    }
+        } => Desired::Manual {
+            flags: PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY,
+            server: format!("{PROXY_HOST}:{port}"),
+            bypass: bypass_list(bypass_domain),
+        },
+        Target::Pac { url } => Desired::Pac {
+            flags: PROXY_TYPE_DIRECT | PROXY_TYPE_AUTO_PROXY_URL,
+            url: url.clone(),
+        },
+    };
+    let mut state = lock_settings();
+    let applied = state.start(&mut NativeBackend, desired);
+    APPLIED.store(state.has_debt(), Ordering::SeqCst);
+    applied
+}
+
+pub fn ownership() -> OwnershipSnapshot {
+    lock_settings().observe(&mut NativeBackend)
+}
+
+pub fn refresh(generation: u64) -> bool {
+    let mut state = lock_settings();
+    let applied = state.refresh(&mut NativeBackend, generation);
+    APPLIED.store(state.has_debt(), Ordering::SeqCst);
+    applied
 }
 
 pub fn stop() -> bool {
-    let mut state = lock_settings();
-    stop_locked(&mut state)
+    stop_locked(&mut lock_settings())
 }
 
-fn stop_locked(state: &mut Option<Restore>) -> bool {
-    let stopped = match state.take() {
-        None => apply_to_connections(&mut [flags_option(PROXY_TYPE_DIRECT)]),
-        Some(restore) => {
-            let restored = restore_connections(&restore);
-            if !restored {
-                *state = Some(restore);
-            }
-            restored
-        }
-    };
-    if stopped {
-        APPLIED.store(false, Ordering::SeqCst);
-    }
+fn stop_locked(state: &mut State) -> bool {
+    let stopped = state.stop(&mut NativeBackend);
+    APPLIED.store(state.has_debt(), Ordering::SeqCst);
     stopped
 }
 
-fn snapshot(ours: &Ours) -> Vec<(Option<String>, Settings)> {
-    let mut saved = Vec::new();
-    for_each_connection(|connection| {
-        if let Some(mut settings) = read_settings(connection) {
-            // Left by an earlier run of this app: nothing to go back to.
-            if settings.is(ours) {
-                settings.flags = PROXY_TYPE_DIRECT;
-            }
-            saved.push((connection_name(connection), settings));
-        }
-        true
-    });
-    saved
-}
-
-fn restore_connections(restore: &Restore) -> bool {
-    let mut changed = false;
-    let restored = for_each_connection(|connection| {
-        let Some(current) = read_settings(connection) else {
-            return false;
-        };
-        let name = connection_name(connection);
-        let saved = restore
-            .saved
-            .iter()
-            .find(|(saved_name, _)| *saved_name == name)
-            .map(|(_, settings)| settings);
-        match restored_settings(&current, &restore.ours, saved, |port| {
-            !is_port_listening(port)
-        }) {
-            Some(target) if target != current => {
-                changed = true;
-                write_settings(connection, &target)
-            }
-            _ => true,
-        }
-    });
-    let notified = !changed || notify_settings_changed();
-    restored && notified
-}
-
-/// What a stop writes back: `None` leaves a connection someone else changed
-/// since this run's start alone. A saved local proxy or PAC whose port no
-/// longer listens (the app the takeover closed) is not brought back.
-fn restored_settings(
-    current: &Settings,
-    ours: &Ours,
-    saved: Option<&Settings>,
-    mut is_released: impl FnMut(u16) -> bool,
-) -> Option<Settings> {
-    if !current.is(ours) {
-        return None;
-    }
-    let Some(saved) = saved else {
-        return Some(Settings {
-            flags: PROXY_TYPE_DIRECT,
-            ..current.clone()
-        });
-    };
+fn restored_settings(saved: &Settings, mut is_released: impl FnMut(u16) -> bool) -> Settings {
     let mut flags = saved.flags | PROXY_TYPE_DIRECT;
     if flags & PROXY_TYPE_PROXY != 0
         && local_proxy_port(&saved.server).is_some_and(&mut is_released)
@@ -197,10 +130,10 @@ fn restored_settings(
     {
         flags &= !PROXY_TYPE_AUTO_PROXY_URL;
     }
-    Some(Settings {
+    Settings {
         flags,
         ..saved.clone()
-    })
+    }
 }
 
 /// The port of any loopback `http://<host>:<port>/...` URL, another app's
@@ -225,12 +158,18 @@ fn connection_name(connection: PWSTR) -> Option<String> {
 }
 
 fn read_settings(connection: PWSTR) -> Option<Settings> {
+    read_settings_flags(connection, INTERNET_PER_CONN_FLAGS_UI)
+        .or_else(|| read_settings_flags(connection, INTERNET_PER_CONN_FLAGS))
+}
+
+fn read_settings_flags(connection: PWSTR, flags_kind: u32) -> Option<Settings> {
     let mut options = [
         flags_option(0),
         string_option(INTERNET_PER_CONN_PROXY_SERVER, null_mut()),
         string_option(INTERNET_PER_CONN_PROXY_BYPASS, null_mut()),
         string_option(INTERNET_PER_CONN_AUTOCONFIG_URL, null_mut()),
     ];
+    options[0].dwOption = flags_kind;
     let mut list = option_list(connection, &mut options);
     let mut size = size_of::<INTERNET_PER_CONN_OPTION_LISTW>() as u32;
     let queried = unsafe {
@@ -251,19 +190,28 @@ fn read_settings(connection: PWSTR) -> Option<Settings> {
     })
 }
 
-fn write_settings(connection: PWSTR, settings: &Settings) -> bool {
+fn write_settings(connection: PWSTR, settings: &Settings, fields: WriteFields) -> bool {
     let mut server = wide(&settings.server);
     let mut bypass = wide(&settings.bypass);
     let mut pac = wide(&settings.pac);
-    set_options(
-        connection,
-        &mut [
-            flags_option(settings.flags),
-            string_option(INTERNET_PER_CONN_PROXY_SERVER, server.as_mut_ptr()),
-            string_option(INTERNET_PER_CONN_PROXY_BYPASS, bypass.as_mut_ptr()),
-            string_option(INTERNET_PER_CONN_AUTOCONFIG_URL, pac.as_mut_ptr()),
-        ],
-    )
+    let mut options = vec![flags_option(settings.flags)];
+    if matches!(fields, WriteFields::Manual | WriteFields::All) {
+        options.push(string_option(
+            INTERNET_PER_CONN_PROXY_SERVER,
+            server.as_mut_ptr(),
+        ));
+        options.push(string_option(
+            INTERNET_PER_CONN_PROXY_BYPASS,
+            bypass.as_mut_ptr(),
+        ));
+    }
+    if matches!(fields, WriteFields::Pac | WriteFields::All) {
+        options.push(string_option(
+            INTERNET_PER_CONN_AUTOCONFIG_URL,
+            pac.as_mut_ptr(),
+        ));
+    }
+    set_options(connection, &mut options)
 }
 
 /// Clears a `127.0.0.1:<port>` proxy or PAC URL that nothing listens behind. The
@@ -300,7 +248,7 @@ pub extern "C" fn flclash_clear_stale_proxy_count() -> i32 {
     clear_stale().map_or(-1, |count| count as i32)
 }
 
-fn lock_settings() -> MutexGuard<'static, Option<Restore>> {
+fn lock_settings() -> MutexGuard<'static, State> {
     SETTINGS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -351,46 +299,6 @@ fn set_options(connection: PWSTR, options: &mut [INTERNET_PER_CONN_OPTIONW]) -> 
             size_of::<INTERNET_PER_CONN_OPTION_LISTW>() as u32,
         ) != 0
     }
-}
-
-fn apply_to_connections(options: &mut [INTERNET_PER_CONN_OPTIONW]) -> bool {
-    let mut changed = false;
-    let applied = for_each_connection(|connection| {
-        if options_match(connection, options) {
-            return true;
-        }
-        changed = true;
-        set_options(connection, options)
-    });
-    let notified = !changed || notify_settings_changed();
-    applied && notified
-}
-
-fn options_match(connection: PWSTR, expected: &[INTERNET_PER_CONN_OPTIONW]) -> bool {
-    let mut actual: Vec<_> = expected
-        .iter()
-        .map(|option| string_option(option.dwOption, null_mut()))
-        .collect();
-    let mut list = option_list(connection, &mut actual);
-    let mut size = size_of::<INTERNET_PER_CONN_OPTION_LISTW>() as u32;
-    let queried = unsafe {
-        InternetQueryOptionW(
-            null(),
-            INTERNET_OPTION_PER_CONNECTION_OPTION,
-            (&mut list as *mut INTERNET_PER_CONN_OPTION_LISTW).cast(),
-            &mut size,
-        ) != 0
-    };
-    let mut matches = queried;
-    for (actual, expected) in actual.iter().zip(expected) {
-        if actual.dwOption == INTERNET_PER_CONN_FLAGS {
-            matches &= unsafe { actual.Value.dwValue == expected.Value.dwValue };
-        } else {
-            let value = unsafe { take_global_string(actual.Value.pszValue) };
-            matches &= value == unsafe { read_wide_string(expected.Value.pszValue) };
-        }
-    }
-    matches
 }
 
 fn notify_settings_changed() -> bool {
@@ -572,9 +480,7 @@ fn has_listener(family: u32, port: u16) -> Option<bool> {
     if result == NO_ERROR && size == 0 {
         return Some(false);
     }
-    if family == u32::from(AF_INET6)
-        && (result == ERROR_NOT_SUPPORTED || result == ERROR_NO_DATA)
-    {
+    if family == u32::from(AF_INET6) && (result == ERROR_NOT_SUPPORTED || result == ERROR_NO_DATA) {
         return Some(false);
     }
     if result != NO_ERROR || buffer.is_empty() {
@@ -582,13 +488,11 @@ fn has_listener(family: u32, port: u16) -> Option<bool> {
     }
     let found = unsafe {
         if family == u32::from(AF_INET) {
-            rows::<MIB_TCPROW_OWNER_PID>(&buffer)?.any(|row| {
-                local_port(row.dwLocalPort) == port && is_local_v4(row.dwLocalAddr)
-            })
+            rows::<MIB_TCPROW_OWNER_PID>(&buffer)?
+                .any(|row| local_port(row.dwLocalPort) == port && is_local_v4(row.dwLocalAddr))
         } else {
-            rows::<MIB_TCP6ROW_OWNER_PID>(&buffer)?.any(|row| {
-                local_port(row.dwLocalPort) == port && is_local_v6(row.ucLocalAddr)
-            })
+            rows::<MIB_TCP6ROW_OWNER_PID>(&buffer)?
+                .any(|row| local_port(row.dwLocalPort) == port && is_local_v6(row.ucLocalAddr))
         }
     };
     Some(found)
@@ -737,62 +641,34 @@ mod tests {
         }
     }
 
-    fn ours() -> Ours {
-        Ours::Server("127.0.0.1:7890".into())
-    }
-
     #[test]
-    fn a_stop_puts_back_the_proxy_that_was_there_before() {
-        let current = settings(MANUAL, "127.0.0.1:7890", "");
+    fn restoration_preserves_original_fields_while_removing_dead_local_targets() {
         for before in [
-            settings(MANUAL, "proxy.corp.example:8080", ""),
+            settings(MANUAL, "example.com:8080", ""),
             settings(MANUAL, "127.0.0.1:10808", ""),
             settings(PAC, "", "http://127.0.0.1:10810/pac/proxy.js"),
             settings(PROXY_TYPE_DIRECT, "old:1", ""),
         ] {
-            let restored = restored_settings(&current, &ours(), Some(&before), |_| false);
-            assert_eq!(restored, Some(before.clone()), "{before:?}");
+            assert_eq!(restored_settings(&before, |_| false), before);
         }
-    }
-
-    #[test]
-    fn a_stop_does_not_bring_back_a_local_proxy_whose_app_is_gone() {
-        let current = settings(MANUAL, "127.0.0.1:7890", "");
         let pac = "http://127.0.0.1:33331/commands/pac";
         let before = settings(MANUAL | PAC, "127.0.0.1:7897", pac);
-        let restored = restored_settings(&current, &ours(), Some(&before), |port| port == 7897);
-        assert_eq!(restored, Some(settings(PAC, "127.0.0.1:7897", pac)));
-        let restored = restored_settings(&current, &ours(), Some(&before), |_| true);
-        assert_eq!(restored.unwrap().flags, PROXY_TYPE_DIRECT);
-    }
-
-    #[test]
-    fn a_stop_leaves_a_proxy_someone_set_after_this_run() {
-        let before = settings(MANUAL, "proxy.corp.example:8080", "");
-        for current in [
-            settings(MANUAL, "127.0.0.1:10808", ""),
-            settings(PROXY_TYPE_DIRECT, "127.0.0.1:7890", ""),
-            settings(PAC, "127.0.0.1:7890", "http://127.0.0.1:10810/pac/"),
-        ] {
-            let restored = restored_settings(&current, &ours(), Some(&before), |_| true);
-            assert_eq!(restored, None, "{current:?}");
-        }
-    }
-
-    #[test]
-    fn a_stop_with_nothing_saved_turns_the_proxy_off() {
-        let current = settings(MANUAL, "127.0.0.1:7890", "");
-        let restored = restored_settings(&current, &ours(), None, |_| false).unwrap();
-        assert_eq!(restored.flags, PROXY_TYPE_DIRECT);
-        let pac = Ours::Pac("http://127.0.0.1:51234/flclash.pac?v=3".into());
-        let current = settings(PAC, "", "http://127.0.0.1:51234/flclash.pac?v=3");
-        let restored = restored_settings(&current, &pac, None, |_| false).unwrap();
-        assert_eq!(restored.flags, PROXY_TYPE_DIRECT);
+        assert_eq!(
+            restored_settings(&before, |port| port == 7897),
+            settings(PAC, "127.0.0.1:7897", pac)
+        );
+        assert_eq!(
+            restored_settings(&before, |_| true).flags,
+            PROXY_TYPE_DIRECT
+        );
     }
 
     #[test]
     fn reads_the_port_of_any_local_url() {
-        assert_eq!(local_url_port("http://127.0.0.1:10810/pac/proxy.js"), Some(10810));
+        assert_eq!(
+            local_url_port("http://127.0.0.1:10810/pac/proxy.js"),
+            Some(10810)
+        );
         assert_eq!(local_url_port("http://127.0.0.1:33331?x"), Some(33331));
         assert_eq!(local_url_port("http://127.0.0.1:33331"), Some(33331));
         assert_eq!(local_url_port("http://10.0.0.1:80/pac"), None);

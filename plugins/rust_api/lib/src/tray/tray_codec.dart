@@ -19,9 +19,13 @@ final class EncodedTray {
 abstract final class TrayCodec {
   static const int firstItemId = 1024;
 
-  static EncodedTray encode(TraySpec spec) {
+  static EncodedTray encode(TraySpec spec, {TrayIdAllocator? allocator}) {
     final itemsById = <int, TrayMenuItem>{};
-    final menu = _encodeItems(spec.menu, itemsById, _IdAllocator());
+    final menu = _encodeItems(
+      spec.menu,
+      itemsById,
+      allocator ?? TrayIdAllocator(),
+    );
     return EncodedTray(
       menu: menu,
       itemsById: itemsById,
@@ -39,7 +43,7 @@ abstract final class TrayCodec {
   static List<TrayItem> _encodeItems(
     List<TrayMenuItem> items,
     Map<int, TrayMenuItem> sink,
-    _IdAllocator allocator,
+    TrayIdAllocator allocator,
   ) {
     return items.map((item) {
       final id = allocator.next();
@@ -116,10 +120,21 @@ abstract final class TrayCodec {
   }
 }
 
-final class _IdAllocator {
-  int _next = TrayCodec.firstItemId;
+/// IDs remain positive through Windows' signed TrackPopupMenu return value.
+final class TrayIdAllocator {
+  TrayIdAllocator({int first = TrayCodec.firstItemId}) : _next = first {
+    if (first < TrayCodec.firstItemId || first > maxItemId) {
+      throw RangeError.range(first, TrayCodec.firstItemId, maxItemId);
+    }
+  }
+
+  static const maxItemId = 0x7fffffff;
+  int _next;
 
   int next() {
+    if (_next > maxItemId) {
+      throw StateError('Tray command IDs exhausted; restart the application');
+    }
     final id = _next;
     _next = _next + 1;
     return id;

@@ -49,6 +49,8 @@ function Test-Line($port, $tag, $url, $expect, $what) {
   Check ($code -eq $expect -and $seen) "$what`: $url answers $code through the $tag server"
 }
 
+$completed = $false
+$failureType = ''
 try {
   Start-Upstream $Out
   $root = Join-Path $script:work 'sing-box-server'
@@ -107,6 +109,10 @@ try {
   Stop-App
   Uninstall-App
   Test-NothingLeft 'after uninstall'
+  $completed = $true
+} catch {
+  $failureType = $_.Exception.GetType().FullName
+  throw
 } finally {
-  Finish
+  Finish -Completed:$completed -FailureType $failureType
 }

@@ -25,23 +25,49 @@ class ProxiesTabView extends ConsumerStatefulWidget {
 class ProxiesTabViewState extends ConsumerState<ProxiesTabView>
     with TickerProviderStateMixin {
   TabController? _tabController;
+  VoidCallback? _tabListener;
+  Object _selectionEpoch = Object();
+  bool _syncingTab = false;
   final Map<String, ScrollController> _scrollControllers = {};
   int _columns = 1;
 
   @override
   void initState() {
     super.initState();
+    ref.listenManual(currentProfileIdProvider, (_, _) {
+      _selectionEpoch = Object();
+      final next = ref.read(proxiesTabControllerStateProvider);
+      _syncTabIndex(next.groupNames.indexOf(next.currentGroupName ?? ''));
+    });
     ref.listenManual(proxiesTabControllerStateProvider, (prev, next) {
       if (prev == next) {
         return;
       }
-      if (!stringListEquality.equals(prev?.groupNames, next.groupNames)) {
-        final groupNames = next.groupNames;
-        final currentGroupName = next.currentGroupName;
-        final index = groupNames.indexWhere((item) => item == currentGroupName);
+      _selectionEpoch = Object();
+      final groupNames = next.groupNames;
+      final index = groupNames.indexOf(next.currentGroupName ?? '');
+      if (!stringListEquality.equals(prev?.groupNames, groupNames)) {
         _updateTabController(groupNames.length, index);
+      } else if (groupNames.isNotEmpty) {
+        _syncTabIndex(index);
       }
     }, fireImmediately: true);
+  }
+
+  void _syncTabIndex(int index) {
+    final controller = _tabController;
+    final nextIndex = index < 0 ? 0 : index;
+    if (controller == null ||
+        nextIndex >= controller.length ||
+        controller.index == nextIndex) {
+      return;
+    }
+    _syncingTab = true;
+    try {
+      controller.index = nextIndex;
+    } finally {
+      _syncingTab = false;
+    }
   }
 
   @override
@@ -117,13 +143,22 @@ class ProxiesTabViewState extends ConsumerState<ProxiesTabView>
     return groups[index];
   }
 
-  void _tabControllerListener([int? index]) {
-    final group = _getGroup(index ?? _tabController?.index);
+  void _tabControllerListener(TabController controller) {
+    if (_syncingTab || !identical(controller, _tabController)) return;
+    final index = controller.index;
+    final group = _getGroup(index);
     if (group == null) {
       return;
     }
+    final profileId = ref.read(currentProfileIdProvider);
+    final epoch = _selectionEpoch;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) {
+      if (!mounted ||
+          !identical(controller, _tabController) ||
+          !identical(epoch, _selectionEpoch) ||
+          profileId != ref.read(currentProfileIdProvider) ||
+          controller.index != index ||
+          _getGroup(index)?.name != group.name) {
         return;
       }
       ref
@@ -133,9 +168,12 @@ class ProxiesTabViewState extends ConsumerState<ProxiesTabView>
   }
 
   void _destroyTabController() {
-    _tabController?.removeListener(_tabControllerListener);
+    if (_tabListener case final listener?) {
+      _tabController?.removeListener(listener);
+    }
     _tabController?.dispose();
     _tabController = null;
+    _tabListener = null;
   }
 
   // An empty group list keeps the previous controller: the outgoing tab bar
@@ -152,8 +190,9 @@ class ProxiesTabViewState extends ConsumerState<ProxiesTabView>
       vsync: this,
     );
     _tabController = controller;
-    _tabControllerListener(realIndex);
-    controller.addListener(_tabControllerListener);
+    _tabListener = () => _tabControllerListener(controller);
+    controller.addListener(_tabListener!);
+    if (index < 0) _tabControllerListener(controller);
   }
 
   @override

@@ -31,21 +31,21 @@
 
 ## 怎么用
 
-1. 打开 vps2vpn，粘贴你的订阅链接（服务器管理员给你的，形如 `https://你的服务器/s/xxxx`）。
+1. 打开 vps2vpn，粘贴你的订阅链接（管理员或服务商给你的。vps2vpn 服务端的链接形如 `https://你的服务器/s/xxxx`，别家面板和普通 Clash 订阅也能用）。
 2. 点中间的大按钮连接。
 3. 完成。默认就是最省心的设置，不需要改任何东西。
 
 ## 功能
 
-- **简洁模式（默认）**：只有 概览 / 节点 / 检测 / 设置 四个页面，深色和浅色两套主题，宽窗口侧边栏、窄窗口底部导航。
+- **简洁模式（默认）**：只有 概览 / 节点 / 检测 / Claude / 设置 五个页面，深色和浅色两套主题，宽窗口侧边栏、窄窗口底部导航。
 - **高级模式**：设置里一个开关，打开后能看到完整的 Clash 功能（规则、连接、日志、配置等）。
 - **智能线路**：同一台服务器的多种协议（REALITY / Hysteria2 / TUIC）优先互相切换，某个协议被限制时自动换，出口 IP 不变；整台服务器不可用时才换服务器。
 - **AI 专线**：Claude、ChatGPT、Gemini 等固定走主服务器，避免频繁换 IP 被风控。订阅自带规则时以订阅为准。
 - **一键接管**：连接时自动关闭其他代理软件（Clash 系列、v2rayN 等），端口被占自动换，清理失效的系统代理。设置里可以关掉。
-- **账户信息**：设置页显示已用流量、到期时间、停用原因；订阅链接被更换时会提醒你。
+- **账号信息**（vps2vpn 服务端）：设置页显示已用流量、到期时间、停用原因；订阅链接被更换时会提醒你。别家订阅的流量和到期显示在订阅卡上。
 - **服务器视角**：检测页显示服务器自己打开 AI 网站的结果，一眼看出是网络问题还是服务器 IP 被封。
 - **线路故障自动上报**：连接后每 4 分钟悄悄测一次，连续失败才告诉管理员，恢复后再报一次。
-- **自动更新**：启动后和每 6 小时向面板检查一次新版本（设置里“检查更新”可关）。安装版会在后台下载、校验发布签名，然后一键“安装并重启”；便携版保留手动下载。签名不对或版本不新的安装包一律拒绝。
+- **自动更新**：启动后和每 6 小时检查一次新版本，先查 GitHub Releases，vps2vpn 面板只是补充渠道（设置里“检查更新”可关）。安装版会在后台下载、校验发布签名，然后一键“安装并重启”；便携版保留手动下载。签名不对或版本不新的安装包一律拒绝。
 - **干净卸载**：卸载时清掉残留的系统代理，只删除 vps2vpn 自己的数据，不碰其他软件。
 
 ## 配套服务端
@@ -91,7 +91,7 @@ dart tool/package.dart windows --env stable
 
 **vps2vpn** turns your own VPS into a simple private VPN. It is a Windows client built on [FlClash](https://github.com/chen08209/FlClash) and the [mihomo](https://github.com/MetaCubeX/mihomo) core.
 
-- **Simple by default.** Four pages (Overview, Nodes, Check, Settings), dark and light themes. Advanced mode brings back every Clash page.
+- **Simple by default.** Five pages (Overview, Nodes, Check, Claude, Settings), dark and light themes. Advanced mode brings back every Clash page.
 - **Smart line.** Fails over between the protocols of one server first (REALITY, Hysteria2, TUIC), so your exit IP stays the same. It moves to another server only when the whole server is down.
 - **AI line.** Claude, ChatGPT and Gemini stay pinned to the main server.
 - **Takeover.** On connect it closes other proxy apps, moves off busy ports and clears stale system proxies. You can turn this off in Settings.
@@ -99,7 +99,7 @@ dart tool/package.dart windows --env stable
   - account usage and expiry
   - the server's own view of the AI sites
   - automatic line-failure reports
-  - updates: the installed app downloads a newer version in the background, checks its release signature and installs it with one tap ("Install & restart")
+- **Updates.** The app checks GitHub Releases (a vps2vpn panel is only a fallback mirror), downloads a newer version in the background, checks its release signature and installs it with one click ("Install & restart").
 - **Clean uninstall.** It clears its system proxy and removes only its own data.
 
 Download the installer from [Releases](https://github.com/xydadada/vps2vpn-client/releases/latest). The project is licensed under GPL-3.0.

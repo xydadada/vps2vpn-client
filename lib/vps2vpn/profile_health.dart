@@ -8,6 +8,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/vps2vpn/kit.dart' show tr, vpsClick;
 import 'package:flutter/widgets.dart';
@@ -32,6 +33,8 @@ class VpsProfileHealth {
     this.added = const [],
     this.removed = 0,
     this.changed = false,
+    this.changeKnown = false,
+    this.nodesKnown = false,
     this.changedAt,
   });
 
@@ -49,10 +52,13 @@ class VpsProfileHealth {
   final int removed;
 
   final bool changed;
+  final bool changeKnown;
+  final bool nodesKnown;
   final DateTime? changedAt;
 
   bool deadAt(DateTime now) =>
       !ok &&
+      unreachable &&
       failures >= vpsDeadAfterTries &&
       failingSince != null &&
       now.difference(failingSince!) >= vpsDeadAfter;
@@ -63,6 +69,7 @@ class VpsProfileHealth {
       added.contains(node);
 
   Map<String, Object?> toJson() => {
+    'schema': 2,
     'at': at?.millisecondsSinceEpoch,
     'ok': ok,
     'error': error,
@@ -72,6 +79,8 @@ class VpsProfileHealth {
     'added': added,
     'removed': removed,
     'changed': changed,
+    'changeKnown': changeKnown,
+    'nodesKnown': nodesKnown,
     'changedAt': changedAt?.millisecondsSinceEpoch,
   };
 
@@ -84,14 +93,18 @@ class VpsProfileHealth {
         ok: json['ok'] != false,
         error: json['error'] is String ? json['error']! as String : null,
         unreachable: json['unreachable'] == true,
-        failingSince: _time(json['failingSince']),
-        failures: json['failures'] is int ? json['failures']! as int : 0,
+        failingSince: json['schema'] == 2 ? _time(json['failingSince']) : null,
+        failures: json['schema'] == 2 && json['failures'] is int
+            ? json['failures']! as int
+            : 0,
         added: [
           for (final n in json['added'] is List ? json['added']! as List : [])
             if (n is String) n,
         ],
         removed: json['removed'] is int ? json['removed']! as int : 0,
         changed: json['changed'] == true,
+        changeKnown: json['changeKnown'] == true,
+        nodesKnown: json['nodesKnown'] == true,
         changedAt: _time(json['changedAt']),
       );
 }
@@ -138,20 +151,17 @@ VpsProfileSnapshot vpsSnapshotOf(List<int> bytes) {
 }
 
 bool vpsUnreachable(Object error) {
-  final t = error.toString().toLowerCase();
-  return const [
-    'socketexception',
-    'connection refused',
-    'connection timed out',
-    'connection error',
-    'connectiontimeout',
-    'connection reset',
-    'network is unreachable',
-    'no route to host',
-    'failed host lookup',
-    'timed out',
-    'timeout',
-  ].any(t.contains);
+  if (error is SocketException || error is TimeoutException) return true;
+  if (error is! DioException || error.response != null) return false;
+  return switch (error.type) {
+    DioExceptionType.connectionError ||
+    DioExceptionType.connectionTimeout ||
+    DioExceptionType.sendTimeout ||
+    DioExceptionType.receiveTimeout => true,
+    DioExceptionType.unknown =>
+      error.error is SocketException || error.error is TimeoutException,
+    _ => false,
+  };
 }
 
 class VpsProfileHealthNotifier extends Notifier<Map<int, VpsProfileHealth>> {
@@ -206,10 +216,9 @@ class VpsProfileHealthNotifier extends Notifier<Map<int, VpsProfileHealth>> {
     final after = await vpsReadSnapshot(id);
     final now = DateTime.now();
     final old = state[id];
-    final changed =
-        before.digest == null ||
-        after.digest == null ||
-        before.digest != after.digest;
+    final changeKnown = before.digest != null && after.digest != null;
+    final changed = changeKnown && before.digest != after.digest;
+    final nodesKnown = before.nodes != null && after.nodes != null;
     final was = before.nodes?.toSet() ?? const <String>{};
     final nodesAfter = after.nodes ?? const <String>[];
     final added = before.nodes == null
@@ -223,10 +232,20 @@ class VpsProfileHealthNotifier extends Notifier<Map<int, VpsProfileHealth>> {
         : was.difference(nodesAfter.toSet()).length;
     final health = VpsProfileHealth(
       at: now,
-      added: changed ? added : old?.added ?? const [],
+      added: changed
+          ? added
+          : changeKnown
+          ? old?.added ?? const []
+          : const [],
       removed: changed ? removed : 0,
       changed: changed,
-      changedAt: changed ? now : old?.changedAt,
+      changeKnown: changeKnown,
+      nodesKnown: nodesKnown,
+      changedAt: changed
+          ? now
+          : changeKnown
+          ? old?.changedAt
+          : null,
     );
     _put(id, health);
     return health;
@@ -235,13 +254,16 @@ class VpsProfileHealthNotifier extends Notifier<Map<int, VpsProfileHealth>> {
   VpsProfileHealth failed(int id, Object error, String message) {
     final now = DateTime.now();
     final old = state[id];
+    final unreachable = vpsUnreachable(error);
+    final sameFailure =
+        old != null && !old.ok && old.unreachable == unreachable;
     final health = VpsProfileHealth(
       at: now,
       ok: false,
       error: message,
-      unreachable: vpsUnreachable(error),
-      failingSince: old != null && !old.ok ? old.failingSince ?? now : now,
-      failures: old != null && !old.ok ? old.failures + 1 : 1,
+      unreachable: unreachable,
+      failingSince: sameFailure ? old.failingSince ?? now : now,
+      failures: sameFailure ? old.failures + 1 : 1,
       added: old?.added ?? const [],
       changedAt: old?.changedAt,
     );
@@ -273,11 +295,25 @@ String vpsUpdateResultText(
       '"$label" did not update: ${h.error ?? ''}',
     );
   }
+  if (!h.changeKnown) {
+    return tr(
+      context,
+      '「$label」已更新，内容变化未能核对',
+      '"$label" updated; content changes could not be compared',
+    );
+  }
   if (!h.changed) {
     return tr(
       context,
       '「$label」已是最新，没有变化',
       '"$label" is up to date; nothing changed',
+    );
+  }
+  if (!h.nodesKnown) {
+    return tr(
+      context,
+      '「$label」已更新，节点变化未能核对',
+      '"$label" updated; node changes could not be compared',
     );
   }
   final parts = <String>[
@@ -316,11 +352,12 @@ String? vpsFailingText(BuildContext context, VpsProfileHealth? h) {
   if (h.deadAt(now)) {
     return tr(
       context,
-      '订阅链接可能已失效（已有 ${_span(context, now.difference(h.failingSince!))}无法连接）。现有节点仍可使用，请向管理员获取新链接，然后点击「替换链接」',
-      'The subscription link may be gone (unreachable for '
-          '${_span(context, now.difference(h.failingSince!))}). Your nodes '
-          'still work; ask the admin for a new link, then '
-          '${vpsClick()} "Replace link"',
+      '订阅链接已有 ${_span(context, now.difference(h.failingSince!))}未能完成连接。已保留现有配置，节点可用性尚未验证。请检查网络或联系管理员；需要新链接时可点击「替换链接」',
+      'The subscription link has not answered for '
+          '${_span(context, now.difference(h.failingSince!))}. The existing '
+          'configuration is retained; node availability has not been verified. '
+          'Check the network or contact the admin. If a new link is needed, '
+          '${vpsClick()} "Replace link".',
     );
   }
   final since = h.failingSince == null
@@ -330,19 +367,19 @@ String? vpsFailingText(BuildContext context, VpsProfileHealth? h) {
     return since == null || h.failures < 2
         ? tr(
             context,
-            '本次未能连接订阅链接，现有节点仍可使用，稍后会重试',
-            'The subscription link did not answer this time; your nodes still work and it is tried again later',
+            '本次未能连接订阅链接，稍后会重试。已保留现有配置，节点可用性尚未验证',
+            'The subscription link did not answer this time and will be tried again later. The existing configuration is retained; node availability has not been verified.',
           )
         : tr(
             context,
-            '订阅链接已有 $since 无法连接，现有节点仍可使用',
-            'The subscription link has not answered for $since; your nodes still work',
+            '订阅链接已有 $since 未能完成连接。已保留现有配置，节点可用性尚未验证',
+            'The subscription link has not answered for $since. The existing configuration is retained; node availability has not been verified.',
           );
   }
   return tr(
     context,
-    '上次更新失败：${h.error ?? ''}',
-    'The last update failed: ${h.error ?? ''}',
+    '上次更新失败：${h.error ?? ''}。已保留现有配置，节点可用性尚未验证',
+    'The last update failed: ${h.error ?? ''}. The existing configuration is retained; node availability has not been verified.',
   );
 }
 

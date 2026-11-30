@@ -18,6 +18,12 @@ struct Script {
 }
 
 impl Script {
+    fn clear_after_stop(&mut self, stopped: bool) {
+        if stopped {
+            self.update(String::new());
+        }
+    }
+
     fn update(&mut self, text: String) -> u64 {
         if self.text != text {
             self.text = text;
@@ -75,11 +81,11 @@ pub fn serve(script: String) -> Option<String> {
 
 /// Forgets the script once the system proxy is off: the listener stays up for
 /// the life of the process and would otherwise keep handing out the rules.
-pub fn clear() {
+pub fn clear_after_stop(stopped: bool) {
     SCRIPT
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .update(String::new());
+        .clear_after_stop(stopped);
 }
 
 fn listener_address() -> Option<SocketAddr> {
@@ -185,7 +191,10 @@ fn is_loopback_host(value: &str) -> bool {
 fn normalize_target_path(target: &str) -> Option<&str> {
     // `get` instead of `[..7]`: byte 7 of a non-ASCII target can fall inside a
     // character, and slicing there panics, which aborts a release build.
-    let path = if target.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("http://")) {
+    let path = if target
+        .get(..7)
+        .is_some_and(|s| s.eq_ignore_ascii_case("http://"))
+    {
         let rest = &target[7..];
         let (authority, path_and_query) = match rest.find(['/', '?']) {
             Some(index) => (&rest[..index], &rest[index..]),
@@ -271,6 +280,18 @@ mod tests {
 
     fn text(bytes: Vec<u8>) -> String {
         String::from_utf8(bytes).unwrap()
+    }
+
+    #[test]
+    fn failed_stop_keeps_the_script_and_revision_until_cleanup_succeeds() {
+        let mut script = Script::default();
+        let revision = script.update("REDACTED_RULES".into());
+        script.clear_after_stop(false);
+        assert_eq!(script.text, "REDACTED_RULES");
+        assert_eq!(script.revision, revision);
+        script.clear_after_stop(true);
+        assert!(script.text.is_empty());
+        assert_ne!(script.revision, revision);
     }
 
     #[test]

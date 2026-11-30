@@ -11,6 +11,7 @@ import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/node_status.dart';
 import 'package:fl_clash/vps2vpn/profile_health.dart';
 import 'package:fl_clash/vps2vpn/shell.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -113,10 +114,10 @@ final _byLatency = ValueNotifier<bool>(true);
 /// Per node: whether Claude and ChatGPT both open through it, from the last
 /// "Test AI" this session.
 final _aiOk = ValueNotifier<Map<String, bool>>(const {});
-(int?, DateTime?)? _aiOkProfile;
+(int?, String?, DateTime?)? _aiOkProfile;
 
-(int?, DateTime?) _profileKey(Profile? profile) =>
-    (profile?.id, profile?.lastUpdateDate);
+(int?, String?, DateTime?) _profileKey(Profile? profile) =>
+    (profile?.id, profile?.url, profile?.lastUpdateDate);
 
 /// Sort key: answered lines by latency, then untested, then timeouts.
 int _rank(int? d) => switch (d) {
@@ -140,6 +141,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
   String? _groupName;
   bool _testing = false;
   bool _testingAi = false;
+  var _aiRun = 0;
 
   void _aiChanged() => setState(() {});
 
@@ -155,10 +157,21 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     super.dispose();
   }
 
+  void _cancelAi() {
+    _aiRun++;
+    if (_testingAi) setState(() => _testingAi = false);
+  }
+
   Future<void> _testAi(Group group) async {
-    if (_testingAi) return;
+    if (_testingAi || !ref.read(isStartProvider)) return;
     setState(() => _testingAi = true);
+    final run = ++_aiRun;
     final key = _profileKey(ref.read(currentProfileProvider));
+    bool isCurrent() =>
+        mounted &&
+        run == _aiRun &&
+        key == _profileKey(ref.read(currentProfileProvider)) &&
+        ref.read(isStartProvider);
     if (_aiOkProfile != key) {
       _aiOkProfile = key;
       _aiOk.value = const {};
@@ -175,28 +188,35 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     };
     try {
       for (var i = 0; i < names.length; i += 3) {
+        if (!isCurrent()) return;
         await Future.wait([
           for (final name in names.skip(i).take(3))
             checkServices(
               core,
               proxyName: name,
               targets: const [ServiceTarget.claude, ServiceTarget.chatgpt],
-            ).then(
-              (checks) => _aiOk.value = {
-                ..._aiOk.value,
-                name:
-                    checks.values.length == 2 &&
-                    checks.values.every(
-                      (c) => c.status == ServiceProbeStatus.available,
-                    ),
+            ).then<void>(
+              (checks) {
+                if (!isCurrent()) return;
+                _aiOk.value = {
+                  ..._aiOk.value,
+                  name:
+                      checks.values.length == 2 &&
+                      checks.values.every(
+                        (c) => c.status == ServiceProbeStatus.available,
+                      ),
+                };
               },
-              onError: (_) => _aiOk.value = {..._aiOk.value, name: false},
+              onError: (Object _) {
+                if (isCurrent()) {
+                  _aiOk.value = {..._aiOk.value, name: false};
+                }
+              },
             ),
         ]);
-        if (!mounted) return;
       }
     } finally {
-      if (mounted) setState(() => _testingAi = false);
+      if (mounted && run == _aiRun) setState(() => _testingAi = false);
     }
   }
 
@@ -245,14 +265,27 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(currentProfileProvider.select(_profileKey), (_, _) {
+      _cancelAi();
+    });
+    ref.listen(isStartProvider, (_, running) {
+      if (!running) _cancelAi();
+    });
     final p = VpsPalette.of(context);
+    ref.listen(patchClashConfigProvider.select((s) => s.mode), (_, next) {
+      _groupName = next == Mode.global ? 'GLOBAL' : null;
+    });
+    final mode = ref.watch(patchClashConfigProvider.select((s) => s.mode));
     final groups = ref
         .watch(currentGroupsStateProvider)
         .value
-        .where((g) => g.hidden != true)
+        .where(
+          (g) =>
+              g.hidden != true || (mode == Mode.global && g.name == 'GLOBAL'),
+        )
         .toList();
     final hasProfile = ref.watch(profilesProvider.select((s) => s.isNotEmpty));
-    final fallback = mainGroup(groups);
+    final fallback = mainGroup(groups, mode: mode);
     final group = groups.firstWhere(
       (g) => g.name == _groupName,
       orElse: () => fallback ?? const Group(type: GroupType.Selector, name: ''),
@@ -336,7 +369,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
       }
     }
     final proxies = [...group.all];
-    final status = vpsNodeStatusByName(ref.watch(vpsNodeStatusProvider));
+    final status = ref.watch(vpsNodeStatusIndexProvider);
     int standing(String name) => switch (status[name]?.state) {
       VpsNodeState.maintenance => 2,
       VpsNodeState.congested => 1,
@@ -545,6 +578,8 @@ class _GroupTabsState extends State<_GroupTabs> {
   final _selectedKey = GlobalKey();
   var _fadeStart = false;
   var _fadeEnd = false;
+  double? _layoutWidth;
+  var _revealPending = false;
 
   @override
   void initState() {
@@ -554,9 +589,18 @@ class _GroupTabsState extends State<_GroupTabs> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reveal();
+  }
+
+  @override
   void didUpdateWidget(_GroupTabs old) {
     super.didUpdateWidget(old);
-    if (old.selected != widget.selected) _reveal();
+    if (old.selected != widget.selected ||
+        !listEquals(old.names, widget.names)) {
+      _reveal();
+    }
   }
 
   @override
@@ -566,11 +610,14 @@ class _GroupTabsState extends State<_GroupTabs> {
   }
 
   void _reveal() {
+    if (_revealPending) return;
+    _revealPending = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _revealPending = false;
       final target = _selectedKey.currentContext;
       if (!mounted || target == null || !_scroll.hasClients) return;
-      Scrollable.ensureVisible(
-        target,
+      _scroll.position.ensureVisible(
+        target.findRenderObject()!,
         alignment: 0.5,
         duration: VpsMotion.medium,
         curve: VpsMotion.settle,
@@ -580,7 +627,7 @@ class _GroupTabsState extends State<_GroupTabs> {
   }
 
   void _edges() {
-    if (!_scroll.hasClients) return;
+    if (!mounted || !_scroll.hasClients) return;
     final pos = _scroll.position;
     final start = pos.pixels > 1;
     final end = pos.pixels < pos.maxScrollExtent - 1;
@@ -635,6 +682,10 @@ class _GroupTabsState extends State<_GroupTabs> {
     );
     return LayoutBuilder(
       builder: (context, c) {
+        if (_layoutWidth != c.maxWidth) {
+          _layoutWidth = c.maxWidth;
+          _reveal();
+        }
         if (_rows(widths, c.maxWidth) <= _maxRows) {
           return Wrap(
             spacing: _gap,
@@ -774,9 +825,7 @@ class _ProxyCard extends ConsumerWidget {
     final status = pinned
         ? null
         : ref.watch(
-            vpsNodeStatusProvider.select(
-              (nodes) => vpsNodeStatusByName(nodes)[proxy.name],
-            ),
+            vpsNodeStatusIndexProvider.select((index) => index[proxy.name]),
           );
     final down = status?.state == VpsNodeState.maintenance;
     final busy = status?.state == VpsNodeState.congested;
@@ -939,7 +988,7 @@ extension on _ProxyCard {
     }
     if (proxy.name == vpsSmartGroupName) {
       return TextSpan(
-        text: using
+        text: selected
             ? tr(context, '使用中 · 自动选最快', 'In use · auto')
             : tr(context, '推荐 · 自动选最快', 'Picks the fastest'),
       );

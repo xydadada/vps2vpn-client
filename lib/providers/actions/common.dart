@@ -4,6 +4,7 @@ part of '../action.dart';
 class CommonAction extends _$CommonAction {
   CoreController get _core => ref.read(coreHandlerProvider);
   bool _isUpdatingTraffic = false;
+  bool _isInstallingUpdate = false;
   CancelToken? _updateCancelToken;
 
   @override
@@ -283,46 +284,72 @@ class CommonAction extends _$CommonAction {
   }
 
   Future<void> installUpdate() async {
+    if (_isInstallingUpdate || !ref.mounted) return;
     final download = ref.read(updateDownloadStateProvider);
     if (download is! UpdateReady) return;
-    if (!await vpsInstallerVerified(download.path)) {
-      ref.read(updateDownloadStateProvider.notifier).value = null;
-      await clearUpdateDownloads();
-      final zh = currentAppLocalizations.localeName.startsWith('zh');
-      await _showUpdateFailure(
-        zh
-            ? '安装包在安装前的复查中没有通过，已删除，没有安装。请重新检查更新。'
-            : 'The installer failed its check before installing. It was '
-                  'deleted and not installed. Check for updates again.',
-      );
-      return;
-    }
-    if (system.isAndroid) {
-      ref.read(updateDownloadStateProvider.notifier).value = null;
-      final status = await app?.installPackage(download.path);
-      await clearUpdateDownloads();
-      if (status != null && packageInstallFailed(status)) {
+    final installer = ref.read(updateInstallerProvider);
+    bool current() =>
+        ref.mounted &&
+        identical(ref.read(updateDownloadStateProvider), download);
+    _isInstallingUpdate = true;
+    Object? held;
+    try {
+      if (!installer.isAndroid) {
+        // Held from before the check until after the launch, so the
+        // installer that runs is the one that was checked.
+        held = installer.hold(download.path);
+        if (held == null) {
+          await _showUpdateFailure(currentAppLocalizations.updateInstallFailed);
+          return;
+        }
+      }
+      final verified = await installer.verify(download.path);
+      if (!current()) return;
+      if (!verified) {
+        ref.read(updateDownloadStateProvider.notifier).value = null;
+        final zh = currentAppLocalizations.localeName.startsWith('zh');
+        await _showUpdateFailure(
+          zh
+              ? '安装包在安装前的复查中没有通过，没有安装。请重新检查更新。'
+              : 'The installer failed its check before installing. It was '
+                    'not installed. Check for updates again.',
+        );
+        return;
+      }
+      if (installer.isAndroid) {
+        final status = await installer.installPackage(download.path);
+        if (!current()) return;
+        ref.read(updateDownloadStateProvider.notifier).value = null;
+        if (status != null && packageInstallFailed(status)) {
+          await _showUpdateFailure(currentAppLocalizations.updateInstallFailed);
+        }
+        return;
+      }
+      final started = installer.runWindows(download.path);
+      if (started == true) {
+        await ref.read(systemActionProvider.notifier).handleExit();
+      } else if (started == false) {
+        final zh = currentAppLocalizations.localeName.startsWith('zh');
+        await _showUpdateFailure(
+          !vps2vpnUpdatesDisabled
+              ? currentAppLocalizations.updateInstallFailed
+              : zh
+              ? '没能开始安装：安装需要管理员同意。请再安装一次，在弹出的窗口里点击「是」；'
+                    '如果它要管理员密码而你没有，就到下载页下载安装包，交给这台电脑的管理员安装。'
+              : 'The install did not start: it needs an administrator to allow '
+                    'it. Try the install again and click "Yes" in the window '
+                    'that opens; if it asks for an administrator password you '
+                    'do not have, download the installer from the download '
+                    "page and ask this computer's administrator to run it.",
+        );
+      }
+    } on Exception {
+      if (current()) {
         await _showUpdateFailure(currentAppLocalizations.updateInstallFailed);
       }
-      return;
-    }
-    final started = windows?.runas(download.path, windowsUpdateArguments(pid));
-    if (started == true) {
-      await ref.read(systemActionProvider.notifier).handleExit();
-    } else if (started == false) {
-      final zh = currentAppLocalizations.localeName.startsWith('zh');
-      await _showUpdateFailure(
-        !vps2vpnUpdatesDisabled
-            ? currentAppLocalizations.updateInstallFailed
-            : zh
-            ? '没能开始安装：安装需要管理员同意。请再安装一次，在弹出的窗口里点击「是」；'
-                  '如果它要管理员密码而你没有，就到下载页下载安装包，交给这台电脑的管理员安装。'
-            : 'The install did not start: it needs an administrator to allow '
-                  'it. Try the install again and click "Yes" in the window '
-                  'that opens; if it asks for an administrator password you '
-                  'do not have, download the installer from the download '
-                  "page and ask this computer's administrator to run it.",
-      );
+    } finally {
+      if (held != null) installer.release(held);
+      _isInstallingUpdate = false;
     }
   }
 

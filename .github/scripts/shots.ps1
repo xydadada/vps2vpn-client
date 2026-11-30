@@ -7,6 +7,8 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 $pics = Join-Path $Out 'pages'
 
+$completed = $false
+$failureType = ''
 try {
   Start-Upstream $Out
   # The panel's shape (Chinese group names, Hysteria2, VLESS REALITY and TUIC
@@ -81,7 +83,11 @@ rules:
   $count = @(Get-ChildItem $pics -Filter '*.png' -ErrorAction SilentlyContinue).Count
   Check ($count -ge 60) "pages photographed: $count"
   if (Test-Path (Join-Path $pics 'shots.log')) { Get-Content (Join-Path $pics 'shots.log') | Select-Object -Last 15 }
+  $completed = $true
+} catch {
+  $failureType = $_.Exception.GetType().FullName
+  throw
 } finally {
   Stop-App
-  Finish
+  Finish -Completed:$completed -FailureType $failureType
 }

@@ -29,6 +29,8 @@ enum VpsDeviceOutcome {
   rejected,
   unreachable,
   maybeDone,
+  notSaved,
+  sourceChanged,
 }
 
 /// A path under `<sub>/api/`, with a JSON body for a POST.
@@ -93,15 +95,35 @@ Future<void> Function(String key, String value) vpsDeviceSave =
     preferences.setVpsDevice;
 
 String? _deviceId;
+Future<String>? _deviceIdPending;
+String? _deviceIdToSave;
+
+@visibleForTesting
+void vpsResetDeviceId() {
+  _deviceId = null;
+  _deviceIdPending = null;
+  _deviceIdToSave = null;
+}
 
 /// Made once and kept in this user's own settings, so each account on a
 /// shared computer is its own device.
-Future<String> vpsDeviceId() async {
-  if (_deviceId != null) return _deviceId!;
-  final stored = (await vpsDeviceLoad('Id'))?.toLowerCase();
-  if (stored != null && _uuidShape.hasMatch(stored)) return _deviceId = stored;
-  final made = vpsNewDeviceId();
+Future<String> vpsDeviceId() {
+  if (_deviceId case final id?) return Future.value(id);
+  return _deviceIdPending ??= _loadDeviceId().whenComplete(
+    () => _deviceIdPending = null,
+  );
+}
+
+Future<String> _loadDeviceId() async {
+  if (_deviceIdToSave == null) {
+    final stored = (await vpsDeviceLoad('Id'))?.toLowerCase();
+    if (stored != null && _uuidShape.hasMatch(stored)) {
+      return _deviceId = stored;
+    }
+  }
+  final made = _deviceIdToSave ??= vpsNewDeviceId();
   await vpsDeviceSave('Id', made);
+  _deviceIdToSave = null;
   return _deviceId = made;
 }
 
@@ -162,11 +184,16 @@ Future<VpsDeviceOutcome> vpsDeviceBeat({
   required Map<String, Object?> body,
   required void Function(bool removed) mark,
   required FutureOr<void> Function() disconnect,
+  bool Function()? isCurrent,
 }) async {
   final (outcome, json) = await _ask(call, 'device', body: body);
+  if (isCurrent != null && !isCurrent()) return outcome;
   switch (outcome) {
     case VpsDeviceOutcome.ok:
-      final removed = json['revoked'] == true;
+      if (json['ok'] != true || json['revoked'] is! bool) {
+        return VpsDeviceOutcome.unreachable;
+      }
+      final removed = json['revoked']! as bool;
       mark(removed);
       if (removed) await disconnect();
     case VpsDeviceOutcome.featureOff:
@@ -292,6 +319,7 @@ typedef VpsKickPending = ({
   String oldUrl,
   String requestId,
   DateTime at,
+  String? newUrl,
 });
 
 Future<VpsKickPending?> vpsLoadKickPending() async {
@@ -307,11 +335,17 @@ Future<VpsKickPending?> vpsLoadKickPending() async {
     if (id is! int || url is! String || request is! String || at is! int) {
       return null;
     }
+    if (vpsApiBase(url) == null ||
+        at < 0 ||
+        !RegExp(r'^[A-Za-z0-9_-]{22,128}$').hasMatch(request)) {
+      return null;
+    }
     return (
       profileId: id,
       oldUrl: url,
       requestId: request,
       at: DateTime.fromMillisecondsSinceEpoch(at),
+      newUrl: j['new_url'] is String ? j['new_url'] as String : null,
     );
   } catch (_) {
     return null;
@@ -327,6 +361,7 @@ Future<void> vpsSaveKickPending(VpsKickPending? p) => vpsDeviceSave(
           'url': p.oldUrl,
           'request': p.requestId,
           'at': p.at.millisecondsSinceEpoch,
+          if (p.newUrl != null) 'new_url': p.newUrl,
         }),
 );
 
@@ -340,7 +375,7 @@ Future<VpsKickResult> vpsKickOthers({
   required Uri base,
   required String ownId,
   required String requestId,
-  required void Function(String link) adopt,
+  required FutureOr<void> Function(String link) adopt,
   required Future<void> Function() refetch,
   bool resumed = false,
   List<Duration> backoff = const [
@@ -373,7 +408,17 @@ Future<VpsKickResult> vpsKickOthers({
   if (link == null) {
     return (outcome: VpsDeviceOutcome.rejected, link: null, switched: false);
   }
-  adopt(link);
+  try {
+    await adopt(link);
+  } on _KickSourceChanged {
+    return (
+      outcome: VpsDeviceOutcome.sourceChanged,
+      link: link,
+      switched: false,
+    );
+  } catch (_) {
+    return (outcome: VpsDeviceOutcome.notSaved, link: link, switched: false);
+  }
   try {
     await refetch();
   } catch (_) {
@@ -382,14 +427,81 @@ Future<VpsKickResult> vpsKickOthers({
   return (outcome: VpsDeviceOutcome.ok, link: link, switched: true);
 }
 
+class _KickSourceChanged implements Exception {}
+
 var _kicking = false;
 
-/// What is in flight stays on disk until the panel has answered, so a
-/// restart within [vpsKickReplayWindow] sends the same request again.
+/// Clearing is an explicit recovery decision and cannot race a new rotation.
+Future<bool> vpsForgetKickPending(String requestId) async {
+  if (_kicking) return false;
+  _kicking = true;
+  try {
+    final pending = await vpsLoadKickPending();
+    if (pending == null || pending.requestId != requestId) return false;
+    await vpsSaveKickPending(null);
+    return true;
+  } finally {
+    _kicking = false;
+  }
+}
+
+Future<void> vpsShowKickRecovery({bool allowForget = false}) async {
+  final pending = await vpsLoadKickPending();
+  final context = globalState.navigatorKey.currentContext;
+  if (pending == null || context == null || !context.mounted) return;
+  final base = vpsApiBase(pending.oldUrl);
+  final link = base == null
+      ? null
+      : vpsKickLink(base, {'sub_url': pending.newUrl});
+  if (link != null) {
+    await dialogs.showQrCode(
+      title: tr(
+        context,
+        '上次设备下线操作的新链接',
+        'New link from the earlier device sign-out',
+      ),
+      data: link,
+      message: tr(
+        context,
+        '这是上次设备下线操作返回的链接。订阅被删除或改过时不会自动覆盖；可复制并手动导入。',
+        'This link belongs to the earlier sign-out. Deleted or changed subscriptions are not overwritten. Copy and import it if needed.',
+      ),
+    );
+  }
+  if (!allowForget || !context.mounted) return;
+  final forget = await dialogs.showMessage(
+    title: tr(context, '清除这条恢复记录？', 'Clear this recovery record?'),
+    message: TextSpan(
+      text: link == null
+          ? tr(
+              context,
+              '上次操作可能已经在服务器完成，本机还没有新链接。请先到会员中心取回可用订阅；清除记录后不会再重试上次请求。',
+              'The earlier operation may have completed on the server, but this device has no new link. Recover a working subscription from the member center first. Clearing stops retries of the earlier request.',
+            )
+          : tr(
+              context,
+              '请先保存或导入刚才的新链接。清除后，本机将不再保留这条恢复记录。',
+              'Save or import the new link first. Clearing removes this device’s recovery copy.',
+            ),
+    ),
+    confirmText: tr(context, '已完成恢复，清除', 'Recovered; clear record'),
+    destructive: true,
+  );
+  if (forget == true) {
+    try {
+      await vpsForgetKickPending(pending.requestId);
+    } catch (_) {
+      if (context.mounted) {
+        dialogs.showBanner(_outcomeText(context, VpsDeviceOutcome.notSaved));
+      }
+    }
+  }
+}
+
 Future<VpsKickResult?> vpsRunKick({
   required VpsDeviceCall call,
   required Profile profile,
-  required void Function(Profile moved) put,
+  required Future<Profile?> Function(String link) adopt,
   required Future<void> Function(Profile moved) update,
   VpsKickPending? resume,
   Future<void> Function(Duration) wait = Future<void>.delayed,
@@ -398,31 +510,96 @@ Future<VpsKickResult?> vpsRunKick({
   if (base == null || _kicking) return null;
   _kicking = true;
   try {
-    final pending =
-        resume ??
+    final kept = resume ?? await vpsLoadKickPending();
+    if (kept != null &&
+        (kept.profileId != profile.id ||
+            (profile.url != kept.oldUrl && profile.url != kept.newUrl))) {
+      return (
+        outcome: VpsDeviceOutcome.sourceChanged,
+        link: null,
+        switched: false,
+      );
+    }
+    var pending =
+        kept ??
         (
           profileId: profile.id,
           oldUrl: profile.url,
           requestId: vpsNewRequestId(),
           at: DateTime.now(),
+          newUrl: null,
         );
-    if (resume == null) await vpsSaveKickPending(pending);
+    String ownId;
+    try {
+      await vpsSaveKickPending(pending);
+      ownId = await vpsDeviceId();
+    } catch (_) {
+      return (
+        outcome: VpsDeviceOutcome.notSaved,
+        link: pending.newUrl,
+        switched: false,
+      );
+    }
     Profile? moved;
-    final result = await vpsKickOthers(
-      call: call,
-      base: base,
-      ownId: await vpsDeviceId(),
-      requestId: pending.requestId,
-      resumed: resume != null,
-      wait: wait,
-      adopt: (link) {
-        moved = profile.copyWith(url: link);
-        put(moved!);
-      },
-      refetch: () => update(moved!),
-    );
-    if (result.outcome != VpsDeviceOutcome.unreachable) {
-      await vpsSaveKickPending(null);
+    Future<void> receive(String link) async {
+      pending = (
+        profileId: pending.profileId,
+        oldUrl: pending.oldUrl,
+        requestId: pending.requestId,
+        at: pending.at,
+        newUrl: link,
+      );
+      await vpsSaveKickPending(pending);
+      moved = await adopt(link);
+      if (moved == null) throw _KickSourceChanged();
+    }
+
+    VpsKickResult result;
+    if (pending.newUrl case final link?) {
+      if (vpsKickLink(vpsApiBase(pending.oldUrl)!, {'sub_url': link}) != link) {
+        return (
+          outcome: VpsDeviceOutcome.rejected,
+          link: null,
+          switched: false,
+        );
+      }
+      try {
+        await receive(link);
+        var fetched = false;
+        try {
+          await update(moved!);
+          fetched = true;
+        } catch (_) {}
+        result = (outcome: VpsDeviceOutcome.ok, link: link, switched: fetched);
+      } on _KickSourceChanged {
+        result = (
+          outcome: VpsDeviceOutcome.sourceChanged,
+          link: link,
+          switched: false,
+        );
+      } catch (_) {
+        result = (
+          outcome: VpsDeviceOutcome.notSaved,
+          link: link,
+          switched: false,
+        );
+      }
+    } else {
+      result = await vpsKickOthers(
+        call: call,
+        base: vpsApiBase(pending.oldUrl)!,
+        ownId: ownId,
+        requestId: pending.requestId,
+        resumed: kept != null,
+        wait: wait,
+        adopt: receive,
+        refetch: () => update(moved!),
+      );
+    }
+    if (result.outcome != VpsDeviceOutcome.unreachable &&
+        result.outcome != VpsDeviceOutcome.notSaved &&
+        result.outcome != VpsDeviceOutcome.sourceChanged) {
+      await vpsSaveKickPending(null).catchError((_) {});
     }
     return result;
   } finally {
@@ -431,59 +608,69 @@ Future<VpsKickResult?> vpsRunKick({
 }
 
 /// A sign-out cut short by a restart or a dead network goes on by itself.
+final _shownKickRecovery = <String>{};
+
 final vpsKickResumeProvider = Provider.autoDispose<void>((ref) {
   if (Platform.environment.containsKey('FLUTTER_TEST')) return;
   ref.watch(isStartProvider);
   final calls = ref.read(vpsDeviceCallsProvider);
-  final profiles = ref.read(profilesProvider);
-  final put = ref.read(profilesProvider.notifier).put;
+  final owner = ref.read(profilesProvider.notifier);
   final actions = ref.read(profilesActionProvider.notifier);
-  unawaited(() async {
-    final pending = await vpsLoadKickPending();
-    if (pending == null) return;
-    final profile = profiles.getProfile(pending.profileId);
-    final base = vpsApiBase(pending.oldUrl);
-    final context = globalState.navigatorKey.currentContext;
-    if (profile == null || profile.url != pending.oldUrl || base == null) {
-      await vpsSaveKickPending(null);
-      return;
-    }
-    if (DateTime.now().difference(pending.at) > vpsKickReplayWindow) {
-      await vpsSaveKickPending(null);
-      if (context != null && context.mounted) {
-        dialogs.showBanner(_outcomeText(context, VpsDeviceOutcome.maybeDone));
+  unawaited(
+    () async {
+      final pending = await vpsLoadKickPending();
+      if (pending == null || !ref.mounted) return;
+      final profile = ref.read(profilesProvider).getProfile(pending.profileId);
+      final base = vpsApiBase(pending.oldUrl);
+      if (base == null) return;
+      var link = pending.newUrl;
+      if (profile != null &&
+          (profile.url == pending.oldUrl || profile.url == pending.newUrl)) {
+        if (link == null &&
+            DateTime.now().difference(pending.at) > vpsKickReplayWindow) {
+          return;
+        }
+        final source = owner.sourceIdentity(profile.id);
+        final result = await vpsRunKick(
+          call: calls(base),
+          profile: profile,
+          resume: pending,
+          adopt: (url) => source == null
+              ? Future.value(null)
+              : owner.adoptUrl(
+                  id: profile.id,
+                  source: source,
+                  oldUrl: profile.url,
+                  newUrl: url,
+                ),
+          update: actions.refreshProfileSource,
+        );
+        link = result?.link ?? link;
       }
-      return;
-    }
-    final result = await vpsRunKick(
-      call: calls(base),
-      profile: profile,
-      put: put,
-      update: actions.updateProfile,
-      resume: pending,
-    );
-    final now = globalState.navigatorKey.currentContext;
-    if (result == null || now == null || !now.mounted) return;
-    final link = result.link;
-    if (link == null) {
-      if (result.outcome != VpsDeviceOutcome.unreachable) {
-        dialogs.showBanner(_outcomeText(now, result.outcome));
+      final context = globalState.navigatorKey.currentContext;
+      if (link == null ||
+          context == null ||
+          !context.mounted ||
+          !_shownKickRecovery.add(pending.requestId)) {
+        return;
       }
-      return;
-    }
-    unawaited(
-      dialogs.showQrCode(
-        title: tr(now, '其他设备已下线，本机已换上新链接', 'Other devices signed out'),
+      // Successful adoption clears the record; its link still belongs in the
+      // completion notice. Conflicts keep a separate, explicitly owned record.
+      await dialogs.showQrCode(
+        title: tr(
+          context,
+          '上次设备下线操作的新链接',
+          'New link from the earlier device sign-out',
+        ),
         data: link,
         message: tr(
-          now,
-          '其他设备如需继续使用，请扫码或复制这条新链接重新导入。',
-          'This device is on a new link. Scan or copy it on any other device '
-              'you still use.',
+          context,
+          '这是上次操作返回的新链接，请妥善保存。订阅被删除或改过时不会自动覆盖，可手动导入。',
+          'Keep this new link from the earlier operation. Deleted or changed subscriptions are not overwritten; import it manually if needed.',
         ),
-      ),
-    );
-  }());
+      );
+    }().catchError((Object _) {}),
+  );
 });
 
 Future<String?> Function() vpsRemovedLoad = () => vpsDeviceLoad('Removed');
@@ -492,6 +679,10 @@ Future<void> Function(String) vpsRemovedSave = (value) =>
 
 /// Subscriptions (by profile id) whose owner removed this device.
 class VpsRemoved extends Notifier<Set<int>> {
+  var _loaded = false;
+  final _changes = <int, bool>{};
+  var _writing = Future<void>.value();
+
   @override
   Set<int> build() {
     unawaited(_load());
@@ -503,14 +694,33 @@ class VpsRemoved extends Notifier<Set<int>> {
       final raw = await vpsRemovedLoad();
       if (raw == null || !ref.mounted) return;
       final list = jsonDecode(raw);
-      if (list is List) state = {...state, ...list.whereType<int>()};
-    } catch (_) {}
+      if (list is List) {
+        final restored = list.whereType<int>().toSet();
+        for (final entry in _changes.entries) {
+          entry.value ? restored.add(entry.key) : restored.remove(entry.key);
+        }
+        state = restored;
+      }
+    } catch (_) {
+    } finally {
+      if (ref.mounted) {
+        _loaded = true;
+        if (_changes.isNotEmpty) _save();
+        _changes.clear();
+      }
+    }
   }
 
   void mark(int profileId, bool removed) {
+    if (!_loaded) _changes[profileId] = removed;
     if (state.contains(profileId) == removed) return;
     state = removed ? {...state, profileId} : ({...state}..remove(profileId));
-    unawaited(vpsRemovedSave(jsonEncode(state.toList())).catchError((_) {}));
+    if (_loaded) _save();
+  }
+
+  void _save() {
+    final value = jsonEncode(state.toList());
+    _writing = _writing.then((_) => vpsRemovedSave(value)).catchError((_) {});
   }
 }
 
@@ -565,17 +775,22 @@ final vpsDeviceSyncProvider = Provider.autoDispose<void>((ref) {
       return;
     }
     _beatAt[profileId] = now;
+    String id;
+    try {
+      id = await vpsDeviceId();
+    } catch (_) {
+      return;
+    }
+    if (!ref.mounted) return;
     var told = false;
     await vpsDeviceBeat(
       call: call,
-      body: vpsCheckInBody(
-        id: await vpsDeviceId(),
-        version: globalState.packageInfo.version,
-      ),
+      body: vpsCheckInBody(id: id, version: globalState.packageInfo.version),
       mark: (r) {
         told = r && !ref.read(vpsRemovedProvider).contains(profileId);
         removed.mark(profileId, r);
       },
+      isCurrent: () => ref.mounted,
       disconnect: () async {
         if (!ref.mounted || !ref.read(isStartProvider)) return;
         await globalState.safeRun(
@@ -613,43 +828,63 @@ String _ago(BuildContext context, DateTime? at) {
   return tr(context, '${d.inDays} 天前', '${d.inDays} d ago');
 }
 
-String _outcomeText(BuildContext context, VpsDeviceOutcome outcome) =>
-    switch (outcome) {
-      VpsDeviceOutcome.ok => '',
-      VpsDeviceOutcome.featureOff => tr(
-        context,
-        '账号所有者没有开启设备管理',
-        'The account owner has device management off',
-      ),
-      VpsDeviceOutcome.notFound => tr(
-        context,
-        '找不到这台设备或订阅链接已失效',
-        'No such device, or the subscription link no longer works',
-      ),
-      VpsDeviceOutcome.rateLimited => tr(
-        context,
-        '操作太频繁了，过一会儿再试',
-        'Too many tries; wait a while and try again',
-      ),
-      VpsDeviceOutcome.rejected => tr(
-        context,
-        '服务器没有接受这个操作',
-        'The server refused it',
-      ),
-      VpsDeviceOutcome.unreachable => tr(
-        context,
-        '现在连不上服务器，稍后再试',
-        'The server is out of reach; try again later',
-      ),
-      VpsDeviceOutcome.maybeDone => tr(
-        context,
-        '可能已经生效，请到会员页查看新链接',
-        'It may have gone through; look for the new link on the member page',
-      ),
-    };
+String _outcomeText(
+  BuildContext context,
+  VpsDeviceOutcome outcome,
+) => switch (outcome) {
+  VpsDeviceOutcome.ok => '',
+  VpsDeviceOutcome.notSaved => tr(
+    context,
+    '新链接尚未保存到订阅，请保留这份链接并检查本机存储后重试。',
+    'The new link was not saved to the subscription. Keep a copy and check local storage before retrying.',
+  ),
+  VpsDeviceOutcome.sourceChanged => tr(
+    context,
+    '订阅已删除或变更，没有覆盖当前配置。若有返回的新链接，请保留并手动导入。',
+    'The subscription was deleted or changed and was not overwritten. Keep and manually import any returned new link.',
+  ),
+  VpsDeviceOutcome.featureOff => tr(
+    context,
+    '账号所有者没有开启设备管理',
+    'The account owner has device management off',
+  ),
+  VpsDeviceOutcome.notFound => tr(
+    context,
+    '找不到这台设备或订阅链接已失效',
+    'No such device, or the subscription link no longer works',
+  ),
+  VpsDeviceOutcome.rateLimited => tr(
+    context,
+    '操作太频繁了，过一会儿再试',
+    'Too many tries; wait a while and try again',
+  ),
+  VpsDeviceOutcome.rejected => tr(
+    context,
+    '服务器没有接受这个操作',
+    'The server refused it',
+  ),
+  VpsDeviceOutcome.unreachable => tr(
+    context,
+    '现在连不上服务器，稍后再试',
+    'The server is out of reach; try again later',
+  ),
+  VpsDeviceOutcome.maybeDone => tr(
+    context,
+    '可能已经生效，请到会员页查看新链接',
+    'It may have gone through; look for the new link on the member page',
+  ),
+};
 
 Future<void> _copyRestoreNote(BuildContext context) async {
-  final id = await vpsDeviceId();
+  String id;
+  try {
+    id = await vpsDeviceId();
+  } catch (_) {
+    if (context.mounted) {
+      dialogs.showBanner(_outcomeText(context, VpsDeviceOutcome.notSaved));
+    }
+    return;
+  }
   if (!context.mounted) return;
   final name = vpsDeviceName();
   await Clipboard.setData(
@@ -673,6 +908,13 @@ Future<void> _copyRestoreNote(BuildContext context) async {
   );
 }
 
+class _DeviceRemovedKey extends ValueKey<(int, String)> {
+  const _DeviceRemovedKey(int id, String url) : super((id, url));
+
+  @override
+  String toString() => '[DeviceRemovedNotice profile ${value.$1}]';
+}
+
 class VpsDeviceRemovedNotice extends ConsumerWidget {
   const VpsDeviceRemovedNotice({super.key});
 
@@ -683,7 +925,96 @@ class VpsDeviceRemovedNotice extends ConsumerWidget {
         !ref.watch(vpsRemovedProvider).contains(profile.id)) {
       return const SizedBox.shrink();
     }
+    return _DeviceRemovedNotice(
+      key: _DeviceRemovedKey(profile.id, profile.url),
+      profile: profile,
+    );
+  }
+}
+
+class _DeviceRemovedNotice extends ConsumerStatefulWidget {
+  const _DeviceRemovedNotice({required this.profile, super.key});
+
+  final Profile profile;
+
+  @override
+  ConsumerState<_DeviceRemovedNotice> createState() =>
+      _DeviceRemovedNoticeState();
+}
+
+class _DeviceRemovedNoticeState extends ConsumerState<_DeviceRemovedNotice> {
+  var _checking = false;
+  String? _error;
+
+  bool _isCurrent() {
+    if (!mounted) return false;
+    final profile = ref.read(currentProfileProvider);
+    final member = ref.read(vpsMemberProvider);
+    return profile?.id == widget.profile.id &&
+        profile?.url == widget.profile.url &&
+        !member.isLoading &&
+        !member.hasError &&
+        member.value?.member != null &&
+        ref.read(vpsRemovedProvider).contains(widget.profile.id);
+  }
+
+  Future<void> _recheck() async {
+    if (_checking || !_isCurrent()) return;
+    setState(() {
+      _checking = true;
+      _error = null;
+    });
+    try {
+      final base = vpsApiBase(widget.profile.url);
+      if (base == null) throw StateError('Device API unavailable');
+      final call = ref.read(vpsDeviceCallsProvider)(base);
+      final id = await vpsDeviceId();
+      if (!_isCurrent()) return;
+      final outcome = await vpsDeviceBeat(
+        call: call,
+        body: vpsCheckInBody(id: id, version: globalState.packageInfo.version),
+        mark: (removed) => ref
+            .read(vpsRemovedProvider.notifier)
+            .mark(widget.profile.id, removed),
+        disconnect: () {},
+        isCurrent: _isCurrent,
+      );
+      if (!_isCurrent()) return;
+      setState(() {
+        _error = outcome == VpsDeviceOutcome.ok
+            ? tr(
+                context,
+                '账号所有者尚未恢复此设备，请联系账号所有者后重试',
+                'This device is still removed. Ask the account owner to '
+                    'restore it, then check again',
+              )
+            : _outcomeText(context, outcome);
+      });
+    } catch (_) {
+      if (_isCurrent()) {
+        setState(() {
+          _error = tr(
+            context,
+            '未能确认设备状态，请稍后重试',
+            'Could not confirm the device status. Try again later',
+          );
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final profile = widget.profile;
     final p = VpsPalette.of(context);
+    final member = ref.watch(vpsMemberProvider);
+    final canCheck =
+        vpsApiBase(profile.url) != null &&
+        !member.isLoading &&
+        !member.hasError &&
+        member.value?.member != null;
     return ValueListenableBuilder<int?>(
       valueListenable: vpsRemovedDismissed,
       builder: (context, dismissed, child) =>
@@ -692,20 +1023,38 @@ class VpsDeviceRemovedNotice extends ConsumerWidget {
         color: p.bad,
         lines: [
           vpsRemovedText(context),
-          tr(
-            context,
-            '这个订阅在本机已停用，账号所有者恢复后即可重新连接。'
-                '如果你就是账号所有者，请在会员中心或管理面板的设备列表里点击「恢复」。',
-            'This subscription is off here until the account owner restores '
-                "it. If that's you, ${vpsClick()} "
-                '"Restore" in the device list of the member center or admin '
-                'panel.',
-          ),
+          canCheck
+              ? tr(
+                  context,
+                  '这个订阅在本机已停用。账号所有者恢复后，点击「重新检查」即可再次连接。'
+                      '如果你就是账号所有者，请在会员中心或管理面板的设备列表里点击「恢复」。',
+                  'This subscription is off here. After the account owner '
+                      'restores it, ${vpsClick()} "Check again" to enable '
+                      'connecting again. If that\'s you, ${vpsClick()} '
+                      '"Restore" in the device list of the member center '
+                      'or admin panel.',
+                )
+              : tr(
+                  context,
+                  '这个订阅在本机已停用，请先联系账号所有者恢复设备。'
+                      '连接到网络、重新获取账号信息后，可在这里检查恢复状态。',
+                  'This subscription is off here. Ask the account owner '
+                      'to restore this device. Once online and account '
+                      'information is available, you can check its status here.',
+                ),
+          ?_error,
         ],
         actions: [
+          if (canCheck)
+            VpsButton(
+              label: _checking
+                  ? tr(context, '检查中…', 'Checking…')
+                  : tr(context, '重新检查', 'Check again'),
+              filled: true,
+              onTap: _checking ? null : () => unawaited(_recheck()),
+            ),
           VpsButton(
             label: tr(context, '复制求助信息', 'Copy a note for the owner'),
-            filled: true,
             onTap: () => unawaited(_copyRestoreNote(context)),
           ),
           VpsButton(
@@ -800,19 +1149,64 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
   late var _confirming = widget.confirmKick;
   String? _error;
   VpsKickResult? _kicked;
+  late final Profile? _profile;
+  Object? _source;
+  String? _adoptingLink;
+  bool _invalidated = false;
+  bool _hasRecovery = false;
+
+  bool get _isCurrent =>
+      mounted &&
+      !_invalidated &&
+      (widget.sample != null ||
+          (_profile != null &&
+              ref.read(currentProfileProvider)?.id == _profile.id &&
+              identical(
+                ref.read(profilesProvider.notifier).sourceIdentity(_profile.id),
+                _source,
+              )));
 
   VpsDeviceCall? _call() {
-    final base = vpsApiBase(ref.read(currentProfileProvider)?.url ?? '');
+    if (!_isCurrent) return null;
+    final base = vpsApiBase(_kicked?.link ?? _profile?.url ?? '');
     return base == null ? null : ref.read(vpsDeviceCallsProvider)(base);
   }
 
   @override
   void initState() {
     super.initState();
+    _profile = ref.read(currentProfileProvider);
+    if (_profile case final profile?) {
+      _source = ref.read(profilesProvider.notifier).sourceIdentity(profile.id);
+    }
+    // Observe the mutable source directly: a derived Profile provider may
+    // coalesce A -> B -> A within one frame and hide the intermediate switch.
+    ref.listenManual(currentProfileIdProvider, (old, next) {
+      if (widget.sample == null && next != _profile?.id && mounted) {
+        setState(() => _invalidated = true);
+      }
+    });
+    ref.listenManual(currentProfileProvider.select((p) => (p?.id, p?.url)), (
+      old,
+      next,
+    ) {
+      if (widget.sample != null) return;
+      if (next.$1 != _profile?.id ||
+          (next.$2 != _profile?.url && next.$2 != _adoptingLink)) {
+        if (mounted) setState(() => _invalidated = true);
+      }
+    });
     _reload();
+    unawaited(_loadRecovery());
+  }
+
+  Future<void> _loadRecovery() async {
+    final pending = await vpsLoadKickPending();
+    if (mounted) setState(() => _hasRecovery = pending != null);
   }
 
   void _reload() {
+    if (!_isCurrent) return;
     if (widget.sample case final sample?) {
       _list = Future.value(sample);
       _listed = true;
@@ -820,7 +1214,16 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
     }
     final call = _call();
     if (call == null) return;
-    final list = _list = vpsDeviceId().then((id) => vpsListDevices(call, id));
+    final list = _list = vpsDeviceId()
+        .then((id) => vpsListDevices(call, id))
+        .catchError(
+          (Object _) => (
+            outcome: VpsDeviceOutcome.notSaved,
+            devices: <VpsDevice>[],
+            onlineIps: 0,
+            maxIps: 0,
+          ),
+        );
     _listed = false;
     unawaited(
       list.then((l) {
@@ -832,18 +1235,28 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
   }
 
   Future<void> _run(Future<String?> Function() action) async {
-    if (_busy) return;
+    if (_busy || !_isCurrent) return;
     setState(() {
       _busy = true;
       _error = null;
     });
-    final error = await action();
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _error = error;
-      _reload();
-    });
+    try {
+      final error = await action();
+      if (!_isCurrent) return;
+      setState(() {
+        _error = error;
+        _reload();
+      });
+    } catch (_) {
+      if (_isCurrent) {
+        setState(
+          () => _error = _outcomeText(context, VpsDeviceOutcome.notSaved),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+      await _loadRecovery();
+    }
   }
 
   Future<void> _setRemoved(VpsDevice device, bool removed) => _run(() async {
@@ -861,14 +1274,31 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
   Future<void> _kick() async {
     setState(() => _confirming = false);
     await _run(() async {
-      final profile = ref.read(currentProfileProvider);
+      final profile = _profile;
       final base = vpsApiBase(profile?.url ?? '');
       if (profile == null || base == null) return null;
+      final owner = ref.read(profilesProvider.notifier);
+      final source = _source;
       final result = await vpsRunKick(
         call: ref.read(vpsDeviceCallsProvider)(base),
         profile: profile,
-        put: ref.read(profilesProvider.notifier).put,
-        update: ref.read(profilesActionProvider.notifier).updateProfile,
+        adopt: (link) async {
+          if (source == null) return null;
+          _adoptingLink = link;
+          final moved = await owner.adoptUrl(
+            id: profile.id,
+            source: source,
+            oldUrl: profile.url,
+            newUrl: link,
+          );
+          if (mounted && moved != null) {
+            _source = ref
+                .read(profilesProvider.notifier)
+                .sourceIdentity(profile.id);
+          }
+          return moved;
+        },
+        update: ref.read(profilesActionProvider.notifier).refreshProfileSource,
       );
       if (!mounted || result == null) return null;
       if (result.link != null) {
@@ -889,10 +1319,12 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
   }
 
   Future<void> _retry() => _run(() async {
-    final profile = ref.read(currentProfileProvider);
-    if (profile == null) return null;
+    final profile = ref.read(profilesProvider).getProfile(_profile?.id ?? -1);
+    if (profile == null || profile.url != _kicked?.link) return null;
     try {
-      await ref.read(profilesActionProvider.notifier).updateProfile(profile);
+      await ref
+          .read(profilesActionProvider.notifier)
+          .refreshProfileSource(profile);
     } catch (_) {
       if (!mounted) return null;
       return _outcomeText(context, VpsDeviceOutcome.unreachable);
@@ -916,7 +1348,9 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          kicked.switched
+          kicked.outcome != VpsDeviceOutcome.ok
+              ? _outcomeText(context, kicked.outcome)
+              : kicked.switched
               ? tr(
                   context,
                   '其他设备都已下线，本机已换上新链接。其他设备如需继续使用，请重新导入新链接。',
@@ -943,7 +1377,7 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
           spacing: 10,
           runSpacing: 10,
           children: [
-            if (!kicked.switched)
+            if (!kicked.switched && kicked.outcome == VpsDeviceOutcome.ok)
               VpsButton(
                 label: tr(context, '重试', 'Retry'),
                 filled: true,
@@ -1069,7 +1503,7 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
     final kicked = _kicked;
-    if (_confirming && kicked == null) {
+    if (_confirming && kicked == null && _isCurrent) {
       return AlertDialog(
         title: tr(context, '让其他设备下线？', 'Sign out other devices?'),
         destructive: true,
@@ -1097,11 +1531,21 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
       title: tr(context, '设备管理', 'Devices'),
       destructive: kicked == null,
       actions: [
+        if (_hasRecovery)
+          TextButton(
+            onPressed: _busy
+                ? null
+                : () async {
+                    await vpsShowKickRecovery(allowForget: true);
+                    await _loadRecovery();
+                  },
+            child: Text(tr(context, '恢复上次操作', 'Recover earlier sign-out')),
+          ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           child: Text(tr(context, '关闭', 'Close')),
         ),
-        if (kicked == null)
+        if (kicked == null && _isCurrent)
           TextButton(
             onPressed: _busy || !_listed
                 ? null
@@ -1122,6 +1566,14 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
               ],
               if (kicked != null)
                 _kickedView(p, kicked)
+              else if (!_isCurrent)
+                Text(
+                  tr(
+                    context,
+                    '订阅已变更，请关闭后重新打开设备管理。',
+                    'The subscription changed. Close and reopen Devices.',
+                  ),
+                )
               else
                 FutureBuilder<VpsDeviceList>(
                   future: _list,

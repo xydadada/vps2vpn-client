@@ -32,6 +32,31 @@ import '../helpers/test_profiles.dart';
 
 class _MockCoreHandlerInterface extends Mock implements CoreHandlerInterface {}
 
+class _PausedAuthorization extends SetupAction {
+  final entered = Completer<void>();
+  final answer = Completer<AuthorizeCode>();
+
+  @override
+  Future<AuthorizeCode> authorizeCore() {
+    entered.complete();
+    return answer.future;
+  }
+}
+
+class _PausedDownload extends ProfilesAction {
+  _PausedDownload({this.waitFor});
+
+  final Future<void>? waitFor;
+  final entered = Completer<void>();
+
+  @override
+  Future<Profile?> downloadMissingProfile(Profile profile) async {
+    if (!entered.isCompleted) entered.complete();
+    await waitFor;
+    return profile;
+  }
+}
+
 // downloadMissingProfile checks the file system before it refreshes, so its
 // failure tests need appPath to resolve to a real, writable directory.
 class _ListenerHandoffFailureSetupAction extends SetupAction {
@@ -1309,6 +1334,136 @@ void main() {
       addedRules: [],
       script: null,
       overrides: ProfileOverrides(),
+    );
+
+    test(
+      'authorization uses current patch settings after the prompt',
+      () async {
+        final profile = Profile.normal(label: 'Example profile');
+        final setup = _PausedAuthorization();
+        final core = _MockCoreHandlerInterface();
+        when(() => core.getProfileBase(any())).thenAnswer(
+          (_) async => const ProfileBase(config: {}, digest: 'example'),
+        );
+        SetupParams? pushed;
+        when(() => core.setupConfig(any())).thenAnswer((call) async {
+          pushed = call.positionalArguments.single as SetupParams;
+        });
+        final scoped = ProviderContainer(
+          overrides: [
+            profilesProvider.overrideWith(() => TestProfiles([profile])),
+            currentProfileIdProvider.overrideWithBuild((_, _) => profile.id),
+            profilesActionProvider.overrideWith(_PausedDownload.new),
+            setupStateProvider.overrideWith(
+              (_, id) => nullProfileSetupState.copyWith(profileId: id),
+            ),
+            coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+            setupActionProvider.overrideWith(() => setup),
+          ],
+        );
+        addTearDown(scoped.dispose);
+        scoped
+            .read(patchClashConfigProvider.notifier)
+            .update(
+              (s) => s.copyWith(
+                mixedPort: 18080,
+                tun: s.tun.copyWith(enable: true),
+              ),
+            );
+        final applying = scoped
+            .read(setupActionProvider.notifier)
+            .applyProfile(force: true);
+        await setup.entered.future;
+        scoped
+            .read(patchClashConfigProvider.notifier)
+            .update(
+              (s) => s.copyWith(
+                mixedPort: 18081,
+                mode: Mode.global,
+                tun: s.tun.copyWith(enable: false),
+              ),
+            );
+        setup.answer.complete(AuthorizeCode.none);
+        expect(await applying, isTrue);
+        final overlay = loadYaml(pushed!.base!.overlay) as Map;
+        expect(overlay['mixed-port'], 18081);
+        expect(overlay['mode'], 'global');
+        expect((overlay['tun'] as Map)['enable'], isFalse);
+      },
+    );
+
+    test(
+      'a profile switch during authorization rejects the old apply',
+      () async {
+        final a = Profile.normal(label: 'Account A');
+        final b = Profile.normal(label: 'Account B');
+        final setup = _PausedAuthorization();
+        final core = _MockCoreHandlerInterface();
+        final built = <int?>[];
+        when(() => core.getProfileBase(any())).thenAnswer(
+          (_) async => const ProfileBase(config: {}, digest: 'example'),
+        );
+        when(() => core.setupConfig(any())).thenAnswer((_) async {});
+        final scoped = ProviderContainer(
+          overrides: [
+            profilesProvider.overrideWith(() => TestProfiles([a, b])),
+            currentProfileIdProvider.overrideWithBuild((_, _) => a.id),
+            profilesActionProvider.overrideWith(_PausedDownload.new),
+            setupStateProvider.overrideWith((_, id) {
+              built.add(id);
+              return nullProfileSetupState.copyWith(profileId: id);
+            }),
+            coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+            setupActionProvider.overrideWith(() => setup),
+          ],
+        );
+        addTearDown(scoped.dispose);
+        scoped
+            .read(patchClashConfigProvider.notifier)
+            .update((s) => s.copyWith.tun(enable: true));
+        final action = scoped.read(setupActionProvider.notifier);
+        final applying = action.applyProfile(force: true);
+        await setup.entered.future;
+        scoped.read(currentProfileIdProvider.notifier).value = b.id;
+        setup.answer.complete(AuthorizeCode.none);
+        expect(await applying, isFalse);
+        expect(built, isEmpty);
+        verifyNever(() => core.setupConfig(any()));
+        expect(await action.applyProfile(force: true), isTrue);
+        expect(built, [b.id]);
+        verify(() => core.setupConfig(any())).called(1);
+      },
+    );
+
+    test(
+      'a profile switch during missing-file download rejects the old apply',
+      () async {
+        final a = Profile.normal(label: 'Account A');
+        final b = Profile.normal(label: 'Account B');
+        final gate = Completer<void>();
+        final download = _PausedDownload(waitFor: gate.future);
+        final core = _MockCoreHandlerInterface();
+        when(() => core.setupConfig(any())).thenAnswer((_) async {});
+        final scoped = ProviderContainer(
+          overrides: [
+            profilesProvider.overrideWith(() => TestProfiles([a, b])),
+            currentProfileIdProvider.overrideWithBuild((_, _) => a.id),
+            profilesActionProvider.overrideWith(() => download),
+            setupStateProvider.overrideWith((_, _) => nullProfileSetupState),
+            coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+            setupActionProvider.overrideWith(SetupAction.new),
+          ],
+        );
+        addTearDown(scoped.dispose);
+        final applying = scoped
+            .read(setupActionProvider.notifier)
+            .applyProfile(force: true);
+        await download.entered.future;
+        scoped.read(currentProfileIdProvider.notifier).value = b.id;
+        gate.complete();
+        expect(await applying, isFalse);
+        verifyNever(() => core.setupConfig(any()));
+      },
     );
 
     test(

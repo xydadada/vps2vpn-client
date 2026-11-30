@@ -1,7 +1,10 @@
 import 'dart:convert';
 
+import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/vps2vpn/feedback.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -9,6 +12,40 @@ VpsFeedbackAnswer _answer(VpsFeedbackOutcome outcome) =>
     (outcome: outcome, id: null, retryAfter: null);
 
 void main() {
+  testWidgets(
+    'legacy Wi-Fi log entries are omitted before feedback serialization',
+    (tester) async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(logsProvider.notifier)
+        ..add(Log.app('[APP] Wi-fi SSID: REDACTED 网络\nREDACTED_SECOND_LINE'))
+        ..add(Log.app('[APP] Normal diagnostic'));
+      late Map<String, Object?> body;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: Consumer(
+            builder: (_, ref, _) {
+              body = vpsFeedbackBody(
+                text: '',
+                client: {},
+                log: vpsFeedbackLog(ref),
+              );
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+
+      for (final text in [jsonEncode(body), vpsFeedbackText(body)]) {
+        expect(text, contains('Normal diagnostic'));
+        expect(text, contains('Wi-Fi name omitted'));
+        expect(text, isNot(contains('REDACTED')));
+        expect(text, isNot(contains('网络')));
+      }
+    },
+  );
+
   group('masking', () {
     test('links, secrets, UUIDs and addresses are masked', () {
       final masked = vpsMaskSecrets(
