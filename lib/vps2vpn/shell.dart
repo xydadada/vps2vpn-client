@@ -22,6 +22,7 @@ import 'package:fl_clash/vps2vpn/servers.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:prism_ui/prism_ui.dart' show SliverPrismList;
 import 'package:prism_ui/prism_ui.dart' show Theme;
 
 /// The open tab; pages switch it (e.g. the home button opens "Me").
@@ -729,7 +730,9 @@ class VpsPage extends StatelessWidget {
             ),
             SliverPadding(
               padding: padding.copyWith(top: 0),
-              sliver: SliverList.builder(
+              sliver: SliverPrismList(
+                // About one row of node cards; corrected as rows lay out.
+                estimatedItemExtent: 120,
                 itemCount: lazy.count(width),
                 itemBuilder: (context, i) =>
                     column(lazy.builder(context, i, width)),

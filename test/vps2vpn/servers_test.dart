@@ -178,11 +178,22 @@ void main() {
       expect(built, findsWidgets);
       expect(tester.widgetList(built).length, lessThan(200));
       expect(find.text('Node 0'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('Node 1999'),
-        4000,
-        scrollable: find.byType(Scrollable).last,
-      );
+      // Row heights are estimated until laid out, so the end moves while
+      // jumping to it; a few jumps settle it.
+      final position = tester
+          .state<ScrollableState>(
+            find
+                .byWidgetPredicate(
+                  (w) =>
+                      w is Scrollable && w.axisDirection == AxisDirection.down,
+                )
+                .first,
+          )
+          .position;
+      for (var i = 0; i < 10; i++) {
+        position.jumpTo(position.maxScrollExtent);
+        await tester.pump();
+      }
       expect(find.text('Node 1999'), findsOneWidget);
       expect(find.text('Node 0'), findsNothing);
       expect(tester.takeException(), isNull);
