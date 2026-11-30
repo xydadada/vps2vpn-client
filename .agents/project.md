@@ -1,5 +1,8 @@
 # Project Context
 
+vps2vpn ships only the Windows build of this fork (release branch `vps2vpn`); the platform notes below describe the
+upstream code, which still builds for the other platforms. Project goals are in `vps2vpn.md`.
+
 FlClash is a multi-platform proxy client based on ClashMeta (mihomo), built with Flutter. It supports Android, Windows, macOS, and Linux, drawing its own components in the `prism_ui` package: a color system of its own with Apple's Human Interface interaction conventions.
 
 ## Version Notes
@@ -22,10 +25,10 @@ FlClash is a multi-platform proxy client based on ClashMeta (mihomo), built with
 ## Forked Dependencies
 
 One `pubspec.yaml` dependency is pinned to a fork by commit SHA. The fork lives
-under `chen08209`, the same account that owns this repository, so it is
-maintained in-house rather than tracked from a third party: advancing a pin is a
-local decision, and there is no external maintainer to wait on for the patch
-itself. What the fork still waits on is the *upstream* fix that would let the pin
+under `chen08209`, the upstream FlClash author. That account is not this
+repository's owner (`xydadada`), so vps2vpn cannot change the fork: advancing the
+pin means picking a newer upstream commit, and a patch vps2vpn needs goes into
+this repository instead. What the fork still waits on is the *upstream* fix that would let the pin
 be dropped entirely, recorded below.
 
 Each entry records what the fork changes and what has to be true before it can go
