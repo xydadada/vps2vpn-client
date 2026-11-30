@@ -182,11 +182,16 @@ class ProfilesAction extends _$ProfilesAction {
   Future<void> updateProfile(Profile profile, {bool showLoading = false}) =>
       _updateProfile(profile, showLoading: showLoading);
 
+  /// Like [updateProfile], but says whether new content was actually
+  /// committed: false when the profile was deleted or its source changed
+  /// while it downloaded, so nothing may be acknowledged for it.
+  Future<bool> updateProfileApplied(Profile profile) => _updateProfile(profile);
+
   /// An old queued snapshot must not become another credential edit.
   Future<void> refreshProfileSource(Profile profile) =>
       _updateProfile(profile, sourceOnly: true);
 
-  Future<void> _updateProfile(
+  Future<bool> _updateProfile(
     Profile profile, {
     bool showLoading = false,
     bool sourceOnly = false,
@@ -211,6 +216,7 @@ class ProfilesAction extends _$ProfilesAction {
         ? ref.read(updatingKeysProvider.notifier).start(profile.updatingKey)
         : null;
     return () async {
+      var applied = false;
       try {
         if (previous != null) {
           await previous.catchError((Object _) {});
@@ -218,7 +224,7 @@ class ProfilesAction extends _$ProfilesAction {
         checkSource();
         final existing = ref.read(profilesProvider).getProfile(profile.id);
         if (existing == null) {
-          return;
+          return false;
         }
         final sourceChanged =
             existing.url != profile.url ||
@@ -245,14 +251,15 @@ class ProfilesAction extends _$ProfilesAction {
         final latest = ref.read(profilesProvider).getProfile(target.id);
         if (latest == null) {
           await clearEffect(target.id);
-          return;
+          return false;
         }
         if (latest.url != target.url ||
             latest.ageSecretKey != target.ageSecretKey) {
-          return;
+          return false;
         }
         final newProfile = latest.withUpdate(target: target, updated: updated);
         ref.read(profilesProvider.notifier).put(newProfile);
+        applied = true;
         autoUpdateBackoff.succeed(target.id);
         await health.succeeded(target.id, before);
         if (target.id == ref.read(currentProfileIdProvider)) {
@@ -272,6 +279,7 @@ class ProfilesAction extends _$ProfilesAction {
             ),
           );
         }
+        return applied;
       } finally {
         if (identical(_profileUpdates[profile.id], completer.future)) {
           unawaited(_profileUpdates.remove(profile.id));
