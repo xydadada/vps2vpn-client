@@ -21,6 +21,7 @@ Future<void> _pumpCard(WidgetTester tester) async {
       locale: const Locale('en'),
       overrides: [
         isStartProvider.overrideWithValue(false),
+        currentProfileProvider.overrideWithValue(null),
         currentGroupsStateProvider.overrideWithValue(
           const GroupsState(value: []),
         ),

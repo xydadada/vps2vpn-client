@@ -154,3 +154,30 @@ final vpsTunReadyProvider = StreamProvider.autoDispose<VpsTunReadiness>((
     if (again != state) yield state = again;
   }
 });
+
+/// Adapter names that look like another VPN's or proxy's virtual adapter.
+final _tunLike = RegExp(
+  r'sing-?box|wintun|wireguard|openvpn|clash|mihomo|v2ray|xray|hiddify|'
+  r'nekoray|tailscale|zerotier|(^|[^a-z])(tun|tap|wg|utun)[ -]?\d*($|[^a-z])',
+  caseSensitive: false,
+);
+
+/// The virtual adapters in [names] other than ours ([own]). Two TUNs up at
+/// once can leave pages stuck (#84), so the home screen names them.
+List<String> vpsOtherTunNames(Iterable<String> names, String own) => [
+  for (final name in names)
+    if (name.toLowerCase() != own.toLowerCase() && _tunLike.hasMatch(name))
+      name,
+]..sort();
+
+final vpsOtherTunsProvider = FutureProvider.autoDispose<List<String>>((
+  ref,
+) async {
+  final own = ref.watch(patchClashConfigProvider.select((s) => s.tun.device));
+  try {
+    final adapters = await NetworkInterface.list(includeLoopback: false);
+    return vpsOtherTunNames(adapters.map((a) => a.name), own);
+  } catch (_) {
+    return const [];
+  }
+});

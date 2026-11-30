@@ -86,7 +86,6 @@ void main() {
     },
   );
 
-
   test('reads node names from YAML and from our JSON profile', () {
     final yaml = vpsSnapshotOf(
       utf8.encode(

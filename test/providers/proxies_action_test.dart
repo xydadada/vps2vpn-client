@@ -1198,13 +1198,14 @@ void main() {
         const CoreMethodException(code: 'core_error', message: 'update failed'),
       );
       final container = buildContainer();
+      container.read(providersProvider.notifier).value = [_provider('geo')];
 
       await expectLater(
         actionOf(container).updateProvider(_provider('geo'), showLoading: true),
         throwsA(isA<CoreMethodException>()),
       );
 
-      expect(container.read(providersProvider), isEmpty);
+      expect(container.read(providersProvider), [_provider('geo')]);
       expect(container.read(isUpdatingProvider('provider_geo')), isFalse);
       verifyNever(() => core.getExternalProvider(any()));
     });
@@ -1214,6 +1215,7 @@ void main() {
         () => core.updateExternalProvider('geo'),
       ).thenThrow(StateError('boom'));
       final container = buildContainer();
+      container.read(providersProvider.notifier).value = [_provider('geo')];
 
       await expectLater(
         actionOf(container).updateProvider(_provider('geo'), showLoading: true),
@@ -1265,12 +1267,79 @@ void main() {
         ),
       );
       final container = buildContainer();
+      container.read(providersProvider.notifier).value = [_provider('rules')];
 
       await expectLater(
         actionOf(container).sideLoadExternalProvider(_provider('rules'), 'bad'),
         throwsA(isA<CoreMethodException>()),
       );
       verifyNever(() => core.getExternalProvider(any()));
+    });
+  });
+
+  group('provider scope (#149)', () {
+    test('a refresh answered after a profile switch writes nothing', () async {
+      final release = Completer<void>();
+      when(
+        () => core.updateExternalProvider('geo'),
+      ).thenAnswer((_) => release.future);
+      when(
+        () => core.getExternalProvider('geo'),
+      ).thenAnswer((_) async => _provider('geo', count: 9));
+      final container = buildContainer();
+      container.read(providersProvider.notifier).value = [_provider('geo')];
+
+      final update = actionOf(container).updateProvider(_provider('geo'));
+      await Future<void>.delayed(Duration.zero);
+      container.read(currentProfileIdProvider.notifier).value = 7;
+      release.complete();
+
+      expect(await update, isFalse);
+      expect(container.read(providersProvider), [_provider('geo')]);
+    });
+
+    test('a side-load answered after the provider changed kind writes '
+        'nothing', () async {
+      final release = Completer<void>();
+      when(
+        () => core.sideLoadExternalProvider(
+          providerName: 'rules',
+          data: 'payload',
+        ),
+      ).thenAnswer((_) => release.future);
+      when(
+        () => core.getExternalProvider('rules'),
+      ).thenAnswer((_) async => _provider('rules', count: 4));
+      final container = buildContainer();
+      container.read(providersProvider.notifier).value = [_provider('rules')];
+
+      final sideLoad = actionOf(
+        container,
+      ).sideLoadExternalProvider(_provider('rules'), 'payload');
+      await Future<void>.delayed(Duration.zero);
+      final other = _provider('rules').copyWith(type: 'Rule');
+      container.read(providersProvider.notifier).value = [other];
+      release.complete();
+
+      expect(await sideLoad, isFalse);
+      expect(container.read(providersProvider), [other]);
+    });
+
+    test('a provider that is no longer listed is not side-loaded', () async {
+      final container = buildContainer();
+
+      expect(
+        await actionOf(
+          container,
+        ).sideLoadExternalProvider(_provider('rules'), 'payload'),
+        isFalse,
+      );
+      verifyNever(
+        () => core.sideLoadExternalProvider(
+          providerName: any(named: 'providerName'),
+          data: any(named: 'data'),
+        ),
+      );
     });
   });
 
