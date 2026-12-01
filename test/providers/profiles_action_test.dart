@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -117,6 +118,35 @@ void main() {
     final config = loadYaml(await (await profile.file).readAsString()) as Map;
     return [for (final proxy in config['proxies'] as List) proxy as Map];
   }
+
+  test('a file goes to the Core only after a start in progress ends '
+      '(it has no home to read from before)', () async {
+    final status = container.read(coreStatusProvider.notifier);
+    status.value = CoreStatus.connecting;
+    final validated = container
+        .read(profilesActionProvider.notifier)
+        .validateConfigWithData(utf8.encode('mixed-port: 7890\n'));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    verifyNever(() => core.validateConfig(any()));
+    status.value = CoreStatus.connected;
+    expect(await validated, isNull);
+    verify(() => core.validateConfig(any())).called(1);
+  });
+
+  test('a Core that never finishes starting holds an import back only so '
+      'long', () async {
+    final wait = ProfilesAction.coreStartWait;
+    ProfilesAction.coreStartWait = const Duration(milliseconds: 50);
+    addTearDown(() => ProfilesAction.coreStartWait = wait);
+    container.read(coreStatusProvider.notifier).value = CoreStatus.connecting;
+    expect(
+      await container
+          .read(profilesActionProvider.notifier)
+          .validateConfigWithData(utf8.encode('mixed-port: 7890\n')),
+      isNull,
+    );
+    verify(() => core.validateConfig(any())).called(1);
+  });
 
   test(
     'source-only refresh refuses an edited credential before fetching',
