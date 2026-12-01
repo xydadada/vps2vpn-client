@@ -119,7 +119,7 @@ function Test-Through($port, $what) {
   if (-not $seen -and -not $script:throughDumped) {
     # Once per run: what the app and its Core were running when traffic went direct.
     $script:throughDumped = $true
-    Show-ProfileState "$what, traffic went direct"
+    Show-ProfileState "$what, traffic went direct" | Out-Host
     try {
       $d = Get-Content $script:prefs -Raw | ConvertFrom-Json
       $c = $d.'flutter.config' | ConvertFrom-Json
@@ -187,11 +187,13 @@ function Import-FirstRun($url = "http://127.0.0.1:$($script:subPort)/sub.yaml") 
   $ok = Wait-Until 60 { Get-ChildItem $profiles -File -Filter '*.yaml' -ErrorAction SilentlyContinue }
   # The file lands before the profile record; give the app time to save both.
   Start-Sleep 10
-  Show-ProfileState 'first run, before the app is closed'
+  Show-ProfileState 'first run, before the app is closed' | Out-Host
   Stop-App
   Remove-Item Env:VPS2VPN_IMPORT_URL
   if (-not $ok) {
     # The artifact can be unreachable; say in the job log why the import did not land.
+    # Out-Host: whatever this function emits is its result.
+    & {
     "files under the app home after the failed import:"
     Get-ChildItem $script:appHome -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 40 | ForEach-Object { "  $($_.FullName.Substring($script:appHome.Length)) $($_.Length)" }
     foreach ($d in @($script:appHome, (Join-Path $env:LOCALAPPDATA 'vps2vpn'))) {
@@ -201,8 +203,9 @@ function Import-FirstRun($url = "http://127.0.0.1:$($script:subPort)/sub.yaml") 
           Select-Object -Last 40 | ForEach-Object { "  $($_.Line)" }
       }
     }
+    } | Out-Host
   }
-  $ok
+  [bool]$ok
 }
 function Edit-AppConfig([scriptblock]$edit) {
   $d = Get-Content $script:prefs -Raw | ConvertFrom-Json
