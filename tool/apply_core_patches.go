@@ -45,6 +45,13 @@ var expectedStatusPatch = patchSpec{
 	after:    "b8c5fbf5b7f9451d743e85c4290de36c77af4219",
 }
 
+var tuicColdDialPatch = patchSpec{
+	revision: "5b453f80dbcee6b3ecfb0415bcace24a48c88707",
+	diff:     "ca1a0045defe08adabe70a0ef399059003a79200",
+	before:   "402dba652156411e9ea13d3ea366644a32291788",
+	after:    "bcd27ac730a23cc8b974b270b824baf3e645c8d4",
+}
+
 const coreSubmodule = "core/Clash.Meta"
 const controllerSource = "hub/route/server.go"
 const controllerDiff = "tool/patches/clash-meta-controller-lifecycle.patch"
@@ -54,6 +61,8 @@ const websocketSource = "transport/vmess/websocket.go"
 const websocketDiff = "tool/patches/clash-meta-websocket-control-bounds.patch"
 const expectedStatusSource = "adapter/provider/patch.go"
 const expectedStatusDiff = "tool/patches/clash-meta-provider-expected-status.patch"
+const tuicColdDialSource = "transport/tuic/v5/client.go"
+const tuicColdDialDiff = "tool/patches/clash-meta-tuic-cold-dial-cancel.patch"
 
 func gitOutput(directory string, args ...string) (string, error) {
 	command := exec.Command("git", args...)
@@ -151,6 +160,9 @@ func main() {
 		}
 		if err == nil {
 			err = applyVerifiedCorePatch(root, expectedStatusPatch, expectedStatusSource, expectedStatusDiff)
+		}
+		if err == nil {
+			err = applyVerifiedCorePatch(root, tuicColdDialPatch, tuicColdDialSource, tuicColdDialDiff)
 		}
 	}
 	if err != nil {
