@@ -9,12 +9,17 @@ on:
         description: Release tag that carries the setup .exe
         required: true
         default: v1.0.36
+      run_id:
+        description: Instead of the release, test the installer a "vps2vpn Windows" run uploaded (its run id)
+        required: false
+        default: ''
       scenarios:
         description: Scenarios, as a JSON list
         default: '["proxy-restore", "dirty", "chaos", "users", "soak", "protocols"]'
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   harsh:
@@ -39,10 +44,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
+          RUN_ID: ${{ inputs.run_id }}
           REPO: ${{ github.repository }}
           SCENARIO: ${{ matrix.scenario }}
         run: |
-          gh release download -R $env:REPO -p '*-windows-amd64-setup.exe' -D app -- $env:TAG
+          if ($env:RUN_ID) {
+            gh run download $env:RUN_ID -R $env:REPO -n vps2vpn-windows -D build
+            if ($LASTEXITCODE) { throw "no vps2vpn-windows artifact in run $env:RUN_ID" }
+            New-Item -ItemType Directory -Force app | Out-Null
+            Get-ChildItem build -Recurse -Filter '*-windows-amd64-setup.exe' | Select-Object -First 1 | Copy-Item -Destination app
+          } else {
+            gh release download -R $env:REPO -p '*-windows-amd64-setup.exe' -D app -- $env:TAG
+          }
           New-Item -ItemType Directory -Force tools | Out-Null
           # repo, tag, asset, saved as, sha256 ('' = not published upstream: print it to pin)
           $all = @(
