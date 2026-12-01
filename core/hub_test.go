@@ -298,7 +298,7 @@ func TestProviderPathsCannotEscape(t *testing.T) {
 }
 
 func TestHandleValidateConfigAcceptsAValidFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
+	path := filepath.Join(testHome(t), "config.yaml")
 	if err := os.WriteFile(path, []byte("mixed-port: 7890\n"), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
@@ -317,7 +317,7 @@ func TestHandleDecryptConfigReadsAnAgeEncryptedFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encrypt config: %v", err)
 	}
-	path := filepath.Join(t.TempDir(), "config.yaml")
+	path := filepath.Join(testHome(t), "config.yaml")
 	if err := os.WriteFile(path, encrypted, 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
@@ -362,7 +362,7 @@ func TestHandleValidateProxiesReportsEachProxyInPlace(t *testing.T) {
 }
 
 func TestHandleConvertProxiesReadsABase64ShareLinkList(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "subscription")
+	path := filepath.Join(testHome(t), "subscription")
 	links := "trojan://secret@example.com:443#first\nss://YWVzLTEyOC1nY206cGFzcw@example.com:8388#second\n"
 	if err := os.WriteFile(path, []byte(base64.StdEncoding.EncodeToString([]byte(links))), 0o600); err != nil {
 		t.Fatal(err)
@@ -383,7 +383,7 @@ func TestHandleConvertProxiesReadsABase64ShareLinkList(t *testing.T) {
 }
 
 func TestHandleConvertProxiesRejectsAConfig(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
+	path := filepath.Join(testHome(t), "config.yaml")
 	if err := os.WriteFile(path, []byte("proxies:\n  - name: a\n    type: direct\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +434,7 @@ func TestHandleValidateProxiesLeavesARunningProxysResolverInPlace(t *testing.T) 
 }
 
 func TestHandleValidateConfigReportsAMissingFile(t *testing.T) {
-	issue := handleValidateConfig(PathParams{Path: filepath.Join(t.TempDir(), "absent.yaml")})
+	issue := handleValidateConfig(PathParams{Path: filepath.Join(testHome(t), "absent.yaml")})
 
 	if issue == nil {
 		t.Fatal("handleValidateConfig accepted a path that does not exist")
@@ -445,7 +445,7 @@ func TestHandleValidateConfigReportsAMissingFile(t *testing.T) {
 }
 
 func TestHandleValidateConfigReportsMalformedYaml(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
+	path := filepath.Join(testHome(t), "config.yaml")
 	if err := os.WriteFile(path, []byte("proxies: [unterminated\n"), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
@@ -1160,7 +1160,7 @@ func TestDumpRuleSetReadsEitherMrsBehavior(t *testing.T) {
 		if err := rp.ConvertToMrs([]byte(c.source), c.behavior, cp.TextRule, &mrs); err != nil {
 			t.Fatalf("encode %s: %v", c.behavior, err)
 		}
-		path := filepath.Join(t.TempDir(), "rules.mrs")
+		path := filepath.Join(testHome(t), "rules.mrs")
 		if err := os.WriteFile(path, []byte(mrs.String()), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -1175,7 +1175,7 @@ func TestDumpRuleSetReadsEitherMrsBehavior(t *testing.T) {
 }
 
 func TestDumpRuleSetRejectsText(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "rules.txt")
+	path := filepath.Join(testHome(t), "rules.txt")
 	if err := os.WriteFile(path, []byte("example.com\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

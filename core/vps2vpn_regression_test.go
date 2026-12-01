@@ -143,7 +143,7 @@ func TestSmartSavedConfigurationRetainsGroupsRulesAndFingerprint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	configPath := filepath.Join(testHome(t), "config.yaml")
 	initial, err := loadConfigWithBase(&SetupBase{Path: path, Overlay: overlayOf(t, base, []string{"DOMAIN,user.invalid,DIRECT"}, nil)}, configPath)
 	if err != nil {
 		t.Fatal(err)

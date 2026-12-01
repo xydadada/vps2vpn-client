@@ -7,27 +7,20 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
-
-	"github.com/metacubex/mihomo/constant"
 )
 
 func withSpillHome(t *testing.T, threshold int) string {
 	t.Helper()
-	previousHome := constant.Path.HomeDir()
 	previousThreshold := spillThreshold
-	home := t.TempDir()
-	constant.SetHomeDir(home)
+	home := testHome(t)
 	spillThreshold = threshold
-	t.Cleanup(func() {
-		constant.SetHomeDir(previousHome)
-		spillThreshold = previousThreshold
-	})
+	t.Cleanup(func() { spillThreshold = previousThreshold })
 	return home
 }
 
 func getConfigCall(t *testing.T, id string) *MethodCall {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "profile.yaml")
+	path := filepath.Join(testHome(t), "profile.yaml")
 	if err := os.WriteFile(path, []byte("mode: rule\nrules:\n  - MATCH,DIRECT\n"), 0o600); err != nil {
 		t.Fatalf("write profile: %v", err)
 	}

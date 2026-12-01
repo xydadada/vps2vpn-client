@@ -227,6 +227,8 @@
   "enabled": "已开启",
   "disabled": "已关闭",
   "loopback": "UWP 回环解锁",
+  "loopbackDesc": "勾选的应用商店（UWP）应用可以连到本机代理。每次改动会请求管理员权限，由 Windows 自带的 CheckNetIsolation 完成。",
+  "loopbackNoApps": "没有找到应用商店应用",
   "providers": "外部资源",
   "proxyProviders": "代理集",
   "ruleProviders": "规则集",

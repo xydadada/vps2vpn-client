@@ -1,6 +1,5 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'l10n.dart';
 
 // ignore_for_file: type=lint
@@ -699,6 +698,13 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get loopback => 'UWP 回环解锁';
+
+  @override
+  String get loopbackDesc =>
+      '勾选的应用商店（UWP）应用可以连到本机代理。每次改动会请求管理员权限，由 Windows 自带的 CheckNetIsolation 完成。';
+
+  @override
+  String get loopbackNoApps => '没有找到应用商店应用';
 
   @override
   String get providers => '外部资源';

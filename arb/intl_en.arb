@@ -227,6 +227,8 @@
   "enabled": "Enabled",
   "disabled": "Disabled",
   "loopback": "UWP loopback exemption",
+  "loopbackDesc": "Checked Store (UWP) apps may reach the local proxy. Each change asks for administrator rights and goes through Windows' own CheckNetIsolation.",
+  "loopbackNoApps": "No Store apps found",
   "providers": "External resources",
   "proxyProviders": "Proxy providers",
   "ruleProviders": "Rule providers",

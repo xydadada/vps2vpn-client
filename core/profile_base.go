@@ -23,7 +23,7 @@ var profileBaseSections = []string{"proxies", "proxy-groups", "sub-rules"}
 
 func handleGetProfileBase(params PathParams) (*ProfileBase, error) {
 	defer scheduleLoadMemoryRelease()
-	buf, err := os.ReadFile(params.Path)
+	buf, err := readHomeFile(params.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +51,7 @@ func handleGetProfileBase(params PathParams) (*ProfileBase, error) {
 
 func handleGetProfileOutbounds(params PathParams) (*ProfileOutbounds, error) {
 	defer scheduleLoadMemoryRelease()
-	buf, err := os.ReadFile(params.Path)
+	buf, err := readHomeFile(params.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +131,7 @@ func loadConfigWithBaseRaw(base *SetupBase, configPath string) (*config.Config, 
 }
 
 func mergeProfileBase(base *SetupBase) (*yaml.Node, error) {
-	buf, err := os.ReadFile(base.Path)
+	buf, err := readHomeFile(base.Path)
 	if err != nil {
 		return nil, err
 	}

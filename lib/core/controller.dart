@@ -146,7 +146,7 @@ extension type CoreController._(CoreHandlerInterface _interface)
   }
 
   Future<String?> validateConfigWithData(List<int> data) async {
-    final path = await appPath.tempFilePath;
+    final path = await appPath.coreTempFilePath;
     final file = File(path);
     await file.safeWriteAsBytes(data);
     try {

@@ -89,6 +89,12 @@ class AppPath {
     return join(mTempDir.path, 'temp$uniqueId');
   }
 
+  /// A fresh file name inside the data directory, for a file the Core is to
+  /// read: it reads only below its home, which is this directory (#177).
+  Future<String> get coreTempFilePath async {
+    return join(await homeDirPath, 'temp$uniqueId.tmp');
+  }
+
   /// On Android the app's external downloads directory, the one the system
   /// download manager can write to.
   Future<String> get updateDirPath async {

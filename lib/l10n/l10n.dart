@@ -1466,6 +1466,18 @@ abstract class AppLocalizations {
   /// **'UWP loopback exemption'**
   String get loopback;
 
+  /// No description provided for @loopbackDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Checked Store (UWP) apps may reach the local proxy. Each change asks for administrator rights and goes through Windows\' own CheckNetIsolation.'**
+  String get loopbackDesc;
+
+  /// No description provided for @loopbackNoApps.
+  ///
+  /// In en, this message translates to:
+  /// **'No Store apps found'**
+  String get loopbackNoApps;
+
   /// No description provided for @providers.
   ///
   /// In en, this message translates to:
