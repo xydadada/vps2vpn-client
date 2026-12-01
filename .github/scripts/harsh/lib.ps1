@@ -153,6 +153,18 @@ function Import-FirstRun($url = "http://127.0.0.1:$($script:subPort)/sub.yaml") 
   Start-Sleep 10
   Stop-App
   Remove-Item Env:VPS2VPN_IMPORT_URL
+  if (-not $ok) {
+    # The artifact can be unreachable; say in the job log why the import did not land.
+    "files under the app home after the failed import:"
+    Get-ChildItem $script:appHome -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 40 | ForEach-Object { "  $($_.FullName.Substring($script:appHome.Length)) $($_.Length)" }
+    foreach ($d in @($script:appHome, (Join-Path $env:LOCALAPPDATA 'vps2vpn'))) {
+      Get-ChildItem $d -Recurse -File -Include '*.log', '*.txt' -ErrorAction SilentlyContinue | ForEach-Object {
+        "--- $($_.Name): lines about profiles, imports and errors"
+        Select-String $_.FullName -Pattern 'profile|import|subscri|error|exception|denied|refus' -ErrorAction SilentlyContinue |
+          Select-Object -Last 40 | ForEach-Object { "  $($_.Line)" }
+      }
+    }
+  }
   $ok
 }
 function Edit-AppConfig([scriptblock]$edit) {
