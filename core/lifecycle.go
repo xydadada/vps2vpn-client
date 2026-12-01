@@ -61,6 +61,7 @@ func handleStopListener() {
 	defer configMu.Unlock()
 	setRunning(false)
 	listener.StopListener()
+	removeDNSPolicy()
 	resolver.ResetConnection()
 	bumpRouteEpoch()
 }
@@ -125,6 +126,7 @@ func updateListeners(cfg *config.Config) {
 	if !features.Android {
 		listener.ReCreateTun(general.Tun, tunnel.Tunnel)
 	}
+	syncDNSPolicy() // Windows: route every name to the TUN's DNS while it is up (#307)
 }
 
 func handleShutdown() {
@@ -134,6 +136,7 @@ func handleShutdown() {
 	configMu.Lock()
 	setRunning(false)
 	listener.StopListener()
+	removeDNSPolicy()
 	updater.StopGeoUpdater()
 	executor.Shutdown()
 	currentConfig = nil

@@ -859,6 +859,51 @@ pub(super) fn release_managed_core_on_shutdown() {
             "Helper could not stop the managed Core on shutdown: {error}"
         ));
     }
+    drop(managed);
+    #[cfg(windows)]
+    remove_dns_policy("the Helper is stopping");
+}
+
+/// Key of the Core's NRPT rule (core/dns_policy_windows.go, dnsPolicyKeyName): every name goes to the
+/// TUN's DNS while the TUN is up. A rule left behind by a Core that crashed or was killed would send all
+/// of the machine's lookups to a TUN that is gone, so the Helper removes it whenever no Core it launched
+/// is running: at service start, when a Core exits, and when the Helper stops (#307).
+#[cfg(windows)]
+const DNS_POLICY_KEY: &str = r"SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig\{5E1B0D8A-6C2F-4B57-9C1E-7A0B5F2D3C41}";
+#[cfg(all(windows, feature = "windows-service"))]
+const DNS_POLICY_CHECK_INTERVAL: Duration = Duration::from_secs(2);
+
+#[cfg(windows)]
+fn remove_dns_policy(reason: &str) {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{RegDeleteKeyW, HKEY_LOCAL_MACHINE};
+    let path: Vec<u16> = DNS_POLICY_KEY.encode_utf16().chain(Some(0)).collect();
+    let status = unsafe { RegDeleteKeyW(HKEY_LOCAL_MACHINE, path.as_ptr()) };
+    if status == ERROR_SUCCESS {
+        log_message(format!("Removed the Core's DNS policy rule: {reason}"));
+    }
+}
+
+#[cfg(all(windows, feature = "windows-service"))]
+fn managed_core_running() -> bool {
+    let mut managed = lock_surviving_poison(&MANAGED_CORE);
+    match managed.as_mut() {
+        Some(core) => matches!(core.child.try_wait(), Ok(None)),
+        None => false,
+    }
+}
+
+/// Removes the Core's DNS policy rule whenever no Core launched by this Helper is running.
+#[cfg(all(windows, feature = "windows-service"))]
+pub(super) fn spawn_dns_policy_janitor() {
+    let _ = thread::Builder::new()
+        .name("dns-policy-janitor".into())
+        .spawn(|| loop {
+            if !managed_core_running() {
+                remove_dns_policy("no Core is running");
+            }
+            thread::sleep(DNS_POLICY_CHECK_INTERVAL);
+        });
 }
 
 #[cfg(all(

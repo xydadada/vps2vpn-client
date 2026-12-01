@@ -399,6 +399,7 @@ where
     S: FnOnce() -> anyhow::Result<()>,
 {
     ensure_core_sha256_configured()?;
+    super::hub::spawn_dns_policy_janitor();
 
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
