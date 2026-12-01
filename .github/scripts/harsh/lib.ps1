@@ -182,7 +182,10 @@ function Show-ProfileState($when) {
 function Import-FirstRun($url = "http://127.0.0.1:$($script:subPort)/sub.yaml") {
   $env:FLCLASH_ACCEPT_DISCLAIMER = '1'
   $env:VPS2VPN_IMPORT_URL = $url
-  Start-Process $script:exe | Out-Null
+  # The app's own log lines ([APP] ...) go to stdout; keep them for a failure.
+  $stdout = Join-Path $script:appOut 'first-run-stdout.txt'
+  $stderr = Join-Path $script:appOut 'first-run-stderr.txt'
+  Start-Process $script:exe -RedirectStandardOutput $stdout -RedirectStandardError $stderr | Out-Null
   $profiles = Join-Path $script:appHome 'profiles'
   $ok = Wait-Until 60 { Get-ChildItem $profiles -File -Filter '*.yaml' -ErrorAction SilentlyContinue }
   # The file lands before the profile record; give the app time to save both.
@@ -196,6 +199,10 @@ function Import-FirstRun($url = "http://127.0.0.1:$($script:subPort)/sub.yaml") 
     & {
     "files under the app home after the failed import:"
     Get-ChildItem $script:appHome -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 40 | ForEach-Object { "  $($_.FullName.Substring($script:appHome.Length)) $($_.Length)" }
+    foreach ($f in @($stdout, $stderr)) {
+      "--- $(Split-Path $f -Leaf): last lines"
+      Get-Content $f -Tail 80 -ErrorAction SilentlyContinue | ForEach-Object { "  $_" }
+    }
     foreach ($d in @($script:appHome, (Join-Path $env:LOCALAPPDATA 'vps2vpn'))) {
       Get-ChildItem $d -Recurse -File -Include '*.log', '*.txt' -ErrorAction SilentlyContinue | ForEach-Object {
         "--- $($_.Name): lines about profiles, imports and errors"
