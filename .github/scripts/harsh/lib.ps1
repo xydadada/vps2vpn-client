@@ -116,6 +116,27 @@ function Test-Through($port, $what) {
   $seen = Wait-Until 5 { (Get-UpstreamCount) -gt $before }
   Check ($code -eq '204') "$what`: curl through port $port answers 204 (got $code)"
   Check $seen "$what`: the request went out through the CI upstream proxy"
+  if (-not $seen -and -not $script:throughDumped) {
+    # Once per run: what the app and its Core were running when traffic went direct.
+    $script:throughDumped = $true
+    try {
+      $d = Get-Content $script:prefs -Raw | ConvertFrom-Json
+      $c = $d.'flutter.config' | ConvertFrom-Json
+      "app prefs: currentProfileId=$($c.currentProfileId) mode=$($c.patchClashConfig.mode) tun=$($c.patchClashConfig.tun.enable) keys=$(($d.PSObject.Properties.Name) -join ',')"
+    } catch { "app prefs unreadable: $($_.Exception.GetType().Name)" }
+    Get-ChildItem (Join-Path $script:appHome 'profiles') -File -ErrorAction SilentlyContinue | ForEach-Object { "profile file $($_.Name) $($_.Length)" }
+    try {
+      $r = Invoke-RestMethod -TimeoutSec 5 "http://127.0.0.1:$port/configs" -ErrorAction Stop
+      "core /configs (via mixed port): mode=$($r.mode)"
+    } catch { }
+    foreach ($dir in @($script:appHome, (Join-Path $env:LOCALAPPDATA 'vps2vpn'))) {
+      Get-ChildItem $dir -Recurse -File -Include '*.log', '*.txt' -ErrorAction SilentlyContinue | ForEach-Object {
+        "--- $($_.Name): last lines about profiles, config, proxies and errors"
+        Select-String $_.FullName -Pattern 'profile|config|apply|proxy|proxies|direct|error|exception' -ErrorAction SilentlyContinue |
+          Select-Object -Last 40 | ForEach-Object { "  $($_.Line)" }
+      }
+    }
+  }
 }
 function Test-NoProxy($what) {
   $before = Get-UpstreamCount
