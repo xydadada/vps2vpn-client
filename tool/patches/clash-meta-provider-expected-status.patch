@@ -1,0 +1,39 @@
+diff --git a/adapter/provider/patch.go b/adapter/provider/patch.go
+index f268ee1..b8c5fbf 100644
+--- a/adapter/provider/patch.go
++++ b/adapter/provider/patch.go
+@@ -4,6 +4,8 @@ import (
+ 	"strings"
+ 	"sync/atomic"
+ 	"time"
++
++	"github.com/metacubex/mihomo/common/utils"
+ )
+ 
+ const fallbackTestTimeout = 5 * time.Second
+@@ -48,3 +50,25 @@ func (bp *baseProvider) TestTimeout(url string) (time.Duration, bool) {
+ 	_, tested := hc.extra[url]
+ 	return hc.timeout, tested
+ }
++
++// ExpectedStatus reports the HTTP statuses the health check that tests this
++// provider's proxies at url accepts (nil: any), and false when it never tests
++// url. A manual test of the same url must use them: URLTest records whether
++// the proxy is alive for that url, and fallback and url-test groups read it.
++func (bp *baseProvider) ExpectedStatus(url string) (utils.IntRanges[uint16], bool) {
++	hc := bp.healthCheck
++	url = strings.TrimSpace(url)
++	if url == "" {
++		return nil, false
++	}
++	if url == hc.url {
++		return hc.expectedStatus, true
++	}
++	hc.mu.Lock()
++	defer hc.mu.Unlock()
++	option, tested := hc.extra[url]
++	if !tested || option == nil {
++		return nil, tested
++	}
++	return option.expectedStatus, true
++}
