@@ -119,6 +119,7 @@ function Test-Through($port, $what) {
   if (-not $seen -and -not $script:throughDumped) {
     # Once per run: what the app and its Core were running when traffic went direct.
     $script:throughDumped = $true
+    Show-ProfileState "$what, traffic went direct"
     try {
       $d = Get-Content $script:prefs -Raw | ConvertFrom-Json
       $c = $d.'flutter.config' | ConvertFrom-Json
@@ -164,6 +165,20 @@ function Install-App($setup, $out) {
   $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "`"/LOG=$(Join-Path $out 'install.log')`"" -Wait -PassThru
   Check ($p.ExitCode -eq 0) "vps2vpn installer exit code 0 (got $($p.ExitCode))"
 }
+function Show-ProfileState($when) {
+  # Where the imported profile lives: its file, its database row, the selection.
+  "profile state ($when):"
+  Get-ChildItem (Join-Path $script:appHome 'profiles') -File -ErrorAction SilentlyContinue | ForEach-Object { "  file profiles\$($_.Name) $($_.Length)" }
+  $db = Join-Path $script:appHome 'database.sqlite'
+  if (Test-Path $db) {
+    $py = "import sqlite3,sys`ncon=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)`nfor (t,) in con.execute(""select name from sqlite_master where type='table' and name like '%profile%'""):`n  print('  table',t,[r[:3] for r in con.execute('select * from '+t+' limit 5')])"
+    & python -I -c $py $db 2>&1 | ForEach-Object { "$_" }
+  } else { "  no database.sqlite" }
+  try {
+    $c = (Get-Content $script:prefs -Raw | ConvertFrom-Json).'flutter.config' | ConvertFrom-Json
+    "  prefs currentProfileId=$($c.currentProfileId)"
+  } catch { "  prefs unreadable" }
+}
 function Import-FirstRun($url = "http://127.0.0.1:$($script:subPort)/sub.yaml") {
   $env:FLCLASH_ACCEPT_DISCLAIMER = '1'
   $env:VPS2VPN_IMPORT_URL = $url
@@ -172,6 +187,7 @@ function Import-FirstRun($url = "http://127.0.0.1:$($script:subPort)/sub.yaml") 
   $ok = Wait-Until 60 { Get-ChildItem $profiles -File -Filter '*.yaml' -ErrorAction SilentlyContinue }
   # The file lands before the profile record; give the app time to save both.
   Start-Sleep 10
+  Show-ProfileState 'first run, before the app is closed'
   Stop-App
   Remove-Item Env:VPS2VPN_IMPORT_URL
   if (-not $ok) {
