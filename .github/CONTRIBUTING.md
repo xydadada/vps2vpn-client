@@ -1,6 +1,6 @@
 # 参与贡献 / Contributing
 
-谢谢你愿意帮忙。这个仓库是 vps2vpn 的Windows 客户端（基于 FlClash / mihomo），服务端在 [vps2vpn](https://github.com/xydadada/vps2vpn)。
+谢谢你愿意帮忙。这个仓库是 vps2vpn 的 Windows 客户端，服务端在 [vps2vpn](https://github.com/xydadada/vps2vpn)。
 
 ## 先选对地方
 
@@ -24,7 +24,7 @@
 
 ## English
 
-Thanks for helping. This repository is the Windows client (based on FlClash / mihomo); the server lives in [vps2vpn](https://github.com/xydadada/vps2vpn).
+Thanks for helping. This repository is the Windows client; the server lives in [vps2vpn](https://github.com/xydadada/vps2vpn).
 
 - **Questions and ideas**: [Discussions](https://github.com/xydadada/vps2vpn-client/discussions).
 - **Bugs**: [open an issue](https://github.com/xydadada/vps2vpn-client/issues/new/choose) and fill in the template.

@@ -57,8 +57,8 @@ vps2vpn 客户端搭配 [vps2vpn 服务端](https://github.com/xydadada/vps2vpn)
 
 ## 常见问题
 
-**和 FlClash 有什么关系？**
-vps2vpn 基于开源项目 [FlClash](https://github.com/chen08209/FlClash) 修改，界面和功能针对“自己的 VPS”重新设计。程序名、数据目录、端口都和 FlClash 分开，可以同时安装。
+**能和其他 Clash 客户端同时安装吗？**
+可以。vps2vpn 的程序名、数据目录、端口都是独立的，不会和其他客户端互相覆盖。
 
 **为什么连接时把我的其他代理软件关了？**
 两个代理软件同时抢系统代理会互相打架，表现为“已连接但上不了网”。这是“一键接管”功能，在 设置 里可以关闭。
@@ -99,7 +99,7 @@ dart tool/package.dart windows --env stable
 
 ## English
 
-**vps2vpn** turns your own VPS into a simple private VPN. It is a Windows client built on [FlClash](https://github.com/chen08209/FlClash) and the [mihomo](https://github.com/MetaCubeX/mihomo) core.
+**vps2vpn** turns your own VPS into a simple private VPN. It is a Windows client powered by the [mihomo](https://github.com/MetaCubeX/mihomo) core.
 
 - **Simple by default.** Five pages (Overview, Nodes, Check, Claude, Settings), dark and light themes. Advanced mode brings back every Clash page.
 - **Smart line.** Fails over between the protocols of one server first (REALITY, Hysteria2, TUIC), so your exit IP stays the same. It moves to another server only when the whole server is down.
