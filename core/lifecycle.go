@@ -15,6 +15,7 @@ import (
 	"github.com/metacubex/mihomo/constant/features"
 	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/listener"
+	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
@@ -28,6 +29,10 @@ var (
 func handleInit(params *InitParams) error {
 	configMu.Lock()
 	defer configMu.Unlock()
+	if err := anchorHome(params.HomeDir); err != nil {
+		log.Errorln("[Core] refused the home directory: %v", err)
+		return err
+	}
 	sdkVersion.Store(int32(params.Version))
 	constant.SetHomeDir(params.HomeDir)
 	initOwnership(params.HomeDir)
