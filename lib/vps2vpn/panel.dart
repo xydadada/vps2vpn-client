@@ -348,6 +348,7 @@ class VpsMember {
     this.nodes,
     this.feedback = false,
     this.feedbackReceipts = false,
+    this.feedbackSeenVersions = false,
     this.feedbackUnread = 0,
     this.devices = false,
     this.configVersion,
@@ -382,6 +383,10 @@ class VpsMember {
   /// The panel takes a request_id on a note and marks replies read only when
   /// told they were shown (server 0.2.55+).
   final bool feedbackReceipts;
+
+  /// feedback/seen takes `{"id", "answered_at"}`, so only the reply that was
+  /// shown becomes read, not a newer one written meanwhile (server #329).
+  final bool feedbackSeenVersions;
   final int feedbackUnread;
   final bool devices;
 
@@ -450,6 +455,10 @@ class VpsMember {
       },
       feedbackReceipts: switch (json['features']) {
         final Map features => features['feedback_receipts'] == true,
+        _ => false,
+      },
+      feedbackSeenVersions: switch (json['features']) {
+        final Map features => features['feedback_seen_versions'] == true,
         _ => false,
       },
       feedbackUnread: _int(json['feedback_unread']),
@@ -1017,20 +1026,34 @@ Future<List<VpsFeedbackItem>?> vpsFetchFeedback(
   return null;
 }
 
-/// Tells the panel these replies were shown, so only they become read.
+/// Tells the panel these replies were shown, so only they become read. An id
+/// with an entry in [shownAt] goes as `{"id", "answered_at"}`: the panel then
+/// leaves a reply written after that one unread (server #329). Pass it only to
+/// a panel with [VpsMember.feedbackSeenVersions]; an older one ignores those.
 Future<bool> vpsMarkFeedbackSeen(
   Uri base,
   List<int> ids, {
+  Map<int, DateTime> shownAt = const {},
   int? proxyPort,
   String? proxyAuth,
   Set<String> pinnedSha256 = const {},
 }) async {
   if (ids.isEmpty) return true;
+  final body = [
+    for (final id in ids.take(50))
+      switch (shownAt[id]) {
+        final at? => {
+          'id': id,
+          'answered_at': at.millisecondsSinceEpoch ~/ 1000,
+        },
+        null => id,
+      },
+  ];
   for (final port in [null, ?proxyPort]) {
     try {
       final (code, _) = await _send(
         base.resolve('feedback/seen'),
-        body: {'ids': ids.take(50).toList()},
+        body: {'ids': body},
         proxyPort: port,
         proxyAuth: port == null ? null : proxyAuth,
         pinnedSha256: pinnedSha256,
