@@ -363,11 +363,16 @@ class VpsFeedbackOutbox extends Notifier<List<VpsFeedbackDraft>> {
     );
   }
 
-  Future<bool> seen(Uri base, List<int> ids) async {
+  Future<bool> seen(
+    Uri base,
+    List<int> ids, {
+    Map<int, DateTime> shownAt = const {},
+  }) async {
     final route = await vpsPanelRoute(ref, base);
     return vpsMarkFeedbackSeen(
       base,
       ids,
+      shownAt: shownAt,
       proxyPort: route.port,
       proxyAuth: route.auth,
       pinnedSha256: route.pins,
@@ -623,9 +628,21 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
         if (!_isCurrent) return;
         final shown = [
           for (final item in items)
-            if (item.answer.isNotEmpty) item.id,
+            if (item.answer.isNotEmpty) item,
         ];
-        await outbox.seen(base, shown);
+        final versions =
+            ref.read(vpsMemberProvider).value?.member?.feedbackSeenVersions ==
+            true;
+        await outbox.seen(
+          base,
+          [for (final item in shown) item.id],
+          shownAt: versions
+              ? {
+                  for (final item in shown)
+                    if (item.answeredAt case final at?) item.id: at,
+                }
+              : const {},
+        );
         if (_isCurrent) ref.invalidate(vpsMemberProvider);
       });
       return items;

@@ -395,6 +395,21 @@ void main() {
       expect(posts[2].$2, {
         'ids': [4, 5],
       });
+      // Server #329: the reply that was shown goes with its answered_at.
+      expect(
+        await vpsMarkFeedbackSeen(
+          base(),
+          [4, 5],
+          shownAt: {4: DateTime.fromMillisecondsSinceEpoch(1764600000 * 1000)},
+        ),
+        isTrue,
+      );
+      expect(posts.last.$2, {
+        'ids': [
+          {'id': 4, 'answered_at': 1764600000},
+          5,
+        ],
+      });
       expect(
         VpsMember.fromJson({
           'features': {'feedback': true, 'feedback_receipts': true},
@@ -402,6 +417,16 @@ void main() {
         isTrue,
       );
       expect(VpsMember.fromJson({}).feedbackReceipts, isFalse);
+      expect(
+        VpsMember.fromJson({
+          'features': {
+            'feedback_receipts': true,
+            'feedback_seen_versions': true,
+          },
+        }).feedbackSeenVersions,
+        isTrue,
+      );
+      expect(VpsMember.fromJson({}).feedbackSeenVersions, isFalse);
     });
 
     test('fetches the member', () async {
