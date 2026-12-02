@@ -582,11 +582,21 @@ class _HeroState extends ConsumerState<_Hero> {
       final testLink = vpsLoopbackLink(
         Platform.environment['VPS2VPN_IMPORT_URL'],
       );
-      if (testLink != null && ref.read(profilesProvider).isEmpty) {
-        ref.read(profilesActionProvider.notifier).addProfileFromLink(testLink);
-      }
+      if (testLink != null) unawaited(_importOnFirstStart(testLink));
       vpsStartShots(ProviderScope.containerOf(context, listen: false));
     });
+  }
+
+  /// After the app finished starting: the Core reads the downloaded file
+  /// only once it has its home directory (#177).
+  Future<void> _importOnFirstStart(String link) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 60));
+    while (mounted && !ref.read(initProvider)) {
+      if (DateTime.now().isAfter(deadline)) break;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    if (!mounted || ref.read(profilesProvider).isNotEmpty) return;
+    await ref.read(profilesActionProvider.notifier).addProfileFromLink(link);
   }
 
   @override

@@ -1,0 +1,163 @@
+diff --git a/transport/tuic/v5/client.go b/transport/tuic/v5/client.go
+index 402dba65..bcd27ac7 100644
+--- a/transport/tuic/v5/client.go
++++ b/transport/tuic/v5/client.go
+@@ -36,8 +36,9 @@ type clientImpl struct {
+ 	dialFn types.DialFunc
+ 	udp    bool
+ 
+-	quicConn  *quic.Conn
+-	connMutex sync.Mutex
++	quicConn    *quic.Conn
++	connMutex   sync.Mutex
++	pendingDial *coldDial // the cold dial in progress, nil when none
+ 
+ 	openStreams atomic.Int64
+ 	closed      atomic.Bool
+@@ -60,17 +61,60 @@ func (t *clientImpl) SetLastVisited(last time.Time) {
+ 	t.lastVisited.Store(last)
+ }
+ 
++// coldDial is one QUIC dial shared by every caller that finds no connection; done closes once it ends.
++type coldDial struct {
++	done chan struct{}
++	conn *quic.Conn
++	err  error
++}
++
++// getQuicConn returns the client's connection, dialing it if there is none. Only one dial runs at a time
++// and the lock is never held across it, so a caller whose ctx ends while another caller's dial is still
++// running returns at once instead of waiting that dial out (#195). A failed or cancelled dial is not
++// shared: each waiter still in time dials again with its own ctx, as it did when it got the lock before.
+ func (t *clientImpl) getQuicConn(ctx context.Context) (*quic.Conn, error) {
+-	t.connMutex.Lock()
+-	defer t.connMutex.Unlock()
+-	if t.quicConn != nil {
+-		return t.quicConn, nil
+-	}
+-	quicConn, err := t.dialFn(ctx)
+-	if err != nil {
+-		return nil, err
++	for {
++		t.connMutex.Lock()
++		if t.quicConn != nil {
++			quicConn := t.quicConn
++			t.connMutex.Unlock()
++			return quicConn, nil
++		}
++		if pending := t.pendingDial; pending != nil {
++			t.connMutex.Unlock()
++			select {
++			case <-pending.done:
++				if pending.err == nil {
++					return pending.conn, nil
++				}
++				if err := ctx.Err(); err != nil {
++					return nil, err
++				}
++				continue
++			case <-ctx.Done():
++				return nil, ctx.Err()
++			}
++		}
++		pending := &coldDial{done: make(chan struct{})}
++		t.pendingDial = pending
++		t.connMutex.Unlock()
++
++		quicConn, err := t.dialFn(ctx)
++
++		t.connMutex.Lock()
++		t.pendingDial = nil
++		if err == nil {
++			t.startConn(quicConn)
++		}
++		pending.conn, pending.err = quicConn, err
++		close(pending.done)
++		t.connMutex.Unlock()
++		return quicConn, err
+ 	}
++}
+ 
++// startConn makes quicConn the client's connection. Called with connMutex held.
++func (t *clientImpl) startConn(quicConn *quic.Conn) {
+ 	go func() {
+ 		_ = t.sendAuthentication(quicConn)
+ 	}()
+@@ -86,7 +130,6 @@ func (t *clientImpl) getQuicConn(ctx context.Context) (*quic.Conn, error) {
+ 
+ 	t.quicConn = quicConn
+ 	t.openStreams.Store(0)
+-	return quicConn, nil
+ }
+ 
+ func (t *clientImpl) sendAuthentication(quicConn *quic.Conn) (err error) {
+diff --git a/transport/tuic/v5/cold_dial_cancel_test.go b/transport/tuic/v5/cold_dial_cancel_test.go
+new file mode 100644
+index 00000000..ba5fc7eb
+--- /dev/null
++++ b/transport/tuic/v5/cold_dial_cancel_test.go
+@@ -0,0 +1,64 @@
++package v5
++
++import (
++	"context"
++	"errors"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/metacubex/quic-go"
++)
++
++// #195: a caller whose context is cancelled while another caller holds the cold-dial lock.
++func TestColdDialWaiterCancel(t *testing.T) {
++	var dials atomic.Int32
++	release := make(chan struct{})
++	c := &clientImpl{ClientOption: &ClientOption{}, dialFn: func(ctx context.Context) (*quic.Conn, error) {
++		dials.Add(1)
++		select {
++		case <-release:
++		case <-ctx.Done():
++			return nil, ctx.Err()
++		}
++		return nil, errors.New("dial failed (test)")
++	}}
++	go func() { _, _ = c.getQuicConn(context.Background()) }() // A: slow cold dial, holds connMutex
++	time.Sleep(50 * time.Millisecond)
++	go func() { time.Sleep(3 * time.Second); close(release) }()
++
++	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond) // B
++	defer cancel()
++	t0 := time.Now()
++	_, err := c.getQuicConn(ctx)
++	el := time.Since(t0)
++	t.Logf("B returned after %v (ctx deadline 100ms), err=%v, dials=%d", el, err, dials.Load())
++	if el > time.Second {
++		t.Errorf("cancelled waiter blocked %v behind another caller's cold dial", el)
++	}
++}
++
++// A waiter still in time does not inherit the leader's cancellation: it dials again with its own ctx.
++func TestColdDialLeaderCancelledWaiterRedials(t *testing.T) {
++	var dials atomic.Int32
++	c := &clientImpl{ClientOption: &ClientOption{}, dialFn: func(ctx context.Context) (*quic.Conn, error) {
++		dials.Add(1)
++		select {
++		case <-time.After(300 * time.Millisecond):
++			return nil, errors.New("dial failed (test)")
++		case <-ctx.Done():
++			return nil, ctx.Err()
++		}
++	}}
++	leader, cancel := context.WithCancel(context.Background())
++	go func() { _, _ = c.getQuicConn(leader) }()
++	time.Sleep(50 * time.Millisecond)
++	waiterDone := make(chan error)
++	go func() { _, err := c.getQuicConn(context.Background()); waiterDone <- err }()
++	time.Sleep(50 * time.Millisecond)
++	cancel()
++	err := <-waiterDone
++	if errors.Is(err, context.Canceled) || dials.Load() != 2 {
++		t.Fatalf("waiter got %v after %d dials; want its own dial's error after 2 dials", err, dials.Load())
++	}
++}

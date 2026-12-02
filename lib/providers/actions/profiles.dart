@@ -7,6 +7,10 @@ class ProfilesAction extends _$ProfilesAction {
   @visibleForTesting
   final autoUpdateBackoff = AutoUpdateBackoff();
 
+  /// How long an import waits for a Core that is still starting.
+  @visibleForTesting
+  static Duration coreStartWait = const Duration(seconds: 30);
+
   CoreController get _core => ref.read(coreHandlerProvider);
 
   @override
@@ -68,7 +72,33 @@ class ProfilesAction extends _$ProfilesAction {
   }
 
   Future<String?> validateConfigWithData(List<int> data) async {
+    await _whileCoreStarts();
     return _core.validateConfigWithData(data);
+  }
+
+  Future<String?> _validateProfile(String path, String ageSecretKey) async {
+    await _whileCoreStarts();
+    return _core.validateProfile(path, ageSecretKey);
+  }
+
+  /// The Core reads only files below the home it is given at init (#177),
+  /// so a file handed to it while it is still starting is refused as outside
+  /// that home: a link imported at launch waits for the start to end first,
+  /// at most [coreStartWait].
+  Future<void> _whileCoreStarts() async {
+    if (ref.read(coreStatusProvider) != CoreStatus.connecting) return;
+    final started = Completer<void>();
+    final subscription = ref.container.listen(coreStatusProvider, (_, next) {
+      if (next != CoreStatus.connecting && !started.isCompleted) {
+        started.complete();
+      }
+    });
+    try {
+      if (ref.read(coreStatusProvider) != CoreStatus.connecting) return;
+      await started.future.timeout(coreStartWait, onTimeout: () {});
+    } finally {
+      subscription.close();
+    }
   }
 
   Future<void> autoUpdateProfiles() async {
@@ -266,7 +296,7 @@ class ProfilesAction extends _$ProfilesAction {
         final Profile updated;
         try {
           updated = await target.update(
-            validate: (path, key) => _core.validateProfile(path, key),
+            validate: _validateProfile,
           );
         } catch (e) {
           health.failed(target.id, e, vpsUpdateErrorText(e));
@@ -340,7 +370,7 @@ class ProfilesAction extends _$ProfilesAction {
         return target;
       }
       final updated = await target.update(
-        validate: (path, key) => _core.validateProfile(path, key),
+        validate: _validateProfile,
       );
       final latest = ref.read(profilesProvider).getProfile(target.id);
       if (latest == null ||
@@ -371,7 +401,7 @@ class ProfilesAction extends _$ProfilesAction {
         Profile.normal(label: platformFile.name),
         (profile) => profile.saveFile(
           bytes,
-          validate: (path, key) => _core.validateProfile(path, key),
+          validate: _validateProfile,
         ),
       ),
       title: currentAppLocalizations.addProfile,
@@ -465,7 +495,7 @@ class ProfilesAction extends _$ProfilesAction {
             : () async => profiles.put(
                 await profile.saveFile(
                   utf8.encode(content),
-                  validate: (path, key) => _core.validateProfile(path, key),
+                  validate: _validateProfile,
                 ),
               ),
       ));
@@ -585,7 +615,7 @@ class ProfilesAction extends _$ProfilesAction {
 
   Future<Profile> _download(Profile profile) {
     return profile.update(
-      validate: (path, key) => _core.validateProfile(path, key),
+      validate: _validateProfile,
     );
   }
 
@@ -631,7 +661,10 @@ class ProfilesAction extends _$ProfilesAction {
         .copyWith(label: profile.label.takeFirstValid([label]))
         .saveFile(
           utf8.encode(config),
-          validate: (path, _) => _core.validateConfig(path),
+          validate: (path, _) async {
+            await _whileCoreStarts();
+            return _core.validateConfig(path);
+          },
         );
   }
 

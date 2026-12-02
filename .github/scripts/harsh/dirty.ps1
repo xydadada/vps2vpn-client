@@ -8,6 +8,8 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 $Tools = (Resolve-Path $Tools).Path
 $PROXY = 2
+# core/dns_policy_windows.go dnsPolicyKeyName
+$script:dnsPolicyRule = '{5E1B0D8A-6C2F-4B57-9C1E-7A0B5F2D3C41}'
 
 function Expand-Tool($zip) {
   $to = Join-Path $script:work ([IO.Path]::GetFileNameWithoutExtension($zip))
@@ -172,9 +174,16 @@ try {
     $code = ($try -split ' ')[0]
     if ($code -ne '204') { Start-Sleep 1 }
   } while ($code -ne '204' -and $clock.Elapsed.TotalSeconds -lt 45)
+  $firstAnswer = $clock.Elapsed.TotalSeconds
   "requests with no proxy next to the other TUN:"; $tries
-  if ($tries.Count -gt 1) { Note "tun next to the other TUN: the first answer came after $([int]$clock.Elapsed.TotalSeconds)s and $($tries.Count) tries" }
+  if ($tries.Count -gt 1) { Note "tun next to the other TUN: the first answer came after $([int]$firstAnswer)s and $($tries.Count) tries" }
   Check ($code -eq '204') "tun next to the other TUN: curl with no proxy answers 204 (got $code)"
+  # #307: while our TUN is up a local NRPT rule sends every name to our DNS, so
+  # Windows no longer waits out the other TUN's blocked DNS server first.
+  $nrpt = @(Get-DnsClientNrptRule -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $script:dnsPolicyRule })
+  "NRPT rules while our TUN is up:"; Get-DnsClientNrptRule -ErrorAction SilentlyContinue | Format-List Name, Namespace, NameServers, DisplayName | Out-String
+  Check ($nrpt.Count -eq 1 -and $nrpt[0].Namespace -contains '.') 'tun next to the other TUN: our NRPT rule sends every name to our DNS'
+  Check ($code -eq '204' -and $firstAnswer -le 2) "tun next to the other TUN: the first answer came within 2 s (took $([math]::Round($firstAnswer, 1)) s)"
   Check (Wait-Until 5 { (Get-UpstreamCount) -gt $before }) 'tun next to the other TUN: vps2vpn carried the request'
   Show-DualTun $before | Tee-Object (Join-Path $Out 'dual-tun.txt')
   Start-Sleep 20
@@ -182,6 +191,8 @@ try {
   Test-AppAlive 'tun next to the other TUN'
   Stop-App
   Check (Wait-Until 30 { -not (Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -match 'vps2vpn' }) }) 'tun: our adapter goes away when vps2vpn stops'
+  # Stop-App kills the app and the Core outright, as a crash would: the Helper must take the rule away.
+  Check (Wait-Until 10 { -not (Get-DnsClientNrptRule -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $script:dnsPolicyRule }) }) 'tun: the NRPT rule is gone within 10 s of the Core being killed'
   Check ((& curl.exe -s -o NUL -w '%{http_code}' --max-time 20 --noproxy '*' $script:probeUrl) -eq '204') 'after our TUN: the internet works through the other TUN again'
   Check (Get-NetAdapter -Name 'other-tun' -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up') "after our TUN: the other app's TUN is still up"
   Set-Mode $false $true
