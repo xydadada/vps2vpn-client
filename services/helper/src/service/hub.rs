@@ -225,6 +225,10 @@ impl Drop for CoreJob {
     }
 }
 
+/// Shared with core/home_anchor.go; keep both in step.
+#[cfg(all(feature = "windows-service", target_os = "windows"))]
+const CORE_OWNER_SID_ENV: &str = "VPS2VPN_CORE_OWNER_SID";
+
 struct VerifiedCore {
     path: PathBuf,
     directory: PathBuf,
@@ -254,6 +258,11 @@ impl VerifiedCore {
             .arg(address);
         #[cfg(target_os = "linux")]
         adopt_core_owner(&mut command)?;
+        // The Core runs as LocalSystem here: it accepts only a home directory of this account (#307).
+        #[cfg(all(feature = "windows-service", target_os = "windows"))]
+        if let Some(owner_sid) = super::windows::owner_sid() {
+            command.env(CORE_OWNER_SID_ENV, owner_sid);
+        }
         command.spawn()
     }
 }
