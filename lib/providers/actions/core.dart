@@ -11,6 +11,8 @@ class CoreAction extends _$CoreAction {
   bool _restartingLifecycle = false;
   Future<bool>? _restartOperation;
   Future<void>? _startOperation;
+  int _lifecycleRuns = 0;
+  String? _coreInstance;
 
   @override
   void build() {}
@@ -92,6 +94,8 @@ class CoreAction extends _$CoreAction {
     if (result.outcome == CoreLifecycleOutcome.superseded) {
       return false;
     }
+    _lifecycleRuns++;
+    _coreInstance = null;
     if (statusFirst) {
       ref.read(coreStatusProvider.notifier).value = CoreStatus.connected;
       await initCore();
@@ -128,25 +132,51 @@ class CoreAction extends _$CoreAction {
   }
 
   /// The full reset that follows a wake or a move of the default network,
-  /// while the proxy runs; answers whether the Core did it.
-  Future<bool> resetNetwork() async {
-    if (!ref.read(isStartProvider) ||
-        ref.read(coreStatusProvider) != CoreStatus.connected) {
-      return false;
+  /// while the proxy runs (#227). A stopped proxy has nothing to reset, and a
+  /// Core that started after the move is already on the new network; a Core
+  /// that cannot be reached may still need it, and the Core carries out each
+  /// request at most once, so that one is worth sending again.
+  Future<NetworkResetOutcome> resetNetwork(NetworkResetRequest request) async {
+    if (!ref.read(isStartProvider)) {
+      return NetworkResetOutcome.skipped;
     }
+    if (ref.read(coreStatusProvider) != CoreStatus.connected) {
+      return NetworkResetOutcome.retry;
+    }
+    final session = request.session;
+    final lifecycle = _lifecycleRuns;
+    final NetworkResetState answer;
     try {
-      await _core.resetNetwork();
+      answer = await _core.resetNetwork(
+        host: request.host,
+        seq: request.generation,
+        instance: session is String ? session : null,
+      );
     } catch (error) {
       commonPrint.log(
         'resetNetwork error: $error',
         logLevel: coreFailureLogLevel(error),
       );
-      return false;
+      return NetworkResetOutcome.retry;
     }
-    commonPrint.log('network reset', logLevel: LogLevel.info);
-    ref.read(networkResetsProvider.notifier).bump();
-    return true;
+    if (lifecycle == _lifecycleRuns && answer.instance.isNotEmpty) {
+      _coreInstance = answer.instance;
+    }
+    if (answer.applied) {
+      commonPrint.log('network reset', logLevel: LogLevel.info);
+      ref.read(networkResetsProvider.notifier).bump();
+      return NetworkResetOutcome.applied;
+    }
+    if (session is String && answer.instance != session) {
+      return NetworkResetOutcome.skipped;
+    }
+    return NetworkResetOutcome.applied;
   }
+
+  /// The Core a network change belongs to, as far as the host knows: none
+  /// until the first reset answer after each start, so a change seen then is
+  /// for whichever Core runs.
+  String? get coreInstance => _coreInstance;
 
   Future<void> forceGc() async {
     await _core.forceGc();

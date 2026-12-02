@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"io"
 	"net"
 	"testing"
@@ -171,5 +172,47 @@ func TestNetworkResetWithoutSmartGroupsStillResets(t *testing.T) {
 
 	if shared.resets != 1 {
 		t.Fatalf("ResetNetwork ran %d times, want 1", shared.resets)
+	}
+}
+
+func TestNetworkResetRequestRunsOncePerHostSequence(t *testing.T) {
+	shared := &resettableOutbound{ProxyAdapter: outbound.NewRejectWithOption(outbound.RejectOption{Name: "HY2"})}
+	tunnel.UpdateProxies(map[string]constant.Proxy{"HY2": adapter.NewProxy(shared)}, nil)
+	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+
+	call := func(arguments string) NetworkResetState {
+		t.Helper()
+		result, err := methodHandlers[networkResetMethod](&MethodCall{
+			Method:    networkResetMethod,
+			Arguments: json.RawMessage(arguments),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.(NetworkResetState)
+	}
+
+	first := call(`{"host":"h1","seq":1}`)
+	if !first.Applied || first.Instance != coreInstance || shared.resets != 1 {
+		t.Fatalf("first request: %+v, resets %d", first, shared.resets)
+	}
+	// The host heard nothing back and sends the same request again.
+	if again := call(`{"host":"h1","seq":1}`); again.Applied || shared.resets != 1 {
+		t.Fatalf("repeated request reset again: %+v, resets %d", again, shared.resets)
+	}
+	if next := call(`{"host":"h1","seq":2,"instance":"` + coreInstance + `"}`); !next.Applied || shared.resets != 2 {
+		t.Fatalf("next request: %+v, resets %d", next, shared.resets)
+	}
+	// A restarted app counts from one again.
+	if other := call(`{"host":"h2","seq":1}`); !other.Applied || shared.resets != 3 {
+		t.Fatalf("new host's request: %+v, resets %d", other, shared.resets)
+	}
+	// Meant for a Core this one replaced.
+	if stale := call(`{"host":"h2","seq":2,"instance":"gone"}`); stale.Applied || stale.Instance != coreInstance || shared.resets != 3 {
+		t.Fatalf("request for another Core: %+v, resets %d", stale, shared.resets)
+	}
+	// An older host sends no arguments and always gets the reset.
+	if bare := call(``); !bare.Applied || shared.resets != 4 {
+		t.Fatalf("bare request: %+v, resets %d", bare, shared.resets)
 	}
 }

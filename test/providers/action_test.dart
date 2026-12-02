@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:fl_clash/common/app_localizations.dart';
+import 'package:fl_clash/common/network_reset.dart';
 import 'package:fl_clash/common/request.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/desktop/model.dart';
@@ -353,9 +354,8 @@ void main() {
       await expectLater(action.reportNetworkChange(), completes);
     });
 
-    test('resets the network only while the proxy runs', () async {
+    test('resets the network only while the proxy runs (#227)', () async {
       final core = _MockCoreHandlerInterface();
-      when(core.resetNetwork).thenAnswer((_) async {});
       final container = ProviderContainer(
         overrides: [
           coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
@@ -363,25 +363,86 @@ void main() {
       );
       addTearDown(container.dispose);
       final action = container.read(coreActionProvider.notifier);
+      void answer(NetworkResetState state) {
+        when(
+          () => core.resetNetwork(
+            host: any(named: 'host'),
+            seq: any(named: 'seq'),
+            instance: any(named: 'instance'),
+          ),
+        ).thenAnswer((_) async => state);
+      }
 
+      Future<NetworkResetOutcome> reset(int seq, [String? session]) {
+        return action.resetNetwork(
+          NetworkResetRequest(host: 'h', generation: seq, session: session),
+        );
+      }
+
+      // Stopped: nothing to reset, and nothing to come back for.
       container.read(coreStatusProvider.notifier).value = CoreStatus.connected;
-      expect(await action.resetNetwork(), isFalse);
-      verifyNever(core.resetNetwork);
+      expect(await reset(1), NetworkResetOutcome.skipped);
+      verifyNever(
+        () => core.resetNetwork(
+          host: any(named: 'host'),
+          seq: any(named: 'seq'),
+          instance: any(named: 'instance'),
+        ),
+      );
 
       container.read(runTimeProvider.notifier).value = 1;
-      expect(await action.resetNetwork(), isTrue);
-      verify(core.resetNetwork).called(1);
+      answer(const NetworkResetState(instance: 'A', applied: true));
+      expect(await reset(1), NetworkResetOutcome.applied);
+      verify(() => core.resetNetwork(host: 'h', seq: 1)).called(1);
+      expect(container.read(networkResetsProvider), 1);
+      expect(action.coreInstance, 'A');
+
+      // The Core already carried this one out: done, but not counted again.
+      answer(const NetworkResetState(instance: 'A'));
+      expect(await reset(1, 'A'), NetworkResetOutcome.applied);
+      verify(
+        () => core.resetNetwork(host: 'h', seq: 1, instance: 'A'),
+      ).called(1);
       expect(container.read(networkResetsProvider), 1);
 
-      when(core.resetNetwork).thenThrow(StateError('disconnected'));
-      expect(await action.resetNetwork(), isFalse);
-      verify(core.resetNetwork).called(1);
+      // Meant for a Core that another one replaced.
+      answer(const NetworkResetState(instance: 'B'));
+      expect(await reset(2, 'A'), NetworkResetOutcome.skipped);
+      expect(container.read(networkResetsProvider), 1);
+      expect(action.coreInstance, 'B');
+
+      // Unreachable: may still need it.
+      when(
+        () => core.resetNetwork(
+          host: any(named: 'host'),
+          seq: any(named: 'seq'),
+          instance: any(named: 'instance'),
+        ),
+      ).thenThrow(StateError('disconnected'));
+      expect(await reset(3), NetworkResetOutcome.retry);
       expect(container.read(networkResetsProvider), 1);
 
+      clearInteractions(core);
       container.read(coreStatusProvider.notifier).value =
           CoreStatus.disconnected;
-      expect(await action.resetNetwork(), isFalse);
-      verifyNever(core.resetNetwork);
+      expect(await reset(3), NetworkResetOutcome.retry);
+      verifyNever(
+        () => core.resetNetwork(
+          host: any(named: 'host'),
+          seq: any(named: 'seq'),
+          instance: any(named: 'instance'),
+        ),
+      );
+    });
+
+    test('a Core too old to answer counts as reset', () {
+      expect(NetworkResetState.fromJson(null).applied, isTrue);
+      final state = NetworkResetState.fromJson({
+        'instance': 'A',
+        'applied': false,
+      });
+      expect(state.instance, 'A');
+      expect(state.applied, isFalse);
     });
 
     test('a core that fails to start keeps why for the stopped card', () async {
