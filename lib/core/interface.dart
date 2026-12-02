@@ -337,8 +337,19 @@ abstract class CoreHandlerInterface {
   Future<void> reportNetworkChange() => _command(CoreMethod.networkChanged);
 
   /// Closes every connection and resets the outbounds' shared sessions, then
-  /// health-checks the smart groups.
-  Future<void> resetNetwork() => _command(CoreMethod.networkReset);
+  /// health-checks the smart groups. The Core carries out each [host] and
+  /// [seq] at most once, and none meant for another [instance] (#227).
+  Future<NetworkResetState> resetNetwork({
+    required String host,
+    required int seq,
+    String? instance,
+  }) async {
+    final data = await _call(
+      CoreMethod.networkReset,
+      arguments: {'host': host, 'seq': seq, 'instance': ?instance},
+    );
+    return NetworkResetState.fromJson(data);
+  }
 
   Future<void> startLog() => _commandUnobserved(CoreMethod.logStart);
 

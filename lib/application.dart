@@ -75,6 +75,8 @@ class ApplicationState extends ConsumerState<Application> {
   // Android's NetworkObserver resets the Core on a new network itself.
   late final _networkReset = NetworkResetTrigger(
     onReset: ref.read(coreActionProvider.notifier).resetNetwork,
+    session: () => ref.read(coreActionProvider.notifier).coreInstance,
+    log: commonPrint.log,
   );
   // Windows can only watch SIGINT and SIGHUP.
   final _terminateSignals = system.isDesktop && !system.isWindows
