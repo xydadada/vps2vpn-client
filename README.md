@@ -11,6 +11,9 @@
 [![Release](https://img.shields.io/github/v/release/xydadada/vps2vpn-client?style=flat-square&label=release)](https://github.com/xydadada/vps2vpn-client/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D4?style=flat-square)
+[![Downloads](https://img.shields.io/github/downloads/xydadada/vps2vpn-client/total?style=flat-square)](https://github.com/xydadada/vps2vpn-client/releases)
+[![Stars](https://img.shields.io/github/stars/xydadada/vps2vpn-client?style=flat-square)](https://github.com/xydadada/vps2vpn-client/stargazers)
+[![Server](https://img.shields.io/github/v/release/xydadada/vps2vpn?style=flat-square&label=server)](https://github.com/xydadada/vps2vpn)
 
 [下载](#下载) · [功能](#功能) · [常见问题](#常见问题) · [从源码构建](#从源码构建)
 
@@ -76,6 +79,13 @@ dart tool/package.dart windows --env stable
 
 安装包输出在 `dist/`。只跑测试：`flutter test test/vps2vpn`。
 
+## 参与和反馈
+
+- 用法问题、想法和使用经验：到 [Discussions](https://github.com/xydadada/vps2vpn-client/discussions) 聊。
+- 发现 bug：开一个 [issue](https://github.com/xydadada/vps2vpn-client/issues/new/choose)，按模板填写。安全问题请看 [SECURITY.md](SECURITY.md)，不要公开发。
+- 想改代码：先看 [贡献指南](.github/CONTRIBUTING.md)。
+- 觉得有用，欢迎点个 Star，让更多人看到。
+
 ## 许可与致谢
 
 本项目以 [GPL-3.0](LICENSE) 发布。
@@ -103,3 +113,5 @@ dart tool/package.dart windows --env stable
 - **Clean uninstall.** It clears its system proxy and removes only its own data.
 
 Download the installer from [Releases](https://github.com/xydadada/vps2vpn-client/releases/latest). The project is licensed under GPL-3.0.
+
+Questions and ideas go to [Discussions](https://github.com/xydadada/vps2vpn-client/discussions), bugs to [issues](https://github.com/xydadada/vps2vpn-client/issues/new/choose), and security reports to [SECURITY.md](SECURITY.md). The server that sets up your VPS in one click is [vps2vpn](https://github.com/xydadada/vps2vpn).
