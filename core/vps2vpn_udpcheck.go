@@ -1,0 +1,444 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/metacubex/http"
+	"github.com/metacubex/mihomo/adapter/outboundgroup"
+	"github.com/metacubex/mihomo/component/ca"
+	"github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/log"
+	"github.com/metacubex/mihomo/tunnel"
+	"github.com/metacubex/mihomo/tunnel/statistic"
+)
+
+// UDP throttling check (#173). Where a carrier rate-limits UDP, the QUIC
+// lines (Hysteria 2, TUIC) still answer the smart line's small health check
+// in one round trip, so the per-server group keeps them while they carry a
+// few Mbit/s and the server's Reality line would carry hundreds (lab,
+// 2026-12-03: HY2 0.2-14 Mbit/s vs Reality ~950 under a UDP policer; the
+// group never moved). A delay check cannot see this, and Reality's check is
+// always ~3 round trips, so a delay-only group never picks it.
+//
+// So while a server group is on a QUIC line and actually carrying traffic,
+// the core now and then measures what that line and the group's best TCP line
+// really deliver (one bulk download each, a few MB). If the QUIC line gives
+// less than a quarter of the TCP line, twice in a row, the group is held on
+// the TCP line and the connections left on the QUIC line are closed so they
+// reopen there. Later checks let it go again once the QUIC line gives at least
+// half: the bar is relative, measured on this network now, not a fixed speed.
+// An idle client measures nothing; a network change clears the hold.
+const (
+	udpCheckTick = 30 * time.Second
+	// Traffic through a group within the last tick that counts as "in use".
+	udpCheckActiveBytes = 1 << 20
+	// How long a verdict holds before an in-use group is measured again.
+	udpCheckEvery = 30 * time.Minute
+	// One bulk download: stop at this size or time, whichever comes first.
+	udpCheckBytes   = 4_000_000
+	udpCheckTimeout = 8 * time.Second
+	// Too little data after the first byte says nothing about goodput.
+	udpCheckMinBytes = 256 << 10
+	// Hold the TCP line when QUIC gives less than 1/throttledRatio of it;
+	// let go when QUIC is back to 1/recoveredRatio or better.
+	udpThrottledRatio = 4
+	udpRecoveredRatio = 2
+)
+
+var udpCheckURL = "https://speed.cloudflare.com/__down?bytes=%d"
+
+type udpVerdict int
+
+const (
+	udpKeep udpVerdict = iota
+	udpThrottled
+	udpRecovered
+)
+
+// udpJudge compares two goodputs (bytes/s). udpOK false means the QUIC line's
+// download failed outright, which counts as nothing delivered. A TCP line that
+// failed or delivered too little to measure proves nothing either way.
+func udpJudge(udp float64, udpOK bool, tcp float64, tcpOK bool) udpVerdict {
+	if !tcpOK || tcp <= 0 {
+		return udpKeep
+	}
+	if !udpOK {
+		udp = 0
+	}
+	switch {
+	case udp*udpThrottledRatio < tcp:
+		return udpThrottled
+	case udp*udpRecoveredRatio >= tcp:
+		return udpRecovered
+	}
+	return udpKeep
+}
+
+// udpGroupState is what the check knows about one server group of the
+// current config.
+type udpGroupState struct {
+	id        any       // the group object; a config load makes new ones
+	lastBytes int64     // download total of its live connections last tick
+	checked   time.Time // last measurement
+	strikes   int       // throttled verdicts in a row
+	heldOn    string    // TCP line the check holds the group on
+	heldFrom  string    // QUIC line it held the group off
+}
+
+type udpCheck struct {
+	mu      sync.Mutex
+	clock   func() time.Time
+	groups  map[string]*udpGroupState
+	running atomic.Bool
+}
+
+func newUDPCheck(clock func() time.Time) *udpCheck {
+	return &udpCheck{clock: clock, groups: map[string]*udpGroupState{}}
+}
+
+// udpCandidate is a server group the check may measure now.
+type udpCandidate struct {
+	group     string
+	udpLine   string
+	tcpLine   string
+	confirm   bool // a second, confirming measurement
+	releasing bool // the group is held; measure whether to let go
+}
+
+type udpGroupView struct {
+	name    string
+	id      any
+	now     string
+	fixed   string
+	udpNow  bool
+	bestTCP string // alive TCP line with the lowest delay, "" if none
+	bytes   int64  // download total of its live connections
+}
+
+// plan updates the per-group state from this tick's view and answers at most
+// one group to measure.
+func (c *udpCheck) plan(views []udpGroupView) *udpCandidate {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.clock()
+	present := map[string]bool{}
+	var pick *udpCandidate
+	for _, v := range views {
+		present[v.name] = true
+		st, ok := c.groups[v.name]
+		if !ok || st.id != v.id {
+			st = &udpGroupState{id: v.id, lastBytes: v.bytes}
+			c.groups[v.name] = st
+			continue
+		}
+		delta := v.bytes - st.lastBytes
+		st.lastBytes = v.bytes
+		if delta < udpCheckActiveBytes || pick != nil {
+			continue
+		}
+		due := st.checked.IsZero() || now.Sub(st.checked) >= udpCheckEvery || st.strikes > 0
+		if !due {
+			continue
+		}
+		switch {
+		case st.heldOn != "":
+			if v.fixed != st.heldOn {
+				// Someone else changed the group: the hold is no longer ours.
+				st.heldOn, st.heldFrom = "", ""
+				continue
+			}
+			pick = &udpCandidate{group: v.name, udpLine: st.heldFrom, tcpLine: st.heldOn, releasing: true}
+		case v.fixed != "":
+			// A line picked by hand (or by the app) stays.
+		case v.udpNow && v.bestTCP != "":
+			pick = &udpCandidate{group: v.name, udpLine: v.now, tcpLine: v.bestTCP, confirm: st.strikes > 0}
+		}
+	}
+	for name := range c.groups {
+		if !present[name] {
+			delete(c.groups, name)
+		}
+	}
+	return pick
+}
+
+// record applies a measurement and answers what to do with the group:
+// hold it on the TCP line (hold true), let it go (release true), or nothing.
+func (c *udpCheck) record(cand *udpCandidate, id any, verdict udpVerdict) (hold, release bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	st, ok := c.groups[cand.group]
+	if !ok || st.id != id {
+		return false, false
+	}
+	st.checked = c.clock()
+	if cand.releasing {
+		if verdict == udpRecovered {
+			st.heldOn, st.heldFrom = "", ""
+			return false, true
+		}
+		return false, false
+	}
+	if verdict != udpThrottled {
+		st.strikes = 0
+		return false, false
+	}
+	st.strikes++
+	if st.strikes < 2 {
+		return false, false
+	}
+	st.strikes = 0
+	st.heldOn, st.heldFrom = cand.tcpLine, cand.udpLine
+	return true, false
+}
+
+// reset forgets every verdict: a new network is measured afresh. It answers
+// the groups that were held, to be let go.
+func (c *udpCheck) reset() map[string]string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	held := map[string]string{}
+	for name, st := range c.groups {
+		if st.heldOn != "" {
+			held[name] = st.heldOn
+		}
+		st.checked, st.strikes, st.heldOn, st.heldFrom = time.Time{}, 0, "", ""
+	}
+	return held
+}
+
+func isQUICLine(p constant.Proxy) bool {
+	switch p.Type() {
+	case constant.Hysteria2, constant.Hysteria, constant.Tuic:
+		return true
+	}
+	return false
+}
+
+func isTCPLine(p constant.Proxy) bool {
+	if isQUICLine(p) || isProxyGroupType(p.Type()) {
+		return false
+	}
+	switch p.Type() {
+	case constant.Direct, constant.Reject, constant.RejectDrop, constant.Pass, constant.Compatible, constant.Dns:
+		return false
+	}
+	return true
+}
+
+func urlTestFixed(group *outboundgroup.URLTest) string {
+	data, err := group.MarshalJSON()
+	if err != nil {
+		return ""
+	}
+	var view struct {
+		Fixed string `json:"fixed"`
+	}
+	if json.Unmarshal(data, &view) != nil {
+		return ""
+	}
+	return view.Fixed
+}
+
+// currentUDPGroups: url-test groups whose members are lines (not groups) and
+// include a QUIC line and a TCP line, as the smart line's per-server groups.
+func currentUDPGroups() ([]udpGroupView, map[string]*outboundgroup.URLTest) {
+	proxies := tunnel.AllProxies()
+	bytes := map[string]int64{}
+	statistic.DefaultManager.Range(func(t statistic.Tracker) bool {
+		info := t.Info()
+		for _, name := range info.Chain {
+			bytes[name] += info.DownloadTotal.Load()
+		}
+		return true
+	})
+	names := make([]string, 0, len(proxies))
+	for name := range proxies {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var views []udpGroupView
+	groups := map[string]*outboundgroup.URLTest{}
+	for _, name := range names {
+		group, ok := adapterAs[*outboundgroup.URLTest](proxies[name])
+		if !ok {
+			continue
+		}
+		url := groupTestURL(group)
+		hasUDP, now := false, group.Now()
+		view := udpGroupView{name: name, id: group, now: now, fixed: urlTestFixed(group), bytes: bytes[name]}
+		bestDelay := uint16(0)
+		for _, p := range group.Proxies() {
+			switch {
+			case isQUICLine(p):
+				hasUDP = true
+				if p.Name() == now {
+					view.udpNow = true
+				}
+			case isTCPLine(p):
+				if !p.AliveForTestUrl(url) {
+					continue
+				}
+				if d := p.LastDelayForTestUrl(url); view.bestTCP == "" || d < bestDelay {
+					view.bestTCP, bestDelay = p.Name(), d
+				}
+			}
+		}
+		if !hasUDP || view.bestTCP == "" && view.fixed == "" {
+			continue
+		}
+		views = append(views, view)
+		groups[name] = group
+	}
+	return views, groups
+}
+
+// goodput downloads through one line and answers bytes/s after the first byte.
+func goodput(ctx context.Context, line constant.Proxy) (float64, error) {
+	tlsConfig, err := ca.GetTLSConfig(ca.Option{})
+	if err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, udpCheckTimeout)
+	defer cancel()
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _ string, address string) (net.Conn, error) {
+			metadata, err := probeMetadata(address)
+			if err != nil {
+				return nil, err
+			}
+			return line.DialContext(ctx, metadata)
+		},
+		TLSClientConfig:   tlsConfig,
+		DisableKeepAlives: true,
+	}
+	defer transport.CloseIdleConnections()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf(udpCheckURL, udpCheckBytes), nil)
+	if err != nil {
+		return 0, err
+	}
+	response, err := (&http.Client{Transport: transport}).Do(request)
+	if err != nil {
+		return 0, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("status %d", response.StatusCode)
+	}
+	buf := make([]byte, 32<<10)
+	var first time.Time
+	var got int64
+	for {
+		n, err := response.Body.Read(buf)
+		if n > 0 {
+			if first.IsZero() {
+				first = time.Now()
+			} else {
+				got += int64(n)
+			}
+		}
+		if err != nil {
+			if err == io.EOF || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+				break
+			}
+			return 0, err
+		}
+	}
+	elapsed := time.Since(first).Seconds()
+	if first.IsZero() || got < udpCheckMinBytes || elapsed <= 0 {
+		// Too little to measure in the time given: as good as nothing.
+		return 0, nil
+	}
+	return float64(got) / elapsed, nil
+}
+
+func lineIn(group *outboundgroup.URLTest, name string) constant.Proxy {
+	for _, p := range group.Proxies() {
+		if p.Name() == name {
+			return p
+		}
+	}
+	return nil
+}
+
+var udpCheckState = newUDPCheck(time.Now)
+
+func runUDPCheck(c *udpCheck) {
+	if !isRunning.Load() || !vpsSmartEnabled.Load() {
+		c.plan(nil)
+		return
+	}
+	views, groups := currentUDPGroups()
+	cand := c.plan(views)
+	if cand == nil || !c.running.CompareAndSwap(false, true) {
+		return
+	}
+	group := groups[cand.group]
+	safeGo("udp check "+cand.group, func() {
+		defer c.running.Store(false)
+		udpLine, tcpLine := lineIn(group, cand.udpLine), lineIn(group, cand.tcpLine)
+		if udpLine == nil || tcpLine == nil {
+			return
+		}
+		ctx := context.Background()
+		udp, udpErr := goodput(ctx, udpLine)
+		tcp, tcpErr := goodput(ctx, tcpLine)
+		verdict := udpJudge(udp, udpErr == nil, tcp, tcpErr == nil)
+		log.Infoln("[vps2vpn] %s: %s %.1f Mbit/s (%v), %s %.1f Mbit/s (%v)", cand.group,
+			cand.udpLine, udp*8/1e6, udpErr, cand.tcpLine, tcp*8/1e6, tcpErr)
+		hold, release := c.record(cand, group, verdict)
+		current, ok := adapterAs[*outboundgroup.URLTest](tunnel.AllProxies()[cand.group])
+		if !ok || current != group {
+			return
+		}
+		switch {
+		case hold:
+			group.ForceSet(cand.tcpLine)
+			closed := closeOnMovedLines(trackedConns(), []lineMove{{group: cand.group, from: cand.udpLine, to: cand.tcpLine}})
+			log.Infoln("[vps2vpn] %s: UDP looks throttled, holding %s (closed %d connections on %s)",
+				cand.group, cand.tcpLine, closed, cand.udpLine)
+		case release:
+			group.ForceSet("")
+			log.Infoln("[vps2vpn] %s: %s is fast again, back to automatic", cand.group, cand.udpLine)
+		}
+	})
+}
+
+// udpCheckNetworkChanged lets every held group go: the new network gets
+// measured afresh once it is in use.
+func udpCheckNetworkChanged() {
+	held := udpCheckState.reset()
+	if len(held) == 0 {
+		return
+	}
+	proxies := tunnel.AllProxies()
+	for name, line := range held {
+		group, ok := adapterAs[*outboundgroup.URLTest](proxies[name])
+		if ok && urlTestFixed(group) == line {
+			group.ForceSet("")
+		}
+	}
+}
+
+var udpCheckOnce sync.Once
+
+func startUDPCheck() {
+	udpCheckOnce.Do(func() {
+		go func() {
+			ticker := time.NewTicker(udpCheckTick)
+			defer ticker.Stop()
+			for range ticker.C {
+				runLineCheck(func() { runUDPCheck(udpCheckState) })
+			}
+		}()
+	})
+}
