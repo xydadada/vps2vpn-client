@@ -181,9 +181,18 @@ class ApplicationState extends ConsumerState<Application> {
 
   void _autoUpdateProfilesTask() {
     _autoUpdateProfilesTaskTimer = Timer(const Duration(minutes: 20), () async {
-      await ref.read(profilesActionProvider.notifier).autoUpdateProfiles();
-      await ref.read(resourcesActionProvider.notifier).autoUpdate();
-      await ref.read(mitmModulesActionProvider.notifier).autoUpdate();
+      for (final update in <Future<void> Function()>[
+        () => ref.read(profilesActionProvider.notifier).autoUpdateProfiles(),
+        () => ref.read(resourcesActionProvider.notifier).autoUpdate(),
+        () => ref.read(mitmModulesActionProvider.notifier).autoUpdate(),
+      ]) {
+        if (!mounted) return;
+        try {
+          await update();
+        } catch (e) {
+          commonPrint.log('auto update failed: $e', logLevel: LogLevel.warning);
+        }
+      }
       if (!mounted) {
         return;
       }

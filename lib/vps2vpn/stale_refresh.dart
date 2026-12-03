@@ -30,7 +30,7 @@ bool vpsShouldRefresh({
   required DateTime? updatedAt,
   required DateTime? triedAt,
 }) =>
-    (updatedAt == null || now.difference(updatedAt) >= _freshEnough) &&
+    isDueSince(updatedAt, _freshEnough, now: now) &&
     (triedAt == null || now.difference(triedAt) >= _between);
 
 final vpsStaleRefreshProvider = Provider.autoDispose<void>((ref) {

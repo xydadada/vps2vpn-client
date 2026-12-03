@@ -99,7 +99,7 @@ void main() {
           enabled: true,
           usedDown: 2 * _gb,
           quotaGb: 10,
-          expireAt: DateTime.now().add(const Duration(days: 12, hours: 1)),
+          expireAt: DateTime.now().add(const Duration(days: 12)),
         ),
       ),
     );
@@ -268,6 +268,15 @@ void main() {
         now: now,
       ),
       'Expired',
+    );
+    final lateEvening = DateTime(2026, 11, 22, 23);
+    expect(
+      vpsExpiryText(
+        context,
+        DateTime(2026, 11, 23, 1),
+        now: lateEvening,
+      ),
+      'Expires tomorrow',
     );
   });
 

@@ -107,10 +107,7 @@ class ProfilesAction extends _$ProfilesAction {
     ]) {
       final profile = ref.read(profilesProvider).getProfile(id);
       if (profile == null || !profile.autoUpdate) continue;
-      final isNotNeedUpdate = profile.lastUpdateDate
-          ?.add(profile.autoUpdateDuration)
-          .isBeforeNow;
-      if (isNotNeedUpdate == false ||
+      if (!isDueSince(profile.lastUpdateDate, profile.autoUpdateDuration) ||
           profile.type != ProfileType.url ||
           !autoUpdateBackoff.isDue(id)) {
         continue;

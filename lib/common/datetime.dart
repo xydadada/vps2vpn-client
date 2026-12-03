@@ -2,6 +2,15 @@ import 'package:flutter/widgets.dart';
 
 import 'context.dart';
 
+/// A [last] more than an hour ahead was saved under a wrong clock; waiting for
+/// it would hold the update off until that date comes round.
+bool isDueSince(DateTime? last, Duration interval, {DateTime? now}) {
+  final at = now ?? DateTime.now();
+  return last == null ||
+      last.isAfter(at.add(const Duration(hours: 1))) ||
+      !last.add(interval).isAfter(at);
+}
+
 extension DateTimeExtension on DateTime {
   bool get isBeforeNow {
     return isBefore(DateTime.now());
