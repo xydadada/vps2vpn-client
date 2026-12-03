@@ -1397,6 +1397,9 @@ Future<List<VpsWatchedLine>?> vpsCollectWatchedLines(
   return lines;
 }
 
+/// Proxied bytes per watch round below which the client counts as idle.
+const _vpsWatchActiveBytes = 64 * 1024;
+
 final vpsLineWatchProvider = Provider.autoDispose<void>((ref) {
   if (ref.watch(safeModeProvider) ||
       Platform.environment.containsKey('FLUTTER_TEST') ||
@@ -1416,7 +1419,19 @@ final vpsLineWatchProvider = Provider.autoDispose<void>((ref) {
   final scope = VpsRequestScope();
   final targetHost = _normHost(base.host);
   var pinnedSha256 = const <String>{};
+  num? proxiedBefore;
   final watch = VpsLineWatch(
+    active: () async {
+      final total = await core.getTotalTraffic(true);
+      final proxied = total.up + total.down;
+      final before = proxiedBefore;
+      proxiedBefore = proxied;
+      // The first round and a reset counter count as use. Below the floor is
+      // the panel's own status and report requests, not the user's traffic.
+      return before == null ||
+          proxied < before ||
+          proxied - before >= _vpsWatchActiveBytes;
+    },
     lines: () async {
       if (!await ref.read(setupActionProvider.notifier).inputsApplied() ||
           await vpsProfileFromPanel(profileId) == false ||
@@ -1442,12 +1457,13 @@ final vpsLineWatchProvider = Provider.autoDispose<void>((ref) {
       pinnedSha256 = Set<String>.unmodifiable(pins);
       return lines;
     },
-    probe: (line) async {
+    probe: (line, maxAge) async {
       final delay = await core.testDelay(
         TestDelayParams(
           proxyName: line.name,
           testUrl: line.testUrl,
           timeout: 5000,
+          maxAge: maxAge.inMilliseconds,
         ),
       );
       return (delay.value ?? -1) > 0;
@@ -1470,7 +1486,10 @@ final vpsLineWatchProvider = Provider.autoDispose<void>((ref) {
     scope.close();
   });
   // A wake or a new network can leave a line dead; look before the timer does.
-  ref.listen(networkResetsProvider, (_, _) => unawaited(watch.checkNow()));
+  ref.listen(
+    networkResetsProvider,
+    (_, _) => unawaited(watch.checkNow(fresh: true)),
+  );
   watch.start();
 });
 
