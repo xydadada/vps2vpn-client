@@ -617,6 +617,14 @@ Future<VpsKickResult?> vpsRunKick({
 /// A sign-out cut short by a restart or a dead network goes on by itself.
 final _shownKickRecovery = <String>{};
 
+String vpsKickExpiredText(BuildContext context) => tr(
+  context,
+  '上次「让其他设备下线」没有收到结果，订阅链接可能已经换了。如果现在连不上，请在会员页查看新链接，或向账号所有者要新链接。',
+  'The earlier "sign out other devices" got no answer, and the subscription '
+      'link may have changed. If you cannot connect now, find the new link '
+      'on the member page or ask the account owner for it.',
+);
+
 final vpsKickResumeProvider = Provider.autoDispose<void>((ref) {
   if (Platform.environment.containsKey('FLUTTER_TEST')) return;
   ref.watch(isStartProvider);
@@ -635,6 +643,12 @@ final vpsKickResumeProvider = Provider.autoDispose<void>((ref) {
           (profile.url == pending.oldUrl || profile.url == pending.newUrl)) {
         if (link == null &&
             DateTime.now().difference(pending.at) > vpsKickReplayWindow) {
+          // The panel no longer replays the answer: say so once, instead of
+          // keeping a record nothing can finish (#289).
+          final context = globalState.navigatorKey.currentContext;
+          if (context == null || !context.mounted) return;
+          dialogs.showBanner(vpsKickExpiredText(context));
+          await vpsSaveKickPending(null);
           return;
         }
         final source = owner.sourceIdentity(profile.id);
