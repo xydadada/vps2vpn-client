@@ -103,11 +103,20 @@ class VpsNodeStatusNotifier extends Notifier<List<VpsNodeStatus>> {
     return const [];
   }
 
-  bool set(List<VpsNodeStatus> nodes, {required Object owner}) {
+  /// A state with an end is over at that end, as the panel itself reads it,
+  /// even while the panel is out of reach (#311).
+  bool set(
+    List<VpsNodeStatus> nodes, {
+    required Object owner,
+    DateTime? now,
+  }) {
     if (!identical(owner, ref.read(vpsNodeStatusOwnerProvider))) return false;
+    final at = now ?? DateTime.now();
     final kept = List<VpsNodeStatus>.unmodifiable([
       for (final node in nodes)
-        if (node.state != VpsNodeState.ok) node,
+        if (node.state != VpsNodeState.ok &&
+            (node.until == null || node.until!.isAfter(at)))
+          node,
     ]);
     if (const ListEquality<VpsNodeStatus>().equals(kept, state)) return false;
     state = kept;
@@ -119,6 +128,14 @@ final vpsNodeStatusProvider =
     NotifierProvider<VpsNodeStatusNotifier, List<VpsNodeStatus>>(
       VpsNodeStatusNotifier.new,
     );
+
+/// The next moment one of [nodes] runs out, or null.
+DateTime? vpsNodeStatusNextEnd(List<VpsNodeStatus> nodes, DateTime now) =>
+    nodes
+        .map((node) => node.until)
+        .whereType<DateTime>()
+        .where((until) => until.isAfter(now))
+        .minOrNull;
 
 final vpsNodeStatusIndexProvider = Provider<Map<String, VpsNodeStatus>>((ref) {
   final nodes = ref.watch(vpsNodeStatusProvider);

@@ -32,6 +32,8 @@ const _tokyo = {
   'until': 0,
 };
 
+final _before = DateTime.utc(2026, 11, 1);
+
 void main() {
   test('no status unless the panel turns node_status on', () {
     expect(VpsMember.fromJson(_me()).nodes, isNull);
@@ -104,7 +106,7 @@ void main() {
           'names': ['Seoul Reality'],
           'state': 'ok',
         })!,
-      ], owner: owner),
+      ], owner: owner, now: _before),
       isTrue,
     );
     final avoid = vpsLinesToAvoid(container.read(vpsNodeStatusProvider));
@@ -118,11 +120,36 @@ void main() {
       notifier.set([
         VpsNodeStatus.fromJson(_osaka)!,
         VpsNodeStatus.fromJson(_tokyo)!,
-      ], owner: owner),
+      ], owner: owner, now: _before),
       isFalse,
       reason: 'the same word twice rebuilds nothing',
     );
-    expect(notifier.set(const [], owner: owner), isTrue);
+    expect(notifier.set(const [], owner: owner, now: _before), isTrue);
+  });
+
+  test('a state with an end is over at that end (#311)', () {
+    final container = ProviderContainer(
+      overrides: [profilesProvider.overrideWith(TestProfiles.new)],
+    );
+    addTearDown(container.dispose);
+    final notifier = container.read(vpsNodeStatusProvider.notifier);
+    final owner = container.read(vpsNodeStatusOwnerProvider);
+    final nodes = [
+      VpsNodeStatus.fromJson(_osaka, at: vpsPanelTime)!,
+      VpsNodeStatus.fromJson(_tokyo, at: vpsPanelTime)!,
+    ];
+    final end = nodes.first.until!;
+    expect(vpsNodeStatusNextEnd(nodes, _before), end);
+    expect(notifier.set(nodes, owner: owner, now: _before), isTrue);
+    expect(container.read(vpsNodeStatusProvider), hasLength(2));
+    final after = end.add(const Duration(seconds: 1));
+    expect(vpsNodeStatusNextEnd(nodes, after), isNull);
+    expect(notifier.set(nodes, owner: owner, now: after), isTrue);
+    expect(
+      container.read(vpsNodeStatusProvider).map((n) => n.group),
+      ['Tokyo'],
+      reason: 'a state without an end stays until the panel says otherwise',
+    );
   });
 
   test('the Core hears about the lines only when there are any', () {

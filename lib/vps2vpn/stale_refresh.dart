@@ -244,14 +244,23 @@ void vpsSynchronizeNodeStatus(Ref ref) {
   final member = result.value?.member;
   if (member == null) return;
   final nodes = member.nodes ?? const <VpsNodeStatus>[];
-  scheduleMicrotask(() {
+  Timer? ends;
+  ref.onDispose(() => ends?.cancel());
+  void apply() {
     if (!ref.mounted ||
         !identical(owner, ref.read(vpsNodeStatusOwnerProvider))) {
       return;
     }
-    if (!ref.read(vpsNodeStatusProvider.notifier).set(nodes, owner: owner)) {
-      return;
+    final now = DateTime.now();
+    final changed = ref
+        .read(vpsNodeStatusProvider.notifier)
+        .set(nodes, owner: owner, now: now);
+    ends?.cancel();
+    final next = vpsNodeStatusNextEnd(nodes, now);
+    if (next != null) {
+      ends = Timer(next.difference(now) + const Duration(seconds: 1), apply);
     }
+    if (!changed) return;
     if (!ref.read(isStartProvider)) return;
     ref.read(setupActionProvider.notifier).applyProfileDebounce(force: true);
     final group = ref.read(vpsMainGroupProvider);
@@ -268,7 +277,9 @@ void vpsSynchronizeNodeStatus(Ref ref) {
     final context = globalState.navigatorKey.currentContext;
     if (context == null || !context.mounted) return;
     dialogs.showBanner(vpsMaintenanceText(context, picked, down));
-  });
+  }
+
+  scheduleMicrotask(apply);
 }
 
 String vpsMaintenanceText(

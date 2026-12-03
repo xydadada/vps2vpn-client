@@ -211,8 +211,8 @@ String? vpsGuessCountry(String name) {
     ]);
     if (_countryZh.containsKey(code)) return code;
   }
-  for (final e in _countryZh.entries) {
-    if (e.key != 'CN' && name.contains(e.value)) return e.key;
+  for (final (word, code) in _countryWords) {
+    if (name.contains(word)) return code;
   }
   for (final x in RegExp(
     r'(?<![A-Za-z])[A-Za-z]{2}(?![A-Za-z])',
@@ -227,6 +227,43 @@ String? vpsGuessCountry(String name) {
 }
 
 const _alsoEnglishWords = {'IN', 'MY', 'ID'};
+
+// Traditional spellings, short forms and cities, as node names use them.
+const _countryMore = {
+  'US': [
+    '美國', '美西', '美东', '美東', '洛杉矶', '洛杉磯', '圣何塞', '聖何塞',
+    '硅谷', '矽谷', '西雅图', '西雅圖', '旧金山', '舊金山', '纽约', '紐約',
+    '芝加哥', '达拉斯', '達拉斯', '迈阿密', '邁阿密', '阿什本', '凤凰城',
+  ],
+  'JP': ['东京', '東京', '大阪', '埼玉'],
+  'KR': ['韓國', '首尔', '首爾', '春川'],
+  'TW': ['台灣', '臺灣', '台北', '臺北', '新北', '彰化'],
+  'SG': ['狮城', '獅城'],
+  'GB': ['英國', '伦敦', '倫敦'],
+  'DE': ['德國', '法兰克福', '法蘭克福'],
+  'FR': ['巴黎'],
+  'NL': ['荷蘭', '阿姆斯特丹'],
+  'AU': ['澳洲', '悉尼', '雪梨', '墨尔本', '墨爾本'],
+  'CA': ['加拿大', '多伦多', '多倫多', '温哥华', '溫哥華'],
+  'IN': ['孟买', '孟買'],
+  'MY': ['大马', '大馬', '吉隆坡'],
+  'TH': ['曼谷'],
+  'VN': ['胡志明', '河内'],
+  'PH': ['菲律賓', '马尼拉', '馬尼拉'],
+  'ID': ['印尼', '雅加达', '雅加達'],
+  'RU': ['俄羅斯', '莫斯科'],
+  'MO': ['澳門'],
+  'TR': ['土耳其', '伊斯坦布尔'],
+};
+
+/// Every word above with its country, longest first: "印度尼西亚" is
+/// Indonesia before "印度" can read it as India.
+final _countryWords = [
+  for (final e in _countryZh.entries)
+    if (e.key != 'CN') (e.value, e.key),
+  for (final e in _countryMore.entries)
+    for (final word in e.value) (word, e.key),
+]..sort((a, b) => b.$1.length.compareTo(a.$1.length));
 
 final _codeHead = RegExp(r'^([A-Za-z]{2})(?:[\s_|·-]+|(?=[^\x00-\x7F]))');
 

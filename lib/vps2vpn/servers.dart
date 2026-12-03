@@ -349,12 +349,18 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
           delayProvider(proxyName: proxy.name, testUrl: group.testUrl),
         ),
     };
-    // The fastest real node (the smart/AI groups are not nodes).
+    final status = ref.watch(vpsNodeStatusIndexProvider);
+    // Only a real node that is up can be recommended: not a group (its delay
+    // is some member's), not a server the panel says is in maintenance.
+    bool recommendable(Proxy proxy) =>
+        !_isPinned(proxy.name) &&
+        !_isGroupType(proxy.type) &&
+        status[proxy.name]?.state != VpsNodeState.maintenance;
     String? fastest;
     var best = 1 << 30;
     for (final proxy in group.all) {
       final d = delays[proxy.name];
-      if (_isPinned(proxy.name) || d == null || d <= 0) continue;
+      if (!recommendable(proxy) || d == null || d <= 0) continue;
       if (d < best) {
         best = d;
         fastest = proxy.name;
@@ -364,14 +370,18 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     var bestAi = 1 << 30;
     for (final proxy in group.all) {
       final d = delays[proxy.name];
-      if (aiOk[proxy.name] != true || d == null || d <= 0) continue;
+      if (aiOk[proxy.name] != true ||
+          !recommendable(proxy) ||
+          d == null ||
+          d <= 0) {
+        continue;
+      }
       if (d < bestAi) {
         bestAi = d;
         bestForAi = proxy.name;
       }
     }
     final proxies = [...group.all];
-    final status = ref.watch(vpsNodeStatusIndexProvider);
     int standing(String name) => switch (status[name]?.state) {
       VpsNodeState.maintenance => 2,
       VpsNodeState.congested => 1,

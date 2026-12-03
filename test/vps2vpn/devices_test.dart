@@ -199,6 +199,30 @@ void main() {
     expect(off.devices, isEmpty);
   });
 
+  test('a 200 that is not the panel\'s answer is no answer (#290)', () async {
+    for (final body in ['<html></html>', '{}', '{"devices":"x"}']) {
+      final list = await vpsListDevices(_panel([], (_) => (200, body)), 'a');
+      expect(list.outcome, VpsDeviceOutcome.unreachable, reason: body);
+      expect(list.devices, isEmpty);
+    }
+    final empty = await vpsListDevices(
+      _panel([], (_) => (200, '{"devices":[]}')),
+      'a',
+    );
+    expect(empty.outcome, VpsDeviceOutcome.ok);
+    for (final body in ['<html></html>', '{}', '{"ok":false}']) {
+      expect(
+        await vpsSetDeviceRemoved(
+          _panel([], (_) => (200, body)),
+          'b',
+          removed: true,
+        ),
+        VpsDeviceOutcome.unreachable,
+        reason: body,
+      );
+    }
+  });
+
   test('remove and restore post to the device', () async {
     final sent = <_Sent>[];
     final call = _panel(

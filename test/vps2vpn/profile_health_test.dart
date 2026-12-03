@@ -86,6 +86,21 @@ void main() {
     },
   );
 
+  test('an update ending after a delete leaves no record', () async {
+    final c = ProviderContainer();
+    addTearDown(c.dispose);
+    final health = c.read(vpsProfileHealthProvider.notifier);
+    final file = Completer<VpsProfileSnapshot>();
+    vpsReadSnapshot = (_) => file.future;
+    final late = health.succeeded(7, _snap(['A']));
+    health.forget(7);
+    file.complete(_snap(['A', 'B']));
+    await late;
+    health.failed(7, const SocketException('offline'), 'late failure');
+    expect(health.of(7), isNull);
+    expect(c.read(vpsProfileHealthProvider).containsKey(7), isFalse);
+  });
+
   test('reads node names from YAML and from our JSON profile', () {
     final yaml = vpsSnapshotOf(
       utf8.encode(

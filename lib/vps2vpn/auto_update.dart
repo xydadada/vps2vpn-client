@@ -264,22 +264,22 @@ Future<bool> vpsDownloadPanelUpdate(
   VpsClientRelease release, {
   required String current,
   bool auto = false,
-}) => _downloadBest(
+}) async => (await _downloadBest(
   ProviderScope.containerOf(ref.context, listen: false),
   [release],
   current: current,
   auto: auto,
-);
+)).settled;
 
 Future<bool> vpsDownloadUpdate(
   WidgetRef ref,
   List<VpsClientRelease> releases, {
   required String current,
-}) => _downloadBest(
+}) async => (await _downloadBest(
   ProviderScope.containerOf(ref.context, listen: false),
   releases,
   current: current,
-);
+)).settled;
 
 enum _Got { done, refused, failed }
 
@@ -435,14 +435,19 @@ Future<_Got> _downloadUpdate(
 }
 
 /// Newest first; one out of reach or failing its signature gives way to the
-/// next. False when none could be transferred.
-Future<bool> _downloadBest(
+/// next. [settled] is false when none could be transferred. [newest] says
+/// whether [newestVersion] itself is dealt with: fetched, or refused by every
+/// source that offered it. An older mirror fetched instead is not (#287).
+Future<({bool settled, bool newest})> _downloadBest(
   ProviderContainer container,
   List<VpsClientRelease> releases, {
   required String current,
   bool auto = false,
+  String? newestVersion,
 }) async {
   var refused = false;
+  var newestTried = 0;
+  var newestRefused = 0;
   final candidates = vpsPlatformReleases(
     releases,
     current: current,
@@ -456,10 +461,18 @@ Future<bool> _downloadBest(
       auto: auto,
       last: i == candidates.length - 1,
     );
-    if (got == _Got.done) return true;
+    final isNewest = vpsReleaseVersion(release) == newestVersion;
+    if (got == _Got.done) return (settled: true, newest: isNewest);
     refused = refused || got == _Got.refused;
+    if (isNewest) {
+      newestTried++;
+      if (got == _Got.refused) newestRefused++;
+    }
   }
-  return refused;
+  return (
+    settled: refused,
+    newest: newestTried > 0 && newestRefused == newestTried,
+  );
 }
 
 @visibleForTesting
@@ -657,13 +670,14 @@ Future<void> vpsAutoUpdateCheck(
       );
       return;
     }
-    final settled = await _downloadBest(
+    final best = await _downloadBest(
       container,
       installable,
       current: current,
       auto: true,
+      newestVersion: version,
     );
-    if (!settled) _autoTried.remove(version);
+    if (!best.newest) _autoTried.remove(version);
   } catch (error) {
     commonPrint.log(
       'Client update check failed: ${compactError(error)}',

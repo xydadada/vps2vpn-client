@@ -16,6 +16,17 @@ void main() {
     expect(vpsGuessCountry('IN Mumbai'), 'IN');
   });
 
+  test('the longer word wins, and cities and traditional names count', () {
+    expect(vpsGuessCountry('印度尼西亚 01'), 'ID');
+    expect(vpsGuessCountry('印度 01'), 'IN');
+    expect(vpsGuessCountry('洛杉矶 · 5×'), 'US');
+    expect(vpsGuessCountry('東京 Reality'), 'JP');
+    expect(vpsGuessCountry('臺灣 HiNet'), 'TW');
+    expect(vpsGuessCountry('美國 02'), 'US');
+    expect(vpsGuessCountry('澳门'), 'MO');
+    expect(vpsGuessCountry('澳大利亚 悉尼'), 'AU');
+  });
+
   test('English names the place a node name starts with', () {
     expect(vpsPlaceEn('洛杉矶'), 'Los Angeles');
     expect(vpsPlaceEn('日本 Reality'), 'Japan Reality');

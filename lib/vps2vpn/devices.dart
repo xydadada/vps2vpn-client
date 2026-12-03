@@ -260,9 +260,13 @@ Future<VpsDeviceList> vpsListDevices(VpsDeviceCall call, String ownId) async {
     headers: {'X-V2V-Device': ownId},
   );
   final list = json['devices'];
+  // A 200 without the list (an HTML page, `{}`) is no answer, not "none".
+  final listed = outcome == VpsDeviceOutcome.ok && list is List;
   return (
-    outcome: outcome,
-    devices: outcome == VpsDeviceOutcome.ok && list is List
+    outcome: outcome == VpsDeviceOutcome.ok && !listed
+        ? VpsDeviceOutcome.unreachable
+        : outcome,
+    devices: listed
         ? [for (final d in list) ?VpsDevice.fromJson(d)]
         : const <VpsDevice>[],
     onlineIps: _count(json['online_ips']),
@@ -277,7 +281,10 @@ Future<VpsDeviceOutcome> vpsSetDeviceRemoved(
 }) async {
   final path =
       'devices/${Uri.encodeComponent(id)}/${removed ? 'revoke' : 'unrevoke'}';
-  return (await _ask(call, path, body: const {})).$1;
+  final (outcome, json) = await _ask(call, path, body: const {});
+  return outcome == VpsDeviceOutcome.ok && json['ok'] != true
+      ? VpsDeviceOutcome.unreachable
+      : outcome;
 }
 
 /// The new link the panel handed out, on [base]'s own host: `sub_url` when it
@@ -747,7 +754,8 @@ final vpsDeviceCallsProvider = Provider<VpsDeviceCall Function(Uri base)>(
       (base) => vpsDeviceCallFor(ref, base),
 );
 
-final _beatAt = <int, DateTime>{};
+// By subscription and link: a link edited in place is a new panel (#301).
+final _beatAt = <(int, String), DateTime>{};
 
 /// On connect and every 30 minutes while connected, on our own panel with
 /// the feature on.
@@ -769,12 +777,12 @@ final vpsDeviceSyncProvider = Provider.autoDispose<void>((ref) {
   final call = vpsDeviceCallFor(ref, base);
   final removed = ref.read(vpsRemovedProvider.notifier);
   Future<void> beat() async {
-    final last = _beatAt[profileId];
+    final last = _beatAt[profile];
     final now = DateTime.now();
     if (last != null && now.difference(last) < const Duration(seconds: 10)) {
       return;
     }
-    _beatAt[profileId] = now;
+    _beatAt[profile] = now;
     String id;
     try {
       id = await vpsDeviceId();
@@ -807,6 +815,40 @@ final vpsDeviceSyncProvider = Provider.autoDispose<void>((ref) {
     (_) => unawaited(beat()),
   );
   ref.onDispose(timer.cancel);
+});
+
+/// The panel says device management is off: a removal marked earlier no
+/// longer stands, and no check-in is sent that could clear it (#297).
+final vpsDeviceFeatureOffProvider = Provider.autoDispose<void>((ref) {
+  if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+  final profile = ref.watch(
+    currentProfileProvider.select(
+      (p) => p == null || p.type != ProfileType.url ? null : (p.id, p.url),
+    ),
+  );
+  final off = ref.watch(
+    vpsMemberProvider.select(
+      (s) => !s.isLoading && !s.hasError && s.value?.member?.devices == false,
+    ),
+  );
+  if (profile == null || !off) return;
+  final (profileId, url) = profile;
+  if (!ref.watch(vpsRemovedProvider.select((s) => s.contains(profileId)))) {
+    return;
+  }
+  scheduleMicrotask(() {
+    if (!ref.mounted) return;
+    final now = ref.read(currentProfileProvider);
+    final member = ref.read(vpsMemberProvider);
+    if (now?.id != profileId ||
+        now?.url != url ||
+        member.isLoading ||
+        member.hasError ||
+        member.value?.member?.devices != false) {
+      return;
+    }
+    ref.read(vpsRemovedProvider.notifier).mark(profileId, false);
+  });
 });
 
 String vpsRemovedText(BuildContext context) =>
