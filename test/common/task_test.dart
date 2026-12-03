@@ -329,6 +329,82 @@ void main() {
       );
     });
 
+    test('without MATCH go to the main selector, never DIRECT', () async {
+      final rawConfig = await decodeJSONTask<Map<String, dynamic>>(
+        jsonEncode({
+          'proxies': [
+            {'name': 'HK', 'type': 'ss'},
+          ],
+          'proxy-groups': [
+            {
+              'name': 'Domestic',
+              'type': 'select',
+              'proxies': ['DIRECT', 'HK'],
+            },
+            {
+              'name': 'Main',
+              'type': 'select',
+              'proxies': ['HK', 'DIRECT'],
+            },
+          ],
+          'rules': ['GEOIP,CN,Domestic'],
+        }),
+      );
+      final real = await makeRealProfileTask(
+        MakeRealProfileState(
+          profilesPath: '/profiles',
+          profileId: 7,
+          rawConfig: rawConfig,
+          realPatchConfig: const PatchClashConfig(),
+          appendSystemDns: false,
+          proxyGroups: const [],
+          rules: const [],
+          addedRules: [exitRule('a.example', 'Gone')],
+          defaultUA: 'FlClash-Test',
+        ),
+      );
+      final rules = (loadYaml(real.yaml) as YamlMap)['rules'] as List;
+      expect(rules.first, 'DOMAIN-SUFFIX,a.example,Main');
+    });
+
+    test('mainSelectorOf skips groups that start on a built-in exit', () {
+      expect(
+        mainSelectorOf({
+          'proxy-groups': [
+            {
+              'name': 'Auto',
+              'type': 'url-test',
+              'proxies': ['HK'],
+            },
+            {
+              'name': 'Ads',
+              'type': 'select',
+              'proxies': ['REJECT'],
+            },
+            {
+              'name': 'Main',
+              'type': 'Select',
+              'proxies': ['Auto'],
+            },
+          ],
+        }),
+        'Main',
+      );
+      expect(
+        mainSelectorOf({
+          'proxy-groups': [
+            {
+              'name': 'Ads',
+              'type': 'select',
+              'proxies': ['reject'],
+            },
+          ],
+        }),
+        isNull,
+      );
+      expect(mainSelectorOf({}), isNull);
+    });
+
     test('leave a rule that names its target alone', () async {
       expect(
         await addedRulesOf(

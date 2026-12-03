@@ -118,7 +118,38 @@ Set<String> outboundNamesOf(Map<dynamic, dynamic> config) => {
         if (item case {'name': final String name}) name,
 };
 
-/// mihomo sends DIRECT what no rule matches, MATCH included.
+/// The first select group whose own first choice is a proxy, as the Core's
+/// vpsMainSelector picks it: one that starts with DIRECT or REJECT is a
+/// "domestic" or "ads" group.
+String? mainSelectorOf(Map<dynamic, dynamic> config) {
+  if (config['proxy-groups'] case final List<dynamic> groups) {
+    for (final group in groups) {
+      if (group case {
+        'name': final String name,
+        'type': final Object type,
+      } when type.toString().toLowerCase() == 'select') {
+        final members = group['proxies'];
+        if (members != null && members is! List) continue;
+        final first = (members as List?)?.firstOrNull;
+        if (first != null && _builtinOutbound(first.toString())) continue;
+        return name;
+      }
+    }
+  }
+  return null;
+}
+
+bool _builtinOutbound(String name) => const {
+  'DIRECT',
+  'REJECT',
+  'REJECT-DROP',
+  'PASS',
+  'COMPATIBLE',
+}.contains(name.trim().toUpperCase());
+
+/// mihomo sends DIRECT what no rule matches, MATCH included. A rule whose exit
+/// is gone falls back to the profile's MATCH target, then to its main
+/// selector: the user asked for a proxy, and DIRECT would show their address.
 String Function(String exit) exitTargetResolver({
   required Map<String, String> targets,
   required Set<String> outbounds,
@@ -347,10 +378,15 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
   final isEnableDns = rawDns['enable'] == true;
   const systemDns = 'system://';
   if (!isEnableDns) {
-    rawDns = mergeDnsOverride(
-      rawDns,
-      baselineDns.overrideJson(baselineDnsOverrideKeys),
-    );
+    final own = {
+      for (final key in baselineDnsProfileKeys)
+        if (rawDns[key.path] != null) key.path,
+    };
+    rawDns = mergeDnsOverride(rawDns, {
+      for (final entry
+          in baselineDns.overrideJson(baselineDnsOverrideKeys).entries)
+        if (!own.contains(entry.key)) entry.key: entry.value,
+    });
   }
   rawDns = mergeDnsOverride(
     rawDns,
@@ -398,7 +434,10 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
       final exitTarget = exitTargetResolver(
         targets: data.exitTargets,
         outbounds: data.outboundNames ?? outboundNamesOf(rawConfig),
-        fallback: data.defaultExitTarget ?? lastMatchTarget(rules),
+        fallback:
+            data.defaultExitTarget ??
+            lastMatchTarget(rules) ??
+            mainSelectorOf(rawConfig),
       );
       final finalAddedRules = [
         for (final rule in addedRules)
@@ -425,7 +464,10 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
           exitTargetResolver(
             targets: data.exitTargets,
             outbounds: data.outboundNames ?? outboundNamesOf(rawConfig),
-            fallback: data.defaultExitTarget ?? lastMatchTarget(rules),
+            fallback:
+                data.defaultExitTarget ??
+                lastMatchTarget(rules) ??
+                mainSelectorOf(rawConfig),
           ),
         );
   rawConfig['rules'] = [...mitmRules, ...rules];

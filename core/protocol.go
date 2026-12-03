@@ -144,12 +144,14 @@ type SetupBase struct {
 }
 
 type ProfileBase struct {
-	Config      *config.RawConfig `json:"config"`
-	Digest      string            `json:"digest"`
-	MatchRules  []string          `json:"match-rules"`
-	Proxies     int               `json:"proxies"`
-	ProxyGroups int               `json:"proxy-groups"`
-	Rules       int               `json:"rules"`
+	Config     *config.RawConfig `json:"config"`
+	Digest     string            `json:"digest"`
+	MatchRules []string          `json:"match-rules"`
+	// Where a rule whose exit is gone goes when the profile has no MATCH.
+	MainSelector string `json:"main-selector,omitempty"`
+	Proxies      int    `json:"proxies"`
+	ProxyGroups  int    `json:"proxy-groups"`
+	Rules        int    `json:"rules"`
 }
 
 type ProfileOutbounds struct {

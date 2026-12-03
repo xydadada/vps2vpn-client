@@ -74,20 +74,21 @@ void main() {
     });
   });
 
-  test(
-    'fills the minimal defaults plus overrides for a profile without DNS',
-    () async {
-      final dns = await _dnsOf(rawConfig: {});
+  test('fills the baseline plus overrides for a profile without DNS', () async {
+    final dns = await _dnsOf(rawConfig: {});
 
-      expect(dns, {
-        'enable': true,
-        'enhanced-mode': 'fake-ip',
-        'nameserver': ['1.1.1.1'],
-        'ipv6': true,
-        'fallback-filter': {'geoip': true},
-      });
-    },
-  );
+    expect(dns, {
+      'enable': true,
+      'enhanced-mode': 'fake-ip',
+      'respect-rules': true,
+      'nameserver': ['1.1.1.1'],
+      'nameserver-policy': {'geosite:cn,private': baselineDomesticDns},
+      'proxy-server-nameserver': baselineDomesticDns,
+      'direct-nameserver': baselineDomesticDns,
+      'ipv6': true,
+      'fallback-filter': {'geoip': true},
+    });
+  });
 
   test('an app entry emptied over a subscription clears its value', () async {
     final dns = await _dnsOf(

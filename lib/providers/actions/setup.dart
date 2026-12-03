@@ -651,7 +651,8 @@ class SetupAction extends _$SetupAction {
             : null,
         defaultExitTarget: profileBase == null
             ? null
-            : lastMatchTarget(profileBase.base.matchRules),
+            : lastMatchTarget(profileBase.base.matchRules) ??
+                  profileBase.base.mainSelector,
         safeMode: ref.read(safeModeProvider),
         mitmModules: setupState.mitmModules,
       ),

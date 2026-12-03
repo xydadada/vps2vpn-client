@@ -697,31 +697,10 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 		})
 	}
 	result.addedGroups++
-	// Offer it first in the main selector: the first select group whose own
-	// first choice is a proxy. One that starts with DIRECT or REJECT (a
-	// "domestic" or "ads" group) would otherwise send that traffic out.
-	for i, g := range raw.ProxyGroup[:groupCount] {
-		if strings.ToLower(fmt.Sprint(g["type"])) != "select" {
-			continue
-		}
-		var members []any
-		switch values := g["proxies"].(type) {
-		case nil:
-		case []any:
-			members = values
-		case []string:
-			for _, name := range values {
-				members = append(members, name)
-			}
-		default:
-			continue
-		}
-		if len(members) > 0 && vpsBuiltinOutbound(fmt.Sprint(members[0])) {
-			continue
-		}
-		g["proxies"] = append([]any{vpsSmartGroup}, members...)
+	// Offer it first in the main selector.
+	if i, members := vpsMainSelector(raw.ProxyGroup[:groupCount]); i >= 0 {
+		raw.ProxyGroup[i]["proxies"] = append([]any{vpsSmartGroup}, members...)
 		result.selectIndex = i
-		break
 	}
 
 	if userRules < 0 {
@@ -961,4 +940,33 @@ func vpsBuiltinOutbound(name string) bool {
 		return true
 	}
 	return false
+}
+
+// vpsMainSelector finds the main selector: the first select group whose own
+// first choice is a proxy. One that starts with DIRECT or REJECT (a
+// "domestic" or "ads" group) would otherwise send that traffic out. It
+// returns -1 when there is none.
+func vpsMainSelector(groups []map[string]any) (int, []any) {
+	for i, g := range groups {
+		if strings.ToLower(fmt.Sprint(g["type"])) != "select" {
+			continue
+		}
+		var members []any
+		switch values := g["proxies"].(type) {
+		case nil:
+		case []any:
+			members = values
+		case []string:
+			for _, name := range values {
+				members = append(members, name)
+			}
+		default:
+			continue
+		}
+		if len(members) > 0 && vpsBuiltinOutbound(fmt.Sprint(members[0])) {
+			continue
+		}
+		return i, members
+	}
+	return -1, nil
 }

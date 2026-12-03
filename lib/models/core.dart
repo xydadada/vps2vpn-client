@@ -56,6 +56,8 @@ abstract class ProfileBase with _$ProfileBase {
     required Map<String, dynamic> config,
     required String digest,
     @Default([]) @JsonKey(name: 'match-rules') List<String> matchRules,
+    // Where a rule whose exit is gone goes when the profile has no MATCH.
+    @JsonKey(name: 'main-selector') String? mainSelector,
     @Default(0) int proxies,
     @Default(0) @JsonKey(name: 'proxy-groups') int proxyGroups,
     @Default(0) int rules,

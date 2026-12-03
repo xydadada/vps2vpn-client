@@ -20,15 +20,49 @@ const defaultMitm = Mitm();
 
 /// What a profile that brings no DNS section of its own is given, so the core
 /// always resolves. The user's own override set starts empty.
+///
+/// A foreign name never reaches a domestic resolver: what an IP rule has to
+/// resolve goes to the foreign DoH servers, which respect-rules sends out
+/// through the rules (the proxy, for a foreign name). Mainland names, the
+/// proxy servers' own names and the final address of a DIRECT connection
+/// stay on the domestic DoH servers, so domestic sites keep their nearby CDN.
 const baselineDnsOverrideKeys = {
   DnsOverrideKey.enable,
   DnsOverrideKey.enhancedMode,
+  DnsOverrideKey.respectRules,
   DnsOverrideKey.nameserver,
+  DnsOverrideKey.nameserverPolicy,
+  DnsOverrideKey.proxyServerNameserver,
+  DnsOverrideKey.directNameserver,
 };
+
+/// The baseline's keys a profile that turned its DNS off may still have set
+/// itself: its own value stays.
+const baselineDnsProfileKeys = {
+  DnsOverrideKey.nameserverPolicy,
+  DnsOverrideKey.proxyServerNameserver,
+  DnsOverrideKey.directNameserver,
+};
+const baselineDomesticDns = [
+  'https://doh.pub/dns-query',
+  'https://dns.alidns.com/dns-query',
+];
+// IP addresses, so reaching them needs no lookup of their own.
+const baselineForeignDns = [
+  'https://1.1.1.1/dns-query',
+  'https://8.8.8.8/dns-query',
+];
 const baselineDns = Dns(
   enable: true,
   enhancedMode: DnsMode.fakeIp,
-  nameserver: ['https://doh.pub/dns-query', 'https://dns.alidns.com/dns-query'],
+  respectRules: true,
+  nameserver: baselineForeignDns,
+  nameserverPolicy: {
+    'geosite:cn,private':
+        'https://doh.pub/dns-query, https://dns.alidns.com/dns-query',
+  },
+  proxyServerNameserver: baselineDomesticDns,
+  directNameserver: baselineDomesticDns,
 );
 const defaultGeoXUrl = {
   GeoResource.MMDB:
