@@ -560,3 +560,55 @@ func TestVps2vpnSmartPutsLinesUnderMaintenanceLast(t *testing.T) {
 		t.Fatalf("no status: smart members = %v", got)
 	}
 }
+
+func TestVps2vpnAILineTriesRefusedRegionsLast(t *testing.T) {
+	vpsOn(t)
+	raw := config.DefaultRawConfig()
+	raw.Proxy = []map[string]any{
+		{"name": "🇭🇰 HK01 · 1x", "type": "hysteria2", "server": "192.0.2.1", "port": 443, "password": "p"},
+		{"name": "🇯🇵 日本 01", "type": "hysteria2", "server": "192.0.2.2", "port": 443, "password": "p"},
+		{"name": "🇺🇸 美国 01", "type": "hysteria2", "server": "192.0.2.3", "port": 443, "password": "p"},
+	}
+	raw.ProxyGroup = []map[string]any{
+		{"name": "Proxy", "type": "select", "proxies": []any{"🇭🇰 HK01 · 1x", "🇯🇵 日本 01", "🇺🇸 美国 01"}},
+	}
+	raw.Rule = []string{"MATCH,Proxy"}
+	vps2vpnEnhance(raw, 0)
+	ai := vpsGroup(raw, vpsAIGroup)["proxies"].([]string)
+	if !slices.Equal(ai, []string{"🇯🇵 日本 01", "🇺🇸 美国 01", "🇭🇰 HK01 · 1x"}) {
+		t.Fatalf("ai order %v", ai)
+	}
+	if smart := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string); len(smart) != 3 {
+		t.Fatalf("smart members %v", smart)
+	}
+}
+
+func TestVps2vpnSmartLeavesOutMainlandLines(t *testing.T) {
+	vpsOn(t)
+	raw := config.DefaultRawConfig()
+	raw.Proxy = []map[string]any{
+		{"name": "🇨🇳 回国 上海", "type": "hysteria2", "server": "192.0.2.1", "port": 443, "password": "p"},
+		{"name": "🇸🇬 新加坡 01", "type": "hysteria2", "server": "192.0.2.2", "port": 443, "password": "p"},
+		{"name": "🇨🇳 台湾 01", "type": "hysteria2", "server": "192.0.2.3", "port": 443, "password": "p"},
+	}
+	raw.ProxyGroup = []map[string]any{
+		{"name": "Proxy", "type": "select", "proxies": []any{"🇸🇬 新加坡 01", "🇨🇳 回国 上海", "🇨🇳 台湾 01"}},
+	}
+	vps2vpnEnhance(raw, -1)
+	smart := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string)
+	if !slices.Equal(smart, []string{"🇸🇬 新加坡 01", "🇨🇳 台湾 01"}) {
+		t.Fatalf("smart members %v", smart)
+	}
+}
+
+func TestVpsAIRefusedLine(t *testing.T) {
+	for name, want := range map[string]bool{
+		"🇭🇰 香港 01": true, "HK01": true, "hk-iplc-2": true, "Hong Kong 3": true, "深港 IPLC": true,
+		"RU Moscow": true, "澳门 01": true,
+		"HKBN 家宽": false, "Thunder US": false, "🇹🇼 台湾": false, "日本 东京": false, "Peru 01": false,
+	} {
+		if got := vpsAIRefusedLine(name); got != want {
+			t.Errorf("vpsAIRefusedLine(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

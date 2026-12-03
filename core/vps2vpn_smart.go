@@ -513,7 +513,7 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 	for i, p := range raw.Proxy {
 		rank := vpsLineRank(p, tcpFirst)
 		name := vpsName(p)
-		if rank < 0 || name == "" {
+		if rank < 0 || name == "" || vpsMainlandLine(name) {
 			continue
 		}
 		if vpsIsReality(p) {
@@ -708,7 +708,17 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 	if vpsRoutesAIWithProviders(raw.Rule[subStart:], raw.RuleProvider) || vpsNameTaken(raw, vpsAIGroup) {
 		return result
 	}
-	aiNames := append([]string(nil), smart...)
+	aiNames := make([]string, 0, len(smart))
+	for _, name := range smart {
+		if !vpsAIRefusedLine(name) {
+			aiNames = append(aiNames, name)
+		}
+	}
+	for _, name := range smart {
+		if vpsAIRefusedLine(name) {
+			aiNames = append(aiNames, name)
+		}
+	}
 	raw.ProxyGroup = append(raw.ProxyGroup, map[string]any{
 		"name":               vpsAIGroup,
 		"type":               "fallback",
@@ -730,6 +740,49 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 	raw.Rule = append(rules, raw.Rule[subStart:]...)
 	result.addedRules = len(vpsAIDomains)
 	return result
+}
+
+func vpsMainlandLine(name string) bool {
+	for _, word := range []string{"回国", "回國", "大陆", "大陸"} {
+		if strings.Contains(name, word) {
+			return true
+		}
+	}
+	// Some panels flag Taiwan lines with 🇨🇳.
+	return strings.Contains(name, "🇨🇳") && !strings.Contains(name, "台") &&
+		!vpsNameHasToken(name, "tw", "twn", "taiwan")
+}
+
+// Regions the AI sites refuse; claude_check.dart's _unsupported lists them by code.
+func vpsAIRefusedLine(name string) bool {
+	for _, word := range []string{"🇭🇰", "🇲🇴", "🇷🇺", "香港", "澳门", "澳門", "俄罗斯", "俄羅斯", "莫斯科",
+		"沪港", "深港", "广港", "京港", "杭港", "莞港"} {
+		if strings.Contains(name, word) {
+			return true
+		}
+	}
+	return vpsNameHasToken(name, "hk", "hkg", "hongkong", "macau", "macao", "ru", "russia", "moscow") ||
+		strings.Contains(strings.ToLower(name), "hong kong")
+}
+
+func vpsNameHasToken(name string, tokens ...string) bool {
+	lower := strings.ToLower(name)
+	isLetter := func(c byte) bool { return c >= 'a' && c <= 'z' }
+	for i := 0; i < len(lower); {
+		if !isLetter(lower[i]) {
+			i++
+			continue
+		}
+		j := i
+		for j < len(lower) && isLetter(lower[j]) {
+			j++
+		}
+		if slices.Contains(tokens, lower[i:j]) {
+			return true
+		}
+		i = j
+	}
+	return false
 }
 
 // How much faster (ms) another server has to answer before the smart line

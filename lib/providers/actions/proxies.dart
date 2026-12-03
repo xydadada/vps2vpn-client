@@ -170,6 +170,7 @@ class ProxiesAction extends _$ProxiesAction {
         },
         retryIf: (res) => res.isEmpty,
       );
+      ensureGlobalOutbound();
     } catch (e) {
       // The Core failure path already runs inside the retry task above; a
       // throw here only means ref.read hit a disposed container or the
@@ -178,6 +179,34 @@ class ProxiesAction extends _$ProxiesAction {
         'updateGroups failed: $e',
         logLevel: coreFailureLogLevel(e),
       );
+    }
+  }
+
+  /// The Core's GLOBAL starts on DIRECT; unpicked, it takes the main selector.
+  void ensureGlobalOutbound() {
+    final global = GroupName.GLOBAL.name;
+    if (!ref.mounted ||
+        ref.read(patchClashConfigProvider).mode != Mode.global ||
+        _currentSelectedName(global).isNotEmpty) {
+      return;
+    }
+    final groups = ref.read(groupsProvider);
+    final members = {
+      for (final proxy in groups.getGroup(global)?.all ?? const <Proxy>[])
+        proxy.name,
+    };
+    for (final group in groups) {
+      if (group.type != GroupType.Selector ||
+          group.hidden == true ||
+          !members.contains(group.name)) {
+        continue;
+      }
+      final first = group.all.firstOrNull?.name.trim().toUpperCase();
+      if (const {'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS'}.contains(first)) {
+        continue;
+      }
+      changeProxyDebounce(global, group.name);
+      return;
     }
   }
 
