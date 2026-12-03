@@ -167,6 +167,8 @@ bool vpsUnreachable(Object error) {
 class VpsProfileHealthNotifier extends Notifier<Map<int, VpsProfileHealth>> {
   var _loaded = false;
   var _dirty = false;
+  // Deleted subscriptions: an update still running for one never brings
+  // its record back (#291). Ids are never reused.
   final _forgotten = <int>{};
 
   @override
@@ -192,12 +194,12 @@ class VpsProfileHealthNotifier extends Notifier<Map<int, VpsProfileHealth>> {
     } catch (_) {
     } finally {
       _loaded = true;
-      _forgotten.clear();
       if (_dirty && ref.mounted) _save();
     }
   }
 
   void _put(int id, VpsProfileHealth? health) {
+    if (health != null && _forgotten.contains(id)) return;
     state = health == null ? ({...state}..remove(id)) : {...state, id: health};
     if (!_loaded) {
       _dirty = true;
@@ -222,10 +224,8 @@ class VpsProfileHealthNotifier extends Notifier<Map<int, VpsProfileHealth>> {
   VpsProfileHealth? of(int id) => state[id];
 
   void forget(int id) {
-    if (!_loaded) {
-      _forgotten.add(id);
-      _dirty = true;
-    }
+    _forgotten.add(id);
+    if (!_loaded) _dirty = true;
     if (state.containsKey(id)) _put(id, null);
   }
 

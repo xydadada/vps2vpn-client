@@ -168,6 +168,50 @@ void main() {
     expect(container.read(updateDownloadStateProvider), same(ready));
   });
 
+  testWidgets('an older mirror fetched instead leaves the newest to retry', (
+    tester,
+  ) async {
+    final (ref, container) = await _scope(tester, mirror: _release('1.2.0'));
+    vpsGitHubLookup = ({required installed, proxyPort, proxyAuth}) async =>
+        _release('1.3.0');
+    var recovered = false;
+    final attempts = <String>[];
+    vpsUpdateFetcher =
+        (
+          container,
+          url, {
+          required install,
+          required current,
+          onProgress,
+        }) async {
+          final name = url.pathSegments.last;
+          attempts.add(name);
+          if (name == _name('1.3.0') && !recovered) {
+            throw const SocketException('synthetic transient failure');
+          }
+          return File(name);
+        };
+
+    await vpsAutoUpdateCheck(ref, currentVersion: '1.0.0');
+    expect(attempts, [_name('1.3.0'), _name('1.2.0')]);
+    expect(
+      (container.read(updateDownloadStateProvider) as UpdateReady).path,
+      _name('1.2.0'),
+    );
+
+    recovered = true;
+    await vpsAutoUpdateCheck(ref, currentVersion: '1.0.0');
+    expect(attempts.last, _name('1.3.0'));
+    expect(
+      (container.read(updateDownloadStateProvider) as UpdateReady).path,
+      _name('1.3.0'),
+    );
+
+    attempts.clear();
+    await vpsAutoUpdateCheck(ref, currentVersion: '1.0.0');
+    expect(attempts, isEmpty, reason: 'the newest is fetched; once is enough');
+  });
+
   testWidgets('manual offers cannot replace a newer or equal cached version', (
     tester,
   ) async {

@@ -68,6 +68,7 @@ class ProfilesAction extends _$ProfilesAction {
       }
     }
     await ref.read(profilesProvider.notifier).del(id);
+    ref.read(vpsProfileHealthProvider.notifier).forget(id);
     await clearEffect(id);
   }
 
