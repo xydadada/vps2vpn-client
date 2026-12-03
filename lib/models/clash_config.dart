@@ -35,6 +35,14 @@ const baselineDnsOverrideKeys = {
   DnsOverrideKey.proxyServerNameserver,
   DnsOverrideKey.directNameserver,
 };
+
+/// The baseline's keys a profile that turned its DNS off may still have set
+/// itself: its own value stays.
+const baselineDnsProfileKeys = {
+  DnsOverrideKey.nameserverPolicy,
+  DnsOverrideKey.proxyServerNameserver,
+  DnsOverrideKey.directNameserver,
+};
 const baselineDomesticDns = [
   'https://doh.pub/dns-query',
   'https://dns.alidns.com/dns-query',

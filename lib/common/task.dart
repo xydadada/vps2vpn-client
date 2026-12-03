@@ -378,10 +378,15 @@ Future<RealProfile> _makeRealProfileTask(MakeRealProfileState data) async {
   final isEnableDns = rawDns['enable'] == true;
   const systemDns = 'system://';
   if (!isEnableDns) {
-    rawDns = mergeDnsOverride(
-      rawDns,
-      baselineDns.overrideJson(baselineDnsOverrideKeys),
-    );
+    final own = {
+      for (final key in baselineDnsProfileKeys)
+        if (rawDns[key.path] != null) key.path,
+    };
+    rawDns = mergeDnsOverride(rawDns, {
+      for (final entry
+          in baselineDns.overrideJson(baselineDnsOverrideKeys).entries)
+        if (!own.contains(entry.key)) entry.key: entry.value,
+    });
   }
   rawDns = mergeDnsOverride(
     rawDns,
