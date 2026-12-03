@@ -58,8 +58,13 @@ const (
 // A rate ending a name: "×5", "· 5.0x", "[2x]", "倍率:1.5", "x0.5", "2倍".
 var vpsRateTail = regexp.MustCompile(`(?i)(?:^|[\s·|_,，\-\[(（【])[\[(（【]?\s*(?:[x×]\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:[x×]|倍率?)|倍率\s*[:：]?\s*(\d+(?:\.\d+)?))\s*[\])）】]?\s*$`)
 
+var vpsRateAnywhere = regexp.MustCompile(`(?i)[\[(（【]\s*(?:[x×]\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:[x×]|倍率?)|倍率\s*[:：]?\s*(\d+(?:\.\d+)?))\s*[\])）】]|倍率\s*[:：]?\s*(\d+(?:\.\d+)?)`)
+
 func vpsLineRate(name string) float64 {
 	m := vpsRateTail.FindStringSubmatch(vpsLineStem(name))
+	if m == nil {
+		m = vpsRateAnywhere.FindStringSubmatch(name)
+	}
 	if m == nil {
 		return 1
 	}
@@ -105,6 +110,24 @@ var vpsNonAISets = map[string]bool{
 	"geolocation-!cn":         true,
 	"proxy":                   true,
 	"google-cn":               true,
+	"youtube":                 true,
+	"netflix":                 true,
+	"disney":                  true,
+	"hbo":                     true,
+	"primevideo":              true,
+	"spotify":                 true,
+	"tiktok":                  true,
+	"bilibili":                true,
+	"bahamut":                 true,
+	"twitter":                 true,
+	"facebook":                true,
+	"instagram":               true,
+	"github":                  true,
+	"steam":                   true,
+	"speedtest":               true,
+	"paypal":                  true,
+	"onedrive":                true,
+	"icloud":                  true,
 }
 
 type vpsEnhanceResult struct {
@@ -513,7 +536,7 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 	for i, p := range raw.Proxy {
 		rank := vpsLineRank(p, tcpFirst)
 		name := vpsName(p)
-		if rank < 0 || name == "" {
+		if rank < 0 || name == "" || vpsMainlandLine(name) || vpsInfoLine(name) {
 			continue
 		}
 		if vpsIsReality(p) {
@@ -687,7 +710,17 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 	if vpsRoutesAIWithProviders(raw.Rule[subStart:], raw.RuleProvider) || vpsNameTaken(raw, vpsAIGroup) {
 		return result
 	}
-	aiNames := append([]string(nil), smart...)
+	aiNames := make([]string, 0, len(smart))
+	for _, name := range smart {
+		if !vpsAIRefusedLine(name) {
+			aiNames = append(aiNames, name)
+		}
+	}
+	for _, name := range smart {
+		if vpsAIRefusedLine(name) {
+			aiNames = append(aiNames, name)
+		}
+	}
 	raw.ProxyGroup = append(raw.ProxyGroup, map[string]any{
 		"name":               vpsAIGroup,
 		"type":               "fallback",
@@ -709,6 +742,56 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 	raw.Rule = append(rules, raw.Rule[subStart:]...)
 	result.addedRules = len(vpsAIDomains)
 	return result
+}
+
+func vpsMainlandLine(name string) bool {
+	for _, word := range []string{"回国", "回國", "大陆", "大陸"} {
+		if strings.Contains(name, word) {
+			return true
+		}
+	}
+	// Some panels flag Taiwan lines with 🇨🇳.
+	return strings.Contains(name, "🇨🇳") && !strings.Contains(name, "台") &&
+		!vpsNameHasToken(name, "tw", "twn", "taiwan")
+}
+
+// Regions the AI sites refuse; claude_check.dart's _unsupported lists them by code.
+func vpsAIRefusedLine(name string) bool {
+	for _, word := range []string{"🇭🇰", "🇲🇴", "🇷🇺", "香港", "澳门", "澳門", "俄罗斯", "俄羅斯", "莫斯科",
+		"沪港", "深港", "广港", "京港", "杭港", "莞港"} {
+		if strings.Contains(name, word) {
+			return true
+		}
+	}
+	return vpsNameHasToken(name, "hk", "hkg", "hongkong", "macau", "macao", "ru", "russia", "moscow") ||
+		strings.Contains(strings.ToLower(name), "hong kong")
+}
+
+// The panel notices posing as lines; the patterns are defaultFilters' in lib/models/config.dart.
+var vpsInfoWords = regexp.MustCompile(`(?i)剩余|剩餘|已用|流量\s*[:：]|traffic|remaining|到期|过期|過期|有效期|expir|重置|reset|官网|官網|网址|網址|域名|公告|套餐|客服|群组|群組|频道|頻道|website|telegram`)
+
+func vpsInfoLine(name string) bool {
+	return vpsInfoWords.MatchString(name) || vpsNameHasToken(name, "tg")
+}
+
+func vpsNameHasToken(name string, tokens ...string) bool {
+	lower := strings.ToLower(name)
+	isLetter := func(c byte) bool { return c >= 'a' && c <= 'z' }
+	for i := 0; i < len(lower); {
+		if !isLetter(lower[i]) {
+			i++
+			continue
+		}
+		j := i
+		for j < len(lower) && isLetter(lower[j]) {
+			j++
+		}
+		if slices.Contains(tokens, lower[i:j]) {
+			return true
+		}
+		i = j
+	}
+	return false
 }
 
 // How much faster (ms) another server has to answer before the smart line
