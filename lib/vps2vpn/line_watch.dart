@@ -92,13 +92,22 @@ class VpsLineWatch {
     required this.lines,
     required this.probe,
     required this.report,
+    this.active,
     this.interval = const Duration(minutes: 4),
     this.elapsed,
   });
 
   final Future<List<VpsWatchedLine>?> Function() lines;
-  final Future<bool> Function(VpsWatchedLine) probe;
+
+  /// [maxAge] is how old a check the core already made may be and still
+  /// answer for this one; [Duration.zero] asks for a new dial.
+  final Future<bool> Function(VpsWatchedLine line, Duration maxAge) probe;
   final Future<bool> Function(VpsWatchedLine, bool) report;
+
+  /// False when nothing went through the lines since the last round: that
+  /// round is skipped, because each probe is a dial on the user's own line
+  /// and an idle client has nothing to tell the panel. Null means always.
+  final Future<bool> Function()? active;
   final Duration interval;
   final Duration Function()? elapsed;
   final _clock = Stopwatch()..start();
@@ -118,18 +127,26 @@ class VpsLineWatch {
     }
   }
 
-  Future<void> checkNow() {
+  /// [fresh] dials every line instead of taking the core's recent checks, for
+  /// a new network or a wake, where those checks describe the old path.
+  Future<void> checkNow({bool fresh = false}) {
     if (_closed) return Future.value();
     if (_inFlight case final running?) return running;
     _timer?.cancel();
-    return _inFlight = _check().whenComplete(() {
+    return _inFlight = _check(fresh).whenComplete(() {
       _inFlight = null;
       _schedule();
     });
   }
 
-  Future<void> _check() async {
+  Future<void> _check(bool fresh) async {
     try {
+      if (active case final active? when !await active()) return;
+      if (_closed) return;
+      // A record younger than one round was made after the last round, so it
+      // is never counted twice; the core's lazy groups refresh theirs every
+      // two minutes while traffic flows, which leaves this watch nothing to dial.
+      final maxAge = fresh ? Duration.zero : interval;
       final current = await lines();
       if (_closed || current == null) return;
       _health.retain({for (final line in current) line.key});
@@ -143,7 +160,7 @@ class VpsLineWatch {
         var unknown = false;
         for (final line in alternatives) {
           try {
-            ok = await probe(line);
+            ok = await probe(line, maxAge);
           } catch (_) {
             unknown = true;
           }

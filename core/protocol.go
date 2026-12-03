@@ -270,6 +270,10 @@ type TestDelayParams struct {
 	ProxyName string `json:"proxy-name"`
 	TestUrl   string `json:"test-url"`
 	Timeout   int64  `json:"timeout"`
+	// MaxAge, in milliseconds, lets a check the core already made stand in for
+	// this one: the newest record for the same URL, when younger than this, is
+	// answered without dialing. Zero always dials.
+	MaxAge int64 `json:"max-age,omitempty"`
 }
 
 type Delay struct {

@@ -50,7 +50,7 @@ void main() {
       final reports = <(String, bool)>[];
       final watch = VpsLineWatch(
         lines: () async => [line],
-        probe: (_) async => healthy,
+        probe: (_, _) async => healthy,
         report: (node, ok) async {
           reports.add((node.host, ok));
           return true;

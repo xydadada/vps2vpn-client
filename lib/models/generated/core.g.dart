@@ -663,6 +663,7 @@ _TestDelayParams _$TestDelayParamsFromJson(Map<String, dynamic> json) =>
       proxyName: json['proxy-name'] as String,
       testUrl: json['test-url'] as String,
       timeout: (json['timeout'] as num).toInt(),
+      maxAge: (json['max-age'] as num?)?.toInt() ?? 0,
     );
 
 Map<String, dynamic> _$TestDelayParamsToJson(_TestDelayParams instance) =>
@@ -670,6 +671,7 @@ Map<String, dynamic> _$TestDelayParamsToJson(_TestDelayParams instance) =>
       'proxy-name': instance.proxyName,
       'test-url': instance.testUrl,
       'timeout': instance.timeout,
+      'max-age': instance.maxAge,
     };
 
 _Delay _$DelayFromJson(Map<String, dynamic> json) => _Delay(

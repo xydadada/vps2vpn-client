@@ -21,7 +21,7 @@ void main() {
       final watch = VpsLineWatch(
         elapsed: () => elapsed,
         lines: () async => [line],
-        probe: (_) async {
+        probe: (_, _) async {
           if (unknown) throw StateError('No current observation');
           return healthy;
         },
@@ -114,7 +114,7 @@ void main() {
       var reports = 0;
       final watch = VpsLineWatch(
         lines: () async => [line],
-        probe: (_) async {
+        probe: (_, _) async {
           if (++probes < 3) return false;
           started.complete();
           return answer.future;
@@ -143,7 +143,7 @@ void main() {
     var reports = 0;
     VpsLineWatch make() => VpsLineWatch(
       lines: () async => [line],
-      probe: (_) async => false,
+      probe: (_, _) async => false,
       report: (_, _) async {
         reports++;
         return true;
@@ -175,7 +175,7 @@ void main() {
           testUrl: 'https://probe.invalid',
         ),
       ],
-      probe: (node) async => healthy && node.name == 'A-other-port',
+      probe: (node, _) async => healthy && node.name == 'A-other-port',
       report: (_, _) async {
         reports++;
         return true;
@@ -204,7 +204,7 @@ void main() {
     final reports = <String>[];
     final watch = VpsLineWatch(
       lines: () async => [line, later],
-      probe: (node) async {
+      probe: (node, _) async {
         if (node.name == line.name) throw StateError('no Core response');
         return false;
       },
@@ -218,5 +218,55 @@ void main() {
       await watch.checkNow();
     }
     expect(reports, ['b.invalid']);
+  });
+
+  test('a round asks the core for checks no older than one round', () async {
+    final ages = <Duration>[];
+    final watch = VpsLineWatch(
+      interval: const Duration(minutes: 4),
+      lines: () async => [line],
+      probe: (_, maxAge) async {
+        ages.add(maxAge);
+        return true;
+      },
+      report: (_, _) async => true,
+    );
+    addTearDown(watch.dispose);
+    await watch.checkNow();
+    await watch.checkNow(fresh: true);
+    expect(ages, [const Duration(minutes: 4), Duration.zero]);
+  });
+
+  test('an idle round neither probes nor counts toward a report', () async {
+    var active = false;
+    var probes = 0;
+    var reports = 0;
+    final watch = VpsLineWatch(
+      lines: () async => [line],
+      active: () async => active,
+      probe: (_, _) async {
+        probes++;
+        return false;
+      },
+      report: (_, _) async {
+        reports++;
+        return true;
+      },
+    );
+    addTearDown(watch.dispose);
+    for (var i = 0; i < 3; i++) {
+      await watch.checkNow();
+    }
+    expect(probes, 0);
+    active = true;
+    await watch.checkNow();
+    await watch.checkNow();
+    expect(reports, 0);
+    active = false;
+    await watch.checkNow(fresh: true);
+    expect(probes, 2);
+    active = true;
+    await watch.checkNow();
+    expect(reports, 1);
   });
 }

@@ -458,6 +458,10 @@ abstract class TestDelayParams with _$TestDelayParams {
     @JsonKey(name: 'proxy-name') required String proxyName,
     @JsonKey(name: 'test-url') required String testUrl,
     required int timeout,
+
+    /// Milliseconds; a core check of this line and URL younger than this
+    /// answers without a new dial. Zero always dials.
+    @JsonKey(name: 'max-age') @Default(0) int maxAge,
   }) = _TestDelayParams;
 
   factory TestDelayParams.fromJson(Map<String, Object?> json) =>
