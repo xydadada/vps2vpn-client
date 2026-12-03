@@ -114,6 +114,10 @@ void main() {
       rate: 0.5,
     ));
     expect(vpsNodeName('日本 TUIC'), (name: '日本 TUIC', rate: null));
+    expect(vpsNodeName('SG ×2 Reality IPv6'), (
+      name: 'SG Reality IPv6',
+      rate: 2.0,
+    ));
   });
 
   test('a name that says its protocol', () {

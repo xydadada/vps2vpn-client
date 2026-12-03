@@ -169,9 +169,11 @@ final _rateAnywhere = RegExp(
   caseSensitive: false,
 );
 
-// Our panel puts the protocol after the rate: "Tokyo ×2 Hysteria2".
+// Our panel puts the protocol after the rate, and IPv6 after that:
+// "Tokyo ×2 Hysteria2", "Tokyo ×2 Hysteria2 IPv6".
 final _protocolTail = RegExp(
-  r'\s+(?:hysteria2?|hy2|reality|vless|tuic|trojan|vmess|ss|anytls|wireguard|wg)$',
+  r'\s+(?:hysteria2?|hy2|reality|vless|tuic|trojan|vmess|ss|anytls|wireguard|wg)'
+  r'(?:\s+ipv6)?$',
   caseSensitive: false,
 );
 

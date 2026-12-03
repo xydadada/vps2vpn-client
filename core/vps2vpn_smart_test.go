@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/config"
 )
 
@@ -73,6 +74,9 @@ func TestVps2vpnEnhanceAddsSmartAndAI(t *testing.T) {
 	}
 	if raw.Rule[0] != "DOMAIN-SUFFIX,anthropic.com,"+vpsAIGroup || raw.Rule[len(raw.Rule)-1] != "MATCH,Proxy" {
 		t.Fatalf("rules %v", raw.Rule)
+	}
+	if g := vpsGroup(raw, vpsAIGroup); g["url"] != vpsAIProbeURL || g["expected-status"] != vpsAIProbeStatus {
+		t.Fatalf("ai check %v %v", g["url"], g["expected-status"])
 	}
 	if fp := raw.Proxy[0]["client-fingerprint"]; fp != "chrome" {
 		t.Fatalf("fingerprint %v", fp)
@@ -258,9 +262,9 @@ func vpsHy2(name, server string) map[string]any {
 }
 
 // Two servers: the smart line picks the faster server, with a tolerance so
-// it stays put on small changes, and each server's protocols (its IPv6 lines
-// too) back each other up inside one hidden group, so the exit IP only
-// changes when the whole server goes down or another is clearly faster.
+// it stays put on small changes, and inside each server its fastest line (its
+// IPv6 lines too) in one hidden group, so the exit IP only changes when the
+// whole server goes down or another is clearly faster.
 func TestVps2vpnSmartPicksTheFastestServer(t *testing.T) {
 	vpsOn(t)
 	raw := config.DefaultRawConfig()
@@ -285,8 +289,8 @@ func TestVps2vpnSmartPicksTheFastestServer(t *testing.T) {
 		t.Fatalf("smart members = %v, want one per server", got)
 	}
 	us := vpsGroup(raw, "US")
-	if us["type"] != "fallback" || us["hidden"] != true {
-		t.Fatalf("US group = %v, want a hidden fallback", us)
+	if us["type"] != "url-test" || us["hidden"] != true || us["tolerance"] != vpsInServerTolerance {
+		t.Fatalf("US group = %v, want a hidden url-test", us)
 	}
 	if got := us["proxies"].([]string); !slices.Equal(got, []string{"US · Hysteria2", "US · HY2-IPv6", "US · Reality"}) {
 		t.Fatalf("US lines = %v", got)
@@ -348,7 +352,9 @@ func TestVpsMayShareServer(t *testing.T) {
 
 // A subscription that already has a fallback group per server lends it to
 // the smart line instead of a copy, and a name it uses is never taken over.
-func TestVps2vpnSmartReusesTheSubscriptionsServerGroups(t *testing.T) {
+// The subscription's own per-server groups (a fixed order) are left as they
+// are; the smart line makes its own, which use each server's fastest line.
+func TestVps2vpnSmartLeavesTheSubscriptionsServerGroups(t *testing.T) {
 	vpsOn(t)
 	raw := config.DefaultRawConfig()
 	raw.Proxy = []map[string]any{
@@ -366,8 +372,11 @@ func TestVps2vpnSmartReusesTheSubscriptionsServerGroups(t *testing.T) {
 	vps2vpnEnhance(raw, 0)
 
 	got := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string)
-	if !slices.Equal(got, []string{"US server", "⚡ SG"}) {
+	if !slices.Equal(got, []string{"US", "⚡ SG"}) {
 		t.Fatalf("smart members = %v", got)
+	}
+	if vpsGroup(raw, "US server")["type"] != "fallback" || vpsGroup(raw, "US")["type"] != "url-test" {
+		t.Fatal("the subscription's own US group was changed, or none of ours made")
 	}
 	if vpsGroup(raw, "SG")["type"] != "select" {
 		t.Fatal("the subscription's own SG group was replaced")
@@ -544,7 +553,7 @@ func TestVps2vpnSmartPutsLinesUnderMaintenanceLast(t *testing.T) {
 	if smart["type"] != "fallback" {
 		t.Fatalf("smart = %v, want a fallback", smart)
 	}
-	if got := smart["proxies"].([]string); !slices.Equal(got, []string{"Seoul Reality", "Tokyo Reality", vpsDownGroup}) {
+	if got := smart["proxies"].([]string); !slices.Equal(got, []string{"Seoul Reality", "Tokyo Reality", "Osaka"}) {
 		t.Fatalf("smart members = %v", got)
 	}
 	ai := vpsGroup(raw, vpsAIGroup)["proxies"].([]string)
@@ -641,5 +650,132 @@ func TestVps2vpnEnhanceStillAddsAIOverStreamingSets(t *testing.T) {
 	vps2vpnEnhance(raw, 0)
 	if vpsGroup(raw, vpsAIGroup) != nil {
 		t.Fatal("AI group added over GEOSITE,google, which holds Gemini")
+	}
+}
+
+// Our own panel's names: "<server>[ ×rate] <protocol>[ IPv6]", plain spaces.
+func TestVpsLineStemReadsOurPanelsNames(t *testing.T) {
+	for name, want := range map[string]string{
+		"Tokyo Hysteria2":         "Tokyo",
+		"Tokyo Reality IPv6":      "Tokyo",
+		"SG ×2 TUIC IPv6":         "SG ×2",
+		"新加坡 ×0.5 Hysteria2":      "新加坡 ×0.5",
+		"Reality":                 "Reality",
+		"Home Office":             "Home Office",
+		"US-HY2":                  "US-HY2",
+		"🇯🇵 东京 IEPL · Reality v6": "🇯🇵 东京 IEPL",
+	} {
+		if got := vpsLineStem(name); got != want {
+			t.Errorf("stem(%q) = %q, want %q", name, got, want)
+		}
+	}
+	for name, want := range map[string]float64{
+		"SG ×2 Hysteria2":      2,
+		"SG ×2 Reality IPv6":   2,
+		"Tokyo ×0.5 TUIC IPv6": 0.5,
+		"Tokyo Hysteria2":      1,
+	} {
+		if got := vpsLineRate(name); got != want {
+			t.Errorf("vpsLineRate(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func vpsTuic(name, server string) map[string]any {
+	return map[string]any{"name": name, "type": "tuic", "server": server, "port": 443,
+		"uuid": "11111111-2222-3333-4444-555555555555", "password": "p"}
+}
+
+// The shape a vps2vpn panel sends with two servers, one billed at 2x, and
+// IPv6 copies: the 2x server only stands by, and each server's IPv4 and IPv6
+// lines are one group that uses the fastest of them (where a carrier sends
+// IPv4 around the world, IPv6).
+func TestVps2vpnSmartReadsOurPanelsSubscription(t *testing.T) {
+	vpsOn(t)
+	raw := config.DefaultRawConfig()
+	var lines []any
+	for _, s := range []struct{ label, v4, v6 string }{
+		{"Tokyo", "192.0.2.1", "2001:db8::1"},
+		{"SG ×2", "192.0.2.2", "2001:db8::2"},
+	} {
+		for _, suffix := range []string{"", " IPv6"} {
+			addr := s.v4
+			if suffix != "" {
+				addr = s.v6
+			}
+			raw.Proxy = append(raw.Proxy,
+				vpsHy2(s.label+" Hysteria2"+suffix, addr),
+				vpsReality(s.label+" Reality"+suffix, addr),
+				vpsTuic(s.label+" TUIC"+suffix, addr))
+			lines = append(lines, s.label+" Hysteria2"+suffix, s.label+" Reality"+suffix, s.label+" TUIC"+suffix)
+		}
+	}
+	raw.ProxyGroup = []map[string]any{
+		{"name": "Proxy", "type": "select", "proxies": append([]any{"Auto", "Tokyo", "SG ×2"}, lines...)},
+		{"name": "Auto", "type": "url-test", "proxies": []any{"Tokyo"}, "url": vpsProbeURL, "interval": 300, "lazy": true},
+		{"name": "Tokyo", "type": "fallback", "proxies": lines[:6], "url": vpsProbeURL, "interval": 300, "lazy": true},
+		{"name": "SG ×2", "type": "fallback", "proxies": lines[6:], "url": vpsProbeURL, "interval": 300, "lazy": true},
+	}
+	raw.Rule = []string{"MATCH,Proxy"}
+	groups := len(raw.ProxyGroup)
+	vps2vpnEnhance(raw, -1)
+
+	if got := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string); !slices.Equal(got, []string{"⚡ Tokyo", "⚡ SG ×2"}) {
+		t.Fatalf("smart members = %v, want one group per server, 2x last", got)
+	}
+	tokyo := vpsGroup(raw, "⚡ Tokyo")
+	if tokyo["type"] != "url-test" || len(tokyo["proxies"].([]string)) != 6 {
+		t.Fatalf("Tokyo = %v, want a url-test over its six lines", tokyo)
+	}
+	if vpsGroup(raw, vpsSmartGroup)["type"] != "fallback" {
+		t.Fatal("smart line should fall back to the 2x server, not race it")
+	}
+	if vpsGroup(raw, vpsSmartGroup)["lazy"] != true {
+		t.Fatal("the smart line tests lines even while nothing goes through it")
+	}
+	if len(raw.ProxyGroup) != groups+3 {
+		t.Fatalf("added %d groups, want the smart line and one per server", len(raw.ProxyGroup)-groups)
+	}
+	if _, err := vpsParse(t, raw); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+
+	// One server: the smart line itself picks the fastest of its lines.
+	raw = config.DefaultRawConfig()
+	raw.Proxy = raw.Proxy[:0]
+	for _, suffix := range []string{"", " IPv6"} {
+		addr := "192.0.2.1"
+		if suffix != "" {
+			addr = "2001:db8::1"
+		}
+		raw.Proxy = append(raw.Proxy, vpsHy2("Tokyo Hysteria2"+suffix, addr),
+			vpsReality("Tokyo Reality"+suffix, addr), vpsTuic("Tokyo TUIC"+suffix, addr))
+	}
+	raw.ProxyGroup = []map[string]any{
+		{"name": "Proxy", "type": "select", "proxies": append([]any{"Auto"}, lines[:6]...)},
+		{"name": "Auto", "type": "fallback", "proxies": lines[:6], "url": vpsProbeURL, "interval": 300, "lazy": true},
+	}
+	raw.Rule = []string{"MATCH,Proxy"}
+	vps2vpnEnhance(raw, -1)
+	smart := vpsGroup(raw, vpsSmartGroup)
+	if smart["type"] != "url-test" || len(smart["proxies"].([]string)) != 6 {
+		t.Fatalf("one server: smart = %v, want a url-test over all six lines", smart)
+	}
+	if _, err := vpsParse(t, raw); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+}
+
+// The AI group's check passes a line only if Anthropic does not refuse its
+// exit: 401 (no key, region offered) and outages pass, 403 (refused) fails.
+func TestVpsAIProbeStatusTellsRefusalApart(t *testing.T) {
+	status, err := utils.NewUnsignedRanges[uint16](vpsAIProbeStatus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for code, want := range map[uint16]bool{200: true, 401: true, 404: true, 429: true, 503: true, 403: false} {
+		if got := status.Check(code); got != want {
+			t.Errorf("status %d passes = %v, want %v", code, got, want)
+		}
 	}
 }

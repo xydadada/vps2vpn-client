@@ -31,7 +31,7 @@ const (
 )
 
 // Every fallback and url-test group is watched, not only the two the app adds
-// (the smart line is a url-test over one fallback group per server): a vps2vpn
+// (the smart line picks among one url-test group per server): a vps2vpn
 // panel's subscription routes AI sites through its own per-server fallback
 // groups (one server's protocols, so the exit IP stays put), and the app then
 // adds no AI group of its own.
