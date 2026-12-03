@@ -736,6 +736,24 @@ proxies:
       expect(dir.listSync(), isEmpty);
     },
   );
+
+  test('the panel is asked first the way that answered last', () {
+    vpsForgetPanelRoutes();
+    addTearDown(vpsForgetPanelRoutes);
+    final base = Uri.parse('https://panel.example:8443/s/t/api/');
+    expect(vpsPanelRoutes(base, null), [null]);
+    expect(vpsPanelRoutes(base, 7890), [null, 7890]);
+    vpsPanelRouteAnswered(base, viaProxy: true);
+    expect(vpsPanelRoutes(base.resolve('me'), 7890), [7890, null]);
+    expect(vpsPanelRoutes(base, null), [null]);
+    // Another panel keeps its own.
+    expect(
+      vpsPanelRoutes(Uri.parse('https://panel.example/s/t/api/'), 7890),
+      [null, 7890],
+    );
+    vpsPanelRouteAnswered(base, viaProxy: false);
+    expect(vpsPanelRoutes(base, 7890), [null, 7890]);
+  });
 }
 
 /// Declares 10 bytes and sends 4, as a connection that drops part way.

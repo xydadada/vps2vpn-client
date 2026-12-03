@@ -772,6 +772,31 @@ HttpClient _client({
   return c;
 }
 
+/// The route that last got an answer from each panel: true when it was our
+/// own proxy. Where the panel's address is blocked on this network, every
+/// call would otherwise wait out a direct timeout first.
+final _panelViaProxy = <String, bool>{};
+
+String _panelKey(Uri url) =>
+    '${url.scheme}://${_normHost(url.host)}:${url.hasPort ? url.port : 443}';
+
+/// The order to try: the route that answered last first, direct when none
+/// has yet. Both are still tried.
+@visibleForTesting
+List<int?> vpsPanelRoutes(Uri url, int? proxyPort) {
+  if (proxyPort == null) return const [null];
+  return _panelViaProxy[_panelKey(url)] == true
+      ? [proxyPort, null]
+      : [null, proxyPort];
+}
+
+@visibleForTesting
+void vpsPanelRouteAnswered(Uri url, {required bool viaProxy}) =>
+    _panelViaProxy[_panelKey(url)] = viaProxy;
+
+@visibleForTesting
+void vpsForgetPanelRoutes() => _panelViaProxy.clear();
+
 Future<(int, String)> _send(
   Uri url, {
   Map<String, Object?>? body,
@@ -805,6 +830,11 @@ Future<(int, String)> _send(
       req.add(bytes);
     }
     final res = await req.close().timeout(const Duration(seconds: 10));
+    // A gateway error is the proxy's (or a front's) word, not the panel's.
+    if (res.statusCode != HttpStatus.badGateway &&
+        res.statusCode != HttpStatus.gatewayTimeout) {
+      vpsPanelRouteAnswered(url, viaProxy: proxyPort != null);
+    }
     onHeaders?.call(res.headers);
     final text = await _readBoundedUtf8(
       res,
@@ -816,8 +846,8 @@ Future<(int, String)> _send(
   }
 }
 
-/// Direct first, like the subscription fetch; through our own proxy when
-/// direct fails and [proxyPort] is given.
+/// Direct first, through our own proxy when direct fails and [proxyPort] is
+/// given; after that, whichever of the two answered last ([vpsPanelRoutes]).
 Future<VpsMemberResult?> fetchMember(
   Uri base, {
   int? proxyPort,
@@ -828,7 +858,7 @@ Future<VpsMemberResult?> fetchMember(
   VpsMemberResult? result;
   var sawHandshake = false;
   var sawOtherError = false;
-  for (final port in [null, ?proxyPort]) {
+  for (final port in vpsPanelRoutes(base, proxyPort)) {
     if (scope?.closed == true) return null;
     try {
       final (code, text) = await _send(
@@ -872,7 +902,7 @@ Future<bool> reportLine(
   VpsRequestScope? scope,
   Set<String> pinnedSha256 = const {},
 }) async {
-  for (final port in [null, ?proxyPort]) {
+  for (final port in vpsPanelRoutes(base, proxyPort)) {
     if (scope?.closed == true) return false;
     try {
       final (code, text) = await _send(
@@ -950,7 +980,7 @@ Future<VpsFeedbackAnswer> vpsPostFeedback(
   String? proxyAuth,
   Set<String> pinnedSha256 = const {},
 }) async {
-  for (final port in [null, ?proxyPort]) {
+  for (final port in vpsPanelRoutes(base, proxyPort)) {
     try {
       String? retry;
       final (code, text) = await _send(
@@ -1009,7 +1039,7 @@ Future<List<VpsFeedbackItem>?> vpsFetchFeedback(
   Set<String> pinnedSha256 = const {},
   bool peek = false,
 }) async {
-  for (final port in [null, ?proxyPort]) {
+  for (final port in vpsPanelRoutes(base, proxyPort)) {
     try {
       final (code, text) = await _send(
         base.resolve(peek ? 'feedback?peek=1' : 'feedback'),
@@ -1049,7 +1079,7 @@ Future<bool> vpsMarkFeedbackSeen(
         null => id,
       },
   ];
-  for (final port in [null, ?proxyPort]) {
+  for (final port in vpsPanelRoutes(base, proxyPort)) {
     try {
       final (code, _) = await _send(
         base.resolve('feedback/seen'),
@@ -1076,7 +1106,7 @@ Future<(int, String, String?)> vpsPanelCall(
 }) async {
   (int, String, String?)? answer;
   Object? error;
-  for (final port in [null, ?proxyPort]) {
+  for (final port in vpsPanelRoutes(url, proxyPort)) {
     try {
       String? retry;
       final (code, text) = await _send(

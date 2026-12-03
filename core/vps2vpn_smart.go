@@ -638,21 +638,9 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 	}
 	groupCount := len(raw.ProxyGroup)
 	if len(perServer) == 1 {
-		// One server: its protocols in order, the exit IP never changes. The
-		// subscription's own order wins where it has a group of them.
-		if g := vpsSubscriptionFallback(raw, smart); g != nil {
-			smart = vpsGroupMembers(g)
-		}
-		raw.ProxyGroup = append(raw.ProxyGroup, map[string]any{
-			"name":             vpsSmartGroup,
-			"type":             "fallback",
-			"proxies":          smart,
-			"url":              vpsProbeURL,
-			"interval":         60,
-			"timeout":          2500,
-			"max-failed-times": 2,
-			"lazy":             false,
-		})
+		// One server: the exit IP never changes whichever line is used, so
+		// the fastest of its lines (protocols, IPv4 and IPv6) is used.
+		raw.ProxyGroup = append(raw.ProxyGroup, vpsInServerGroup(vpsSmartGroup, smart, false))
 	} else if len(tierUsed) > 1 {
 		members := map[int][]string{}
 		for i, names := range perServer {
@@ -674,16 +662,17 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 			"type":             "fallback",
 			"proxies":          tiers,
 			"url":              vpsProbeURL,
-			"interval":         60,
+			"interval":         120,
 			"timeout":          2500,
 			"max-failed-times": 2,
-			"lazy":             false,
+			"lazy":             true,
 		})
 	} else {
-		// Several servers: the fastest server, each one's protocols backing
-		// each other up (one server, one exit IP). The tolerance keeps it on
-		// the server it is on until another is clearly faster or it goes
-		// down, so the exit IP does not hop on every small change in delay.
+		// Several servers: the fastest server, and in each server its fastest
+		// line (one server, one exit IP). The tolerance keeps it on the
+		// server it is on until another is clearly faster or it goes down,
+		// so the exit IP does not hop on every small change in delay, and it
+		// does not hop back the moment the first one recovers.
 		members := make([]string, 0, len(perServer))
 		for _, names := range perServer {
 			members = append(members, vpsServerGroup(raw, names))
@@ -697,7 +686,7 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 			"tolerance":        vpsSmartTolerance,
 			"timeout":          2500,
 			"max-failed-times": 2,
-			"lazy":             false,
+			"lazy":             true,
 		})
 	}
 	result.addedGroups++
@@ -798,6 +787,12 @@ func vpsNameHasToken(name string, tokens ...string) bool {
 	return false
 }
 
+// Every group the smart line adds is lazy: it is tested only while traffic
+// goes through it. Each test is a handshake and a request through the user's
+// own line, billed to their traffic, so an idle computer should not test
+// every line every minute. After an idle spell a line that died meanwhile
+// fails max-failed-times dials, which starts a check at once.
+
 // How much faster (ms) another server has to answer before the smart line
 // moves to it while the one it is on still works.
 const vpsSmartTolerance = 150
@@ -857,59 +852,17 @@ func vpsProtocolPart(tail string) bool {
 	return false
 }
 
-// vpsSubscriptionFallback is the subscription's own static fallback group
-// that holds exactly these lines, in whatever order, or nil. Its order is
-// the one the subscription chose (a vps2vpn panel: Hysteria 2, Reality,
-// TUIC, or Reality first with tcp_first; IPv6 copies last).
-func vpsSubscriptionFallback(raw *config.RawConfig, names []string) map[string]any {
-	want := slices.Sorted(slices.Values(names))
-	for _, g := range raw.ProxyGroup {
-		if strings.ToLower(strings.TrimSpace(fmt.Sprint(g["type"]))) != "fallback" || vpsName(g) == "" {
-			continue
-		}
-		static := true
-		for _, field := range []string{"use", "use-position", "include-all", "include-all-proxies",
-			"include-all-providers", "filter", "exclude-filter", "exclude-type"} {
-			if _, present := g[field]; present {
-				static = false
-				break
-			}
-		}
-		if !static {
-			continue
-		}
-		have := vpsGroupMembers(g)
-		if len(have) == len(want) && slices.Equal(slices.Sorted(slices.Values(have)), want) {
-			return g
-		}
-	}
-	return nil
-}
-
-func vpsGroupMembers(g map[string]any) []string {
-	var have []string
-	switch values := g["proxies"].(type) {
-	case []any:
-		for _, v := range values {
-			name, _ := v.(string)
-			have = append(have, name)
-		}
-	case []string:
-		have = slices.Clone(values)
-	}
-	return have
-}
-
-// vpsServerGroup is what the smart line lists for one server's lines (best
-// protocol first): the line itself when it is the only one, a fallback group
-// of the subscription's that holds these lines (in its own order), or a new hidden
-// fallback group of them.
+// vpsServerGroup is what the smart line lists for one server's lines: the
+// line itself when it is the only one, else a hidden group that uses the
+// fastest of them. Every line of a server leaves by the same exit IP, so
+// moving between its protocols, or between its IPv4 and IPv6 addresses, is
+// safe: where a carrier sends IPv4 around the world (China Mobile to
+// Singapore through Los Angeles) the IPv6 line is used, and where UDP is
+// blocked, Reality. A fixed order (the subscription's fallback groups) would
+// keep the slow one while it still answers.
 func vpsServerGroup(raw *config.RawConfig, names []string) string {
 	if len(names) == 1 {
 		return names[0]
-	}
-	if g := vpsSubscriptionFallback(raw, names); g != nil {
-		return vpsName(g)
 	}
 	stem := vpsLineStem(names[0])
 	if stem == names[0] {
@@ -933,18 +886,31 @@ func vpsServerGroup(raw *config.RawConfig, names []string) string {
 			name = fmt.Sprintf("⚡ %s (%d)", stem, i)
 		}
 	}
-	raw.ProxyGroup = append(raw.ProxyGroup, map[string]any{
+	raw.ProxyGroup = append(raw.ProxyGroup, vpsInServerGroup(name, names, true))
+	return name
+}
+
+// How much faster (ms) another line of the same server has to answer before
+// the group moves to it: enough that it does not flap between two lines that
+// are about as fast, small next to a detour.
+const vpsInServerTolerance = 50
+
+func vpsInServerGroup(name string, lines []string, hidden bool) map[string]any {
+	g := map[string]any{
 		"name":             name,
-		"type":             "fallback",
-		"proxies":          slices.Clone(names),
+		"type":             "url-test",
+		"proxies":          slices.Clone(lines),
 		"url":              vpsProbeURL,
-		"interval":         60,
+		"interval":         120,
+		"tolerance":        vpsInServerTolerance,
 		"timeout":          2500,
 		"max-failed-times": 2,
-		"lazy":             false,
-		"hidden":           true,
-	})
-	return name
+		"lazy":             true,
+	}
+	if hidden {
+		g["hidden"] = true
+	}
+	return g
 }
 
 func vpsFastestOf(raw *config.RawConfig, name string, members []string) string {
@@ -964,7 +930,7 @@ func vpsFastestOf(raw *config.RawConfig, name string, members []string) string {
 		"tolerance":        vpsSmartTolerance,
 		"timeout":          2500,
 		"max-failed-times": 2,
-		"lazy":             false,
+		"lazy":             true,
 		"hidden":           true,
 	})
 	return name
