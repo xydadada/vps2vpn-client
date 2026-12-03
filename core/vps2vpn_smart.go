@@ -638,7 +638,11 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 	}
 	groupCount := len(raw.ProxyGroup)
 	if len(perServer) == 1 {
-		// One server: its protocols in order, the exit IP never changes.
+		// One server: its protocols in order, the exit IP never changes. The
+		// subscription's own order wins where it has a group of them.
+		if g := vpsSubscriptionFallback(raw, smart); g != nil {
+			smart = vpsGroupMembers(g)
+		}
 		raw.ProxyGroup = append(raw.ProxyGroup, map[string]any{
 			"name":             vpsSmartGroup,
 			"type":             "fallback",
@@ -820,47 +824,48 @@ func vpsMayShareServer(a, b string) bool {
 }
 
 // vpsLineStem is a line's name without the protocol parts at its end:
-// "US1 · 1.0x · TUIC-v5-IPv6" → "US1 · 1.0x". A name with none comes back whole.
+// "US1 · 1.0x · TUIC-v5-IPv6" → "US1 · 1.0x", and our own panel's
+// "Tokyo ×2 Hysteria2 IPv6" → "Tokyo ×2". A name with none comes back whole.
 func vpsLineStem(name string) string {
 	stem := strings.TrimSpace(name)
 	for {
-		m := vpsStemSplit.FindStringSubmatch(stem)
-		if m == nil {
-			return stem
+		if m := vpsStemSplit.FindStringSubmatch(stem); m != nil && vpsProtocolPart(m[2]) {
+			stem = m[1]
+			continue
 		}
-		tail := strings.ToLower(strings.TrimSpace(m[2]))
-		protocol := tail == "ss" || tail == "wg" || tail == "v4" || tail == "v6"
-		for _, word := range vpsProtocolWords {
-			protocol = protocol || strings.Contains(tail, word)
+		// Our panel names a line "<server> <protocol>[ IPv6]", with plain spaces.
+		if m := vpsSpaceSplit.FindStringSubmatch(stem); m != nil && vpsProtocolPart(m[2]) {
+			stem = m[1]
+			continue
 		}
-		if !protocol {
-			return stem
-		}
-		stem = m[1]
+		return stem
 	}
 }
 
-// vpsServerGroup is what the smart line lists for one server's lines (best
-// protocol first): the line itself when it is the only one, a fallback group
-// of the subscription's that holds these lines in this order, or a new hidden
-// fallback group of them.
-func vpsServerGroup(raw *config.RawConfig, names []string) string {
-	if len(names) == 1 {
-		return names[0]
+var vpsSpaceSplit = regexp.MustCompile(`^(.*?\S)\s+(\S+)$`)
+
+func vpsProtocolPart(tail string) bool {
+	tail = strings.ToLower(strings.TrimSpace(tail))
+	if tail == "ss" || tail == "wg" || tail == "v4" || tail == "v6" {
+		return true
 	}
-	for _, g := range raw.ProxyGroup {
-		if strings.ToLower(strings.TrimSpace(fmt.Sprint(g["type"]))) != "fallback" {
-			continue
+	for _, word := range vpsProtocolWords {
+		if strings.Contains(tail, word) {
+			return true
 		}
-		var have []string
-		switch values := g["proxies"].(type) {
-		case []any:
-			for _, v := range values {
-				name, _ := v.(string)
-				have = append(have, name)
-			}
-		case []string:
-			have = slices.Clone(values)
+	}
+	return false
+}
+
+// vpsSubscriptionFallback is the subscription's own static fallback group
+// that holds exactly these lines, in whatever order, or nil. Its order is
+// the one the subscription chose (a vps2vpn panel: Hysteria 2, Reality,
+// TUIC, or Reality first with tcp_first; IPv6 copies last).
+func vpsSubscriptionFallback(raw *config.RawConfig, names []string) map[string]any {
+	want := slices.Sorted(slices.Values(names))
+	for _, g := range raw.ProxyGroup {
+		if strings.ToLower(strings.TrimSpace(fmt.Sprint(g["type"]))) != "fallback" || vpsName(g) == "" {
+			continue
 		}
 		static := true
 		for _, field := range []string{"use", "use-position", "include-all", "include-all-proxies",
@@ -870,9 +875,41 @@ func vpsServerGroup(raw *config.RawConfig, names []string) string {
 				break
 			}
 		}
-		if static && slices.Equal(have, names) && vpsName(g) != "" {
-			return vpsName(g)
+		if !static {
+			continue
 		}
+		have := vpsGroupMembers(g)
+		if len(have) == len(want) && slices.Equal(slices.Sorted(slices.Values(have)), want) {
+			return g
+		}
+	}
+	return nil
+}
+
+func vpsGroupMembers(g map[string]any) []string {
+	var have []string
+	switch values := g["proxies"].(type) {
+	case []any:
+		for _, v := range values {
+			name, _ := v.(string)
+			have = append(have, name)
+		}
+	case []string:
+		have = slices.Clone(values)
+	}
+	return have
+}
+
+// vpsServerGroup is what the smart line lists for one server's lines (best
+// protocol first): the line itself when it is the only one, a fallback group
+// of the subscription's that holds these lines (in its own order), or a new hidden
+// fallback group of them.
+func vpsServerGroup(raw *config.RawConfig, names []string) string {
+	if len(names) == 1 {
+		return names[0]
+	}
+	if g := vpsSubscriptionFallback(raw, names); g != nil {
+		return vpsName(g)
 	}
 	stem := vpsLineStem(names[0])
 	if stem == names[0] {

@@ -544,7 +544,7 @@ func TestVps2vpnSmartPutsLinesUnderMaintenanceLast(t *testing.T) {
 	if smart["type"] != "fallback" {
 		t.Fatalf("smart = %v, want a fallback", smart)
 	}
-	if got := smart["proxies"].([]string); !slices.Equal(got, []string{"Seoul Reality", "Tokyo Reality", vpsDownGroup}) {
+	if got := smart["proxies"].([]string); !slices.Equal(got, []string{"Seoul Reality", "Tokyo Reality", "Osaka"}) {
 		t.Fatalf("smart members = %v", got)
 	}
 	ai := vpsGroup(raw, vpsAIGroup)["proxies"].([]string)
@@ -641,5 +641,107 @@ func TestVps2vpnEnhanceStillAddsAIOverStreamingSets(t *testing.T) {
 	vps2vpnEnhance(raw, 0)
 	if vpsGroup(raw, vpsAIGroup) != nil {
 		t.Fatal("AI group added over GEOSITE,google, which holds Gemini")
+	}
+}
+
+// Our own panel's names: "<server>[ ×rate] <protocol>[ IPv6]", plain spaces.
+func TestVpsLineStemReadsOurPanelsNames(t *testing.T) {
+	for name, want := range map[string]string{
+		"Tokyo Hysteria2":         "Tokyo",
+		"Tokyo Reality IPv6":      "Tokyo",
+		"SG ×2 TUIC IPv6":         "SG ×2",
+		"新加坡 ×0.5 Hysteria2":      "新加坡 ×0.5",
+		"Reality":                 "Reality",
+		"Home Office":             "Home Office",
+		"US-HY2":                  "US-HY2",
+		"🇯🇵 东京 IEPL · Reality v6": "🇯🇵 东京 IEPL",
+	} {
+		if got := vpsLineStem(name); got != want {
+			t.Errorf("stem(%q) = %q, want %q", name, got, want)
+		}
+	}
+	for name, want := range map[string]float64{
+		"SG ×2 Hysteria2":      2,
+		"SG ×2 Reality IPv6":   2,
+		"Tokyo ×0.5 TUIC IPv6": 0.5,
+		"Tokyo Hysteria2":      1,
+	} {
+		if got := vpsLineRate(name); got != want {
+			t.Errorf("vpsLineRate(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func vpsTuic(name, server string) map[string]any {
+	return map[string]any{"name": name, "type": "tuic", "server": server, "port": 443,
+		"uuid": "11111111-2222-3333-4444-555555555555", "password": "p"}
+}
+
+// The shape a vps2vpn panel sends with two servers, one billed at 2x, and
+// IPv6 copies: the 2x server only stands by, each server's IPv6 lines stay
+// with it, and the panel's own per-server groups (its line order) are used.
+func TestVps2vpnSmartReadsOurPanelsSubscription(t *testing.T) {
+	vpsOn(t)
+	raw := config.DefaultRawConfig()
+	var lines []any
+	for _, s := range []struct{ label, v4, v6 string }{
+		{"Tokyo", "192.0.2.1", "2001:db8::1"},
+		{"SG ×2", "192.0.2.2", "2001:db8::2"},
+	} {
+		for _, suffix := range []string{"", " IPv6"} {
+			addr := s.v4
+			if suffix != "" {
+				addr = s.v6
+			}
+			raw.Proxy = append(raw.Proxy,
+				vpsHy2(s.label+" Hysteria2"+suffix, addr),
+				vpsReality(s.label+" Reality"+suffix, addr),
+				vpsTuic(s.label+" TUIC"+suffix, addr))
+			lines = append(lines, s.label+" Hysteria2"+suffix, s.label+" Reality"+suffix, s.label+" TUIC"+suffix)
+		}
+	}
+	raw.ProxyGroup = []map[string]any{
+		{"name": "Proxy", "type": "select", "proxies": append([]any{"Auto", "Tokyo", "SG ×2"}, lines...)},
+		{"name": "Auto", "type": "url-test", "proxies": []any{"Tokyo"}, "url": vpsProbeURL, "interval": 300, "lazy": true},
+		{"name": "Tokyo", "type": "fallback", "proxies": lines[:6], "url": vpsProbeURL, "interval": 300, "lazy": true},
+		{"name": "SG ×2", "type": "fallback", "proxies": lines[6:], "url": vpsProbeURL, "interval": 300, "lazy": true},
+	}
+	raw.Rule = []string{"MATCH,Proxy"}
+	groups := len(raw.ProxyGroup)
+	vps2vpnEnhance(raw, -1)
+
+	if got := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string); !slices.Equal(got, []string{"Tokyo", "SG ×2"}) {
+		t.Fatalf("smart members = %v, want the panel's server groups, 2x last", got)
+	}
+	if vpsGroup(raw, vpsSmartGroup)["type"] != "fallback" {
+		t.Fatal("smart line should fall back to the 2x server, not race it")
+	}
+	if len(raw.ProxyGroup) != groups+1 {
+		t.Fatalf("added %d groups, want only the smart line", len(raw.ProxyGroup)-groups)
+	}
+	if _, err := vpsParse(t, raw); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+
+	// One server: the panel's order (Reality before the second UDP protocol, IPv6 last).
+	raw = config.DefaultRawConfig()
+	raw.Proxy = raw.Proxy[:0]
+	for _, suffix := range []string{"", " IPv6"} {
+		addr := "192.0.2.1"
+		if suffix != "" {
+			addr = "2001:db8::1"
+		}
+		raw.Proxy = append(raw.Proxy, vpsHy2("Tokyo Hysteria2"+suffix, addr),
+			vpsReality("Tokyo Reality"+suffix, addr), vpsTuic("Tokyo TUIC"+suffix, addr))
+	}
+	raw.ProxyGroup = []map[string]any{
+		{"name": "Proxy", "type": "select", "proxies": append([]any{"Auto"}, lines[:6]...)},
+		{"name": "Auto", "type": "fallback", "proxies": lines[:6], "url": vpsProbeURL, "interval": 300, "lazy": true},
+	}
+	raw.Rule = []string{"MATCH,Proxy"}
+	vps2vpnEnhance(raw, -1)
+	want := []string{"Tokyo Hysteria2", "Tokyo Reality", "Tokyo TUIC", "Tokyo Hysteria2 IPv6", "Tokyo Reality IPv6", "Tokyo TUIC IPv6"}
+	if got := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string); !slices.Equal(got, want) {
+		t.Fatalf("one server: smart = %v, want %v", got, want)
 	}
 }

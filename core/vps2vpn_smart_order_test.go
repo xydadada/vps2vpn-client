@@ -9,7 +9,7 @@ import (
 	"github.com/metacubex/mihomo/config"
 )
 
-func TestVpsServerGroupKeepsOrderAndOriginalGroups(t *testing.T) {
+func TestVpsServerGroupReusesOriginalGroups(t *testing.T) {
 	want := []string{"Node Reality", "Node Hysteria2"}
 	for _, test := range []struct {
 		name   string
@@ -19,7 +19,10 @@ func TestVpsServerGroupKeepsOrderAndOriginalGroups(t *testing.T) {
 	}{
 		{"same strings", slices.Clone(want), nil, true},
 		{"same decoded", []any{want[0], want[1]}, nil, true},
-		{"reverse order", []string{want[1], want[0]}, nil, false},
+		// The subscription's own order is its owner's choice (a vps2vpn panel's
+		// tcp_first, IPv6 copies last): the same lines in another order reuse it.
+		{"reverse order", []string{want[1], want[0]}, nil, true},
+		{"one line more", []string{want[0], want[1], "Other"}, nil, false},
 		{"inherited health", slices.Clone(want), map[string]any{"url": "https://example.com/health", "interval": 300, "lazy": true, "expected-status": "204"}, true},
 		{"providers", slices.Clone(want), map[string]any{"use": []string{"provider"}}, false},
 		{"all members", slices.Clone(want), map[string]any{"include-all": true}, false},
