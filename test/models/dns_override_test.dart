@@ -185,11 +185,16 @@ void main() {
       expect(const PatchClashConfig().dnsOverrideKeys, isEmpty);
     });
 
-    test('the baseline a profile without DNS is given stays minimal', () {
+    test('the baseline a profile without DNS is given keeps foreign names '
+        'off domestic resolvers', () {
       expect(baselineDns.overrideJson(baselineDnsOverrideKeys), {
         'enable': true,
         'enhanced-mode': 'fake-ip',
-        'nameserver': baselineDns.nameserver,
+        'respect-rules': true,
+        'nameserver': baselineForeignDns,
+        'nameserver-policy': {'geosite:cn,private': baselineDomesticDns},
+        'proxy-server-nameserver': baselineDomesticDns,
+        'direct-nameserver': baselineDomesticDns,
       });
     });
 

@@ -111,6 +111,27 @@ func TestHandleGetProfileBaseLeavesTheBulkSectionsInTheCore(t *testing.T) {
 	}
 }
 
+func TestHandleGetProfileBaseNamesTheMainSelector(t *testing.T) {
+	path := writeBaseProfile(t, `proxies:
+  - {name: a, type: socks5, server: 127.0.0.1, port: 1080}
+proxy-groups:
+  - {name: domestic, type: select, proxies: [DIRECT, a]}
+  - {name: auto, type: url-test, proxies: [a]}
+  - {name: main, type: select, proxies: [auto, DIRECT]}
+rules:
+  - DOMAIN,example.com,domestic
+`)
+
+	base, err := handleGetProfileBase(PathParams{Path: path})
+
+	if err != nil {
+		t.Fatalf("handleGetProfileBase = %v", err)
+	}
+	if base.MainSelector != "main" {
+		t.Errorf("main selector = %q, want main", base.MainSelector)
+	}
+}
+
 func TestHandleGetProfileOutboundsListsOnlyNamesAndTypes(t *testing.T) {
 	path := writeBaseProfile(t, baseProfile)
 

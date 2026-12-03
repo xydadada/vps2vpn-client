@@ -44,6 +44,9 @@ func handleGetProfileBase(params PathParams) (*ProfileBase, error) {
 			base.MatchRules = append(base.MatchRules, rule)
 		}
 	}
+	if i, _ := vpsMainSelector(raw.ProxyGroup); i >= 0 {
+		base.MainSelector, _ = raw.ProxyGroup[i]["name"].(string)
+	}
 	raw.Proxy, raw.ProxyGroup, raw.Rule, raw.SubRules = nil, nil, nil, nil
 	base.Config = raw
 	return base, nil
