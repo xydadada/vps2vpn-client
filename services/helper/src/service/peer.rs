@@ -300,11 +300,15 @@ struct AuthorizedIncoming {
     retry: Option<Pin<Box<Sleep>>>,
 }
 
+/// Refused connections handled in one poll before the accept loop yields.
+const MAX_REFUSED_PER_POLL: u32 = 4;
+
 impl Stream for AuthorizedIncoming {
     type Item = IoResult<TcpStream>;
 
     /// hyper ends the whole server on an accept error, so retry after a pause.
     fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let mut refused = 0;
         loop {
             if let Some(retry) = self.retry.as_mut() {
                 match retry.as_mut().poll(context) {
@@ -322,6 +326,13 @@ impl Stream for AuthorizedIncoming {
                             "Helper refused a connection from an account other than its owner"
                                 .to_string(),
                         );
+                    }
+                    // A flood of refused connections must not hold this
+                    // runtime worker: give way, and come back at once (#293).
+                    refused += 1;
+                    if refused >= MAX_REFUSED_PER_POLL {
+                        context.waker().wake_by_ref();
+                        return Poll::Pending;
                     }
                 }
                 Poll::Ready(Err(error)) => {
