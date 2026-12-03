@@ -191,6 +191,11 @@ func StartServer(arg string) {
 	if err != nil {
 		panic(err.Error())
 	}
+	if err := verifyIPCHost(dialed); err != nil {
+		_ = dialed.Close()
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	serve(dialed)
 }
 

@@ -2208,6 +2208,17 @@ password the app asks for and hands to `sudo -S` on stdin. A 126 means the user 
   `systemctl stop` still runs its own Core teardown.
 - `/start` additionally requires the Core address to be a socket owned by the owner UID before spawning, since the
   Core connects to it as root.
+- The address, the session ID and the socket owner do not identify the app: any process of the owner's account can call
+  `/start` with a socket of its own. A Core with more rights than its user (Linux and macOS: effective UID 0; Windows:
+  an elevated or LocalSystem token) therefore checks the process on the far end of the connection it already holds
+  before it reads the first frame (`core/ipc_peer*.go`, #299), and exits without serving anything when the check
+  fails. That process must run as the app user, must not be traced (Linux), and must run an executable from the Core's
+  own directory, compared by file identity on Unix and by NT device path on Windows. Linux pins the host with
+  `SO_PEERPIDFD` (kernel 6.5+, else `pidfd_open` on the `SO_PEERCRED` PID); Windows reads
+  `GetNamedPipeServerProcessId`, holds the process open and requires the pipe to still be connected. The directory is
+  trustworthy because both Helpers refuse a Core that a user can replace. A privileged Core refuses a TCP host. What
+  the check cannot stop is code injected into the genuine app by the same account; narrowing what the Core does with
+  its rights is #177.
 - The Core is spawned with the owner's real UID and an effective UID of 0, which is what a setuid Core would have had.
   It is the signal `core/ownership_unix.go` uses to hand the files it created back to the user; without it a root
   service would leave a root-owned config tree in the owner's home.
