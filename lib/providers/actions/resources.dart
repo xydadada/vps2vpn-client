@@ -119,7 +119,7 @@ class ResourcesAction extends _$ResourcesAction {
     try {
       final interval = Duration(hours: setting.geoUpdateInterval);
       bool isDue(DateTime? lastUpdateTime) =>
-          lastUpdateTime?.add(interval).isBeforeNow ?? true;
+          isDueSince(lastUpdateTime, interval);
       for (final iconSet in await database.iconSetsDao.query().get()) {
         if (iconSet.isRemote && isDue(iconSet.lastUpdateTime)) {
           await _tryUpdate(iconSet.name, () => updateIconSet(iconSet));

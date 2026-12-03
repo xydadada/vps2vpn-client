@@ -20,6 +20,17 @@ void main() {
     expect(vpsShouldRefresh(now: now, updatedAt: null, triedAt: null), isTrue);
   });
 
+  test('an update stamped under a clock running ahead is not fresh', () {
+    expect(
+      vpsShouldRefresh(
+        now: now,
+        updatedAt: now.add(const Duration(days: 400)),
+        triedAt: null,
+      ),
+      isTrue,
+    );
+  });
+
   test('not right after an update, and not again within half an hour', () {
     expect(
       vpsShouldRefresh(

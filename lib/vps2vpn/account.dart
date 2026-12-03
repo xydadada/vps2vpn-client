@@ -190,12 +190,20 @@ String vpsAccountBlockHint(BuildContext context, VpsAccountBlock block) =>
       ),
     };
 
-/// "Expired", "Expires today" or the whole days left until [expire].
+/// "Expired", "Expires today", "Expires tomorrow" or the calendar days left.
 String vpsExpiryText(BuildContext context, DateTime expire, {DateTime? now}) {
-  final diff = expire.difference(now ?? DateTime.now());
-  if (diff.isNegative) return tr(context, '已到期', 'Expired');
-  if (diff.inDays == 0) return tr(context, '今天到期', 'Expires today');
-  return tr(context, '还剩 ${diff.inDays} 天', '${diff.inDays} days left');
+  final at = now ?? DateTime.now();
+  if (expire.isBefore(at)) return tr(context, '已到期', 'Expired');
+  final end = expire.toLocal();
+  final today = at.toLocal();
+  final days = DateTime.utc(
+    end.year,
+    end.month,
+    end.day,
+  ).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
+  if (days == 0) return tr(context, '今天到期', 'Expires today');
+  if (days == 1) return tr(context, '明天到期', 'Expires tomorrow');
+  return tr(context, '还剩 $days 天', '$days days left');
 }
 
 String vpsDayExpiryText(

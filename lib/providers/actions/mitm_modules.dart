@@ -435,7 +435,7 @@ class MitmModulesAction extends _$MitmModulesAction {
         final due =
             setting.geoAutoUpdate &&
             module.isRemote &&
-            module.lastUpdateTime.add(interval).isBeforeNow;
+            isDueSince(module.lastUpdateTime, interval);
         if (!due && !missing) {
           continue;
         }
