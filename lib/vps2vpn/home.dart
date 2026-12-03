@@ -376,6 +376,11 @@ Group? mainGroup(List<Group> groups, {Mode mode = Mode.rule}) {
     for (final g in groups)
       if (g.type == GroupType.Selector && g.hidden != true) g,
   ];
+  // The Core offers the smart line first in the main selector only, which
+  // it finds by the MATCH rule; a group ahead of it may serve some rules.
+  for (final g in selectors) {
+    if (g.all.firstOrNull?.name == vpsSmartGroupName) return g;
+  }
   for (final g in selectors) {
     final first = g.all.firstOrNull?.name;
     if (first == null || !vpsBuiltinOutbound(first)) return g;

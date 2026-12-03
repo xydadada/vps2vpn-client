@@ -697,7 +697,7 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 	}
 	result.addedGroups++
 	// Offer it first in the main selector.
-	if i, members := vpsMainSelector(raw.ProxyGroup[:groupCount]); i >= 0 {
+	if i, members := vpsMainSelector(raw.ProxyGroup[:groupCount], raw.Rule); i >= 0 {
 		raw.ProxyGroup[i]["proxies"] = append([]any{vpsSmartGroup}, members...)
 		result.selectIndex = i
 	}
@@ -948,31 +948,54 @@ func vpsFastestOf(raw *config.RawConfig, name string, members []string) string {
 // mihomo's built-in outbounds, which are no proxy line.
 func vpsBuiltinOutbound(name string) bool {
 	switch strings.ToUpper(strings.TrimSpace(name)) {
-	case "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE":
+	case "DIRECT", "REJECT", "REJECT-DROP", "PASS", "PASS-RULE", "COMPATIBLE":
 		return true
 	}
 	return false
 }
 
-// vpsMainSelector finds the main selector: the first select group whose own
-// first choice is a proxy. One that starts with DIRECT or REJECT (a
-// "domestic" or "ads" group) would otherwise send that traffic out. It
-// returns -1 when there is none.
-func vpsMainSelector(groups []map[string]any) (int, []any) {
+// vpsMainSelector finds the main selector. It is where the final MATCH rule
+// leads, through select groups that start with another select group
+// ("Final" -> "Proxy"); without one, the first select group whose own first
+// choice is a proxy. A select group that starts with DIRECT or REJECT (a
+// "domestic" or "ads" group) would otherwise send that traffic out, and one
+// ahead of the main group may serve only some rules (#288). It returns -1
+// when there is none.
+func vpsMainSelector(groups []map[string]any, rules []string) (int, []any) {
+	selects := map[string]int{}
 	for i, g := range groups {
 		if strings.ToLower(fmt.Sprint(g["type"])) != "select" {
 			continue
 		}
-		var members []any
-		switch values := g["proxies"].(type) {
-		case nil:
-		case []any:
-			members = values
-		case []string:
-			for _, name := range values {
-				members = append(members, name)
+		if name, ok := g["name"].(string); ok {
+			if _, seen := selects[name]; !seen {
+				selects[name] = i
 			}
-		default:
+		}
+	}
+	main := -1
+	if target := vpsMatchTarget(rules); target != "" {
+		seen := map[int]bool{}
+		for i, ok := selects[target]; ok && !seen[i]; i, ok = selects[target] {
+			seen[i] = true
+			members, valid := vpsSelectMembers(groups[i])
+			if !valid || len(members) == 0 || vpsBuiltinOutbound(fmt.Sprint(members[0])) {
+				break
+			}
+			main = i
+			target = fmt.Sprint(members[0])
+		}
+	}
+	if main >= 0 {
+		members, _ := vpsSelectMembers(groups[main])
+		return main, members
+	}
+	for i, g := range groups {
+		if strings.ToLower(fmt.Sprint(g["type"])) != "select" {
+			continue
+		}
+		members, valid := vpsSelectMembers(g)
+		if !valid {
 			continue
 		}
 		if len(members) > 0 && vpsBuiltinOutbound(fmt.Sprint(members[0])) {
@@ -981,4 +1004,33 @@ func vpsMainSelector(groups []map[string]any) (int, []any) {
 		return i, members
 	}
 	return -1, nil
+}
+
+func vpsSelectMembers(g map[string]any) ([]any, bool) {
+	switch values := g["proxies"].(type) {
+	case nil:
+		return nil, true
+	case []any:
+		return values, true
+	case []string:
+		members := make([]any, 0, len(values))
+		for _, name := range values {
+			members = append(members, name)
+		}
+		return members, true
+	}
+	return nil, false
+}
+
+// vpsMatchTarget is the target of the last top-level MATCH rule, or "".
+func vpsMatchTarget(rules []string) string {
+	for i := len(rules) - 1; i >= 0; i-- {
+		kind, rest, ok := strings.Cut(rules[i], ",")
+		if !ok || !strings.EqualFold(strings.TrimSpace(kind), "MATCH") {
+			continue
+		}
+		target, _, _ := strings.Cut(rest, ",")
+		return strings.TrimSpace(target)
+	}
+	return ""
 }

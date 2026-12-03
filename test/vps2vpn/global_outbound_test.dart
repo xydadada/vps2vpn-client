@@ -86,6 +86,18 @@ void main() {
     expect(mainGroup([custom, _other], mode: Mode.global), custom);
   });
 
+  test('the selector the Core gave the smart line is the main one', () {
+    final main = _other.copyWith(
+      name: 'Proxy',
+      all: const [
+        Proxy(name: vpsSmartGroupName, type: 'URLTest'),
+        Proxy(name: 'ExampleProxy', type: 'ss'),
+      ],
+    );
+    expect(mainGroup([_other, main]), main);
+    expect(mainGroup([_other]), _other);
+  });
+
   test('reported nested selections resolve without saved-pick assumptions', () {
     final global = _global.copyWith(now: 'ThirdParty');
     final direct = _other.copyWith(now: 'DIRECT');
