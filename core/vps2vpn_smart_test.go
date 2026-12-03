@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/config"
 )
 
@@ -73,6 +74,9 @@ func TestVps2vpnEnhanceAddsSmartAndAI(t *testing.T) {
 	}
 	if raw.Rule[0] != "DOMAIN-SUFFIX,anthropic.com,"+vpsAIGroup || raw.Rule[len(raw.Rule)-1] != "MATCH,Proxy" {
 		t.Fatalf("rules %v", raw.Rule)
+	}
+	if g := vpsGroup(raw, vpsAIGroup); g["url"] != vpsAIProbeURL || g["expected-status"] != vpsAIProbeStatus {
+		t.Fatalf("ai check %v %v", g["url"], g["expected-status"])
 	}
 	if fp := raw.Proxy[0]["client-fingerprint"]; fp != "chrome" {
 		t.Fatalf("fingerprint %v", fp)
@@ -759,5 +763,19 @@ func TestVps2vpnSmartReadsOurPanelsSubscription(t *testing.T) {
 	}
 	if _, err := vpsParse(t, raw); err != nil {
 		t.Fatalf("parse: %v", err)
+	}
+}
+
+// The AI group's check passes a line only if Anthropic does not refuse its
+// exit: 401 (no key, region offered) and outages pass, 403 (refused) fails.
+func TestVpsAIProbeStatusTellsRefusalApart(t *testing.T) {
+	status, err := utils.NewUnsignedRanges[uint16](vpsAIProbeStatus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for code, want := range map[uint16]bool{200: true, 401: true, 404: true, 429: true, 503: true, 403: false} {
+		if got := status.Check(code); got != want {
+			t.Errorf("status %d passes = %v, want %v", code, got, want)
+		}
 	}
 }

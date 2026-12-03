@@ -23,7 +23,13 @@ const (
 	vpsDownGroup  = "⚡ 维护中线路"
 	vpsAIGroup    = "🤖 AI 专线"
 	vpsProbeURL   = "https://www.gstatic.com/generate_204"
-	vpsAIProbeURL = vpsProbeURL + "#vps2vpn-ai"
+	// The AI group's check asks Anthropic's API itself. Without a key it
+	// answers 401 where Claude is offered and 403 where it is refused, so a
+	// line whose exit the AI sites turn away is found by asking, not guessed
+	// from its name. Any other answer, an outage's 5xx included, counts as
+	// reachable: only a refusal or no answer moves the group on.
+	vpsAIProbeURL    = "https://api.anthropic.com/v1/models"
+	vpsAIProbeStatus = "200-402/404-599"
 )
 
 // Set from CoreOptions.SmartLines before each config load.
@@ -719,6 +725,7 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 		"type":               "fallback",
 		"proxies":            aiNames,
 		"url":                vpsAIProbeURL,
+		"expected-status":    vpsAIProbeStatus,
 		"interval":           120,
 		"timeout":            4000,
 		"max-failed-times":   3,
@@ -749,6 +756,8 @@ func vpsMainlandLine(name string) bool {
 }
 
 // Regions the AI sites refuse; claude_check.dart's _unsupported lists them by code.
+// Only the starting order: the group's check (vpsAIProbeURL) finds the lines
+// actually refused, whatever they are called.
 func vpsAIRefusedLine(name string) bool {
 	for _, word := range []string{"🇭🇰", "🇲🇴", "🇷🇺", "香港", "澳门", "澳門", "俄罗斯", "俄羅斯", "莫斯科",
 		"沪港", "深港", "广港", "京港", "杭港", "莞港"} {
