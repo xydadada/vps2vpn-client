@@ -86,6 +86,10 @@ func handleTestDelay(params *TestDelayParams) *Delay {
 		reportMissingDelayTestProxy(params.ProxyName)
 		return result
 	}
+	if value, ok := recentDelay(proxy, url, params.MaxAge); ok {
+		result.Value = value
+		return result
+	}
 
 	timeout, configured := configuredTestTimeout(proxy.Name(), url)
 	if !configured {
@@ -104,6 +108,29 @@ func handleTestDelay(params *TestDelayParams) *Delay {
 	}
 	result.Value = delayValue(delay, ctx.Err() != nil)
 	return result
+}
+
+// recentDelay is the newest check of proxy against url, when it is younger
+// than maxAgeMillis. Group health checks and earlier manual tests both leave
+// such a record, so a caller that only needs a fresh-enough answer does not
+// open another connection through the user's line.
+func recentDelay(proxy constant.Proxy, url string, maxAgeMillis int64) (int32, bool) {
+	if maxAgeMillis <= 0 {
+		return 0, false
+	}
+	history := proxy.ExtraDelayHistories()[url].History
+	if len(history) == 0 {
+		return 0, false
+	}
+	last := history[len(history)-1]
+	age := time.Since(last.Time)
+	if age < 0 || age > time.Duration(maxAgeMillis)*time.Millisecond {
+		return 0, false
+	}
+	if last.Delay > 0 {
+		return int32(last.Delay), true
+	}
+	return delayFailed, true
 }
 
 type testTimeoutProvider interface {
