@@ -448,3 +448,48 @@ func TestLineWatchClosesCurrentGraphBeforeNewConnectionsJoin(t *testing.T) {
 		t.Fatalf("old closed = %v, new closed = %v; want only the failed stream closed", old.closed, fresh.closed)
 	}
 }
+
+func TestLineWatchClosesALineLeftWorkingOnceItGoesDown(t *testing.T) {
+	watch, clock := newTestLineWatch()
+	group := new(int)
+	watch.observe([]lineGroup{smartGroupAt(group, "hy2")})
+	// Moved on while hy2 still worked: its connections stay.
+	if moves := watch.observe([]lineGroup{smartGroupAt(group, "reality")}); len(moves) != 0 {
+		t.Fatalf("a working line's connections were closed: %v", moves)
+	}
+	clock.advance(lineWatchInterval)
+	watch.observe([]lineGroup{smartGroupAt(group, "reality")})
+	clock.advance(lineWatchInterval)
+	moves := watch.observe([]lineGroup{smartGroupAt(group, "reality", "hy2")})
+	if len(moves) != 1 || moves[0].from != "hy2" || moves[0].to != "reality" {
+		t.Fatalf("hy2 went down after the group left it: %v, want one move off hy2", moves)
+	}
+	clock.advance(lineWatchInterval)
+	if moves := watch.observe([]lineGroup{smartGroupAt(group, "reality", "hy2")}); len(moves) != 0 {
+		t.Fatalf("closed twice: %v", moves)
+	}
+}
+
+func TestLineWatchStopsWatchingALeftLineAfterAWhile(t *testing.T) {
+	watch, clock := newTestLineWatch()
+	group := new(int)
+	watch.observe([]lineGroup{smartGroupAt(group, "hy2")})
+	watch.observe([]lineGroup{smartGroupAt(group, "reality")})
+	clock.advance(lineWatchLeft)
+	if moves := watch.observe([]lineGroup{smartGroupAt(group, "reality", "hy2")}); len(moves) != 0 {
+		t.Fatalf("a line left long ago is still watched: %v", moves)
+	}
+	if len(watch.left[vpsSmartGroup]) != 0 {
+		t.Fatalf("left lines kept: %v", watch.left)
+	}
+}
+
+func TestLineWatchForgetsLeftLinesOnReload(t *testing.T) {
+	watch, _ := newTestLineWatch()
+	group := new(int)
+	watch.observe([]lineGroup{smartGroupAt(group, "hy2")})
+	watch.observe([]lineGroup{smartGroupAt(group, "reality")})
+	if moves := watch.observe([]lineGroup{smartGroupAt(new(int), "reality", "hy2")}); len(moves) != 0 {
+		t.Fatalf("a rebuilt group inherited the old one's left lines: %v", moves)
+	}
+}

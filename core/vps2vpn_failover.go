@@ -28,6 +28,9 @@ const (
 	// A line that keeps dropping out and coming back has its connections
 	// closed once per cooldown rather than on every flap.
 	lineWatchCooldown = 30 * time.Second
+	// A line the group left while it still worked keeps being watched this
+	// long: its connections stay, and are closed if it goes down later (#295).
+	lineWatchLeft = 10 * time.Minute
 )
 
 // Every fallback and url-test group is watched, not only the two the app adds
@@ -68,6 +71,9 @@ type lineWatch struct {
 	// since it was last closed would otherwise stay on it once the group has
 	// moved on; they are closed when the cooldown ends if it is still down.
 	deferred map[[2]string]bool
+	// Lines each group left while they still worked, and when; only for the
+	// group instance that left them.
+	left map[string]map[string]time.Time
 }
 
 func newLineWatch(cooldown time.Duration, clock func() time.Time) *lineWatch {
@@ -77,6 +83,7 @@ func newLineWatch(cooldown time.Duration, clock func() time.Time) *lineWatch {
 		seen:     map[string]lineSeen{},
 		closed:   map[[2]string]time.Time{},
 		deferred: map[[2]string]bool{},
+		left:     map[string]map[string]time.Time{},
 	}
 }
 
@@ -109,20 +116,42 @@ func (w *lineWatch) observe(groups []lineGroup) []lineMove {
 			// cooldown must not suppress a new failover after config reload.
 			clearCooldown(group.name)
 		}
-		if !known || last.id != group.id || last.now == "" || last.now == group.now {
+		if !known || last.id != group.id {
+			delete(w.left, group.name)
 			continue
 		}
-		if group.alive != nil && group.alive(last.now) {
-			continue
+		var downs []string
+		for line, since := range w.left[group.name] {
+			switch {
+			case line == group.now || at.Sub(since) >= lineWatchLeft:
+				delete(w.left[group.name], line)
+			case group.alive != nil && !group.alive(line):
+				delete(w.left[group.name], line)
+				downs = append(downs, line)
+			}
 		}
-		key := [2]string{group.name, last.now}
-		if closedAt, ok := w.closed[key]; ok && at.Sub(closedAt) < w.cooldown {
-			w.deferred[key] = true
-			continue
+		if last.now != "" && last.now != group.now {
+			if group.alive != nil && group.alive(last.now) {
+				if w.left[group.name] == nil {
+					w.left[group.name] = map[string]time.Time{}
+				}
+				w.left[group.name][last.now] = at
+			} else {
+				delete(w.left[group.name], last.now)
+				downs = append(downs, last.now)
+			}
 		}
-		w.closed[key] = at
-		delete(w.deferred, key)
-		moves = append(moves, lineMove{group: group.name, from: last.now, to: group.now})
+		sort.Strings(downs)
+		for _, line := range downs {
+			key := [2]string{group.name, line}
+			if closedAt, ok := w.closed[key]; ok && at.Sub(closedAt) < w.cooldown {
+				w.deferred[key] = true
+				continue
+			}
+			w.closed[key] = at
+			delete(w.deferred, key)
+			moves = append(moves, lineMove{group: group.name, from: line, to: group.now})
+		}
 	}
 	for _, group := range groups {
 		for key := range w.deferred {
@@ -144,6 +173,7 @@ func (w *lineWatch) observe(groups []lineGroup) []lineMove {
 	for name := range w.seen {
 		if !present[name] {
 			delete(w.seen, name)
+			delete(w.left, name)
 			// Stop/disable/restart is also a fresh group lifetime.
 			clearCooldown(name)
 		}

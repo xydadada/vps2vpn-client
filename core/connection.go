@@ -95,7 +95,8 @@ type providerGroup interface {
 }
 
 func checkSmartGroups() {
-	proxies := tunnel.Proxies()
+	// AllProxies reads under the config lock; Proxies() raced a reload (#309).
+	proxies := tunnel.AllProxies()
 	for _, name := range []string{vpsSmartGroup, vpsAIGroup} {
 		proxy, ok := proxies[name]
 		if !ok {
