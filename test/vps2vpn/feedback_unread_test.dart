@@ -156,4 +156,80 @@ void main() {
     await observe(b);
     expect(shown, 2);
   });
+
+  group('replies named by the panel (#313)', () {
+    late Map<String, String> saved;
+    late int shown;
+    late VpsFeedbackUnread tracker;
+    var showWorks = true;
+
+    Future<void> observe(int count, List<String>? replies) => tracker.observe(
+      key: a,
+      unread: count,
+      replies: replies,
+      isCurrent: () => true,
+      show: () {
+        if (!showWorks) return false;
+        shown++;
+        return true;
+      },
+    );
+
+    setUp(() {
+      saved = {};
+      shown = 0;
+      showWorks = true;
+      tracker = VpsFeedbackUnread(
+        load: (key) async => saved[key],
+        save: (key, value) async => saved[key] = value,
+      );
+    });
+
+    test('one reply read and another written is told at the same count', () async {
+      await observe(1, ['1:100']);
+      expect(shown, 1);
+      await observe(1, ['2:200']);
+      expect(shown, 2);
+      await observe(1, ['2:200']);
+      expect(shown, 2);
+    });
+
+    test('a new reply is told even when the count falls', () async {
+      await observe(3, ['3:300', '2:200', '1:100']);
+      await observe(2, ['4:400', '3:300']);
+      expect(shown, 2);
+      await observe(1, ['4:400']);
+      expect(shown, 2);
+    });
+
+    test('a newer answer to the same feedback is news', () async {
+      await observe(1, ['1:100']);
+      await observe(1, ['1:101']);
+      expect(shown, 2);
+    });
+
+    test('an upgrade from a stored count does not repeat the old banner', () async {
+      saved[a] = '1';
+      await observe(1, ['1:100']);
+      expect(shown, 0);
+      expect(saved[a], '1|1:100');
+      await observe(1, ['2:200']);
+      expect(shown, 1);
+    });
+
+    test('a failed banner is retried and the receipt survives a restart', () async {
+      showWorks = false;
+      await observe(1, ['1:100']);
+      expect(saved, isEmpty);
+      showWorks = true;
+      await observe(1, ['1:100']);
+      expect(shown, 1);
+      tracker = VpsFeedbackUnread(
+        load: (key) async => saved[key],
+        save: (key, value) async => saved[key] = value,
+      );
+      await observe(1, ['1:100']);
+      expect(shown, 1);
+    });
+  });
 }
