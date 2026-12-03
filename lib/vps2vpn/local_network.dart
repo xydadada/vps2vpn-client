@@ -137,9 +137,15 @@ final vpsLocalNetProvider = FutureProvider.autoDispose<VpsLocalNet>((
     cancellation: cancellation,
   );
   if (!ref.mounted) return VpsLocalNet.unknown;
-  if (verdict == VpsLocalNet.offline || verdict == VpsLocalNet.portal) {
-    final again = Timer(const Duration(seconds: 15), ref.invalidateSelf);
-    ref.onDispose(again.cancel);
-  }
+  // Watched only while the line is down: offline and portal look again
+  // soon; online and unknown too, more slowly, as the network may change
+  // under a line that stays down (#315).
+  final again = Timer(
+    verdict == VpsLocalNet.offline || verdict == VpsLocalNet.portal
+        ? const Duration(seconds: 15)
+        : const Duration(minutes: 1),
+    ref.invalidateSelf,
+  );
+  ref.onDispose(again.cancel);
   return verdict;
 });
