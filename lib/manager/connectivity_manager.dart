@@ -40,6 +40,7 @@ class _ConnectivityManagerState extends ConsumerState<ConnectivityManager> {
   bool _onWifi = false;
   // One platform read at a time: a wedged one (wifid, nmcli, WLAN API) is
   // waited on, not joined by a new blocking worker per network event (#317).
+  // A newer event reads again once the one in flight ends.
   Future<String?>? _reading;
   static const _ssidDeadline = Duration(seconds: 8);
 
@@ -88,9 +89,24 @@ class _ConnectivityManagerState extends ConsumerState<ConnectivityManager> {
       return;
     }
     try {
-      final ssid = await (_reading ??= _readSsid().whenComplete(
-        () => _reading = null,
-      )).timeout(_ssidDeadline);
+      final pending = _reading;
+      if (pending != null) {
+        try {
+          await pending.timeout(_ssidDeadline);
+        } catch (_) {}
+        if (requestId != _ssidRequestId) return;
+        if (identical(_reading, pending)) {
+          throw TimeoutException('Wi-Fi name read still running');
+        }
+      }
+      final read = _readSsid();
+      _reading = read;
+      unawaited(
+        read.then<void>((_) {}, onError: (Object _) {}).whenComplete(() {
+          if (identical(_reading, read)) _reading = null;
+        }),
+      );
+      final ssid = await read.timeout(_ssidDeadline);
       if (_publishSsid(requestId, ssid)) {
         commonPrint.log(
           ssid == null ? 'Wi-Fi name unavailable' : 'Wi-Fi name available',

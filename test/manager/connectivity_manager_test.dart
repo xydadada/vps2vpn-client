@@ -313,19 +313,16 @@ void main() {
     await tester.pump();
     connectivity.add(_wifi);
     await tester.pump();
+    expect(index, 1, reason: 'one platform read at a time (#317)');
+
+    gates[0].complete('Home');
+    await tester.pumpAndSettle();
+    expect(currentSsid(), isNull, reason: 'the first read is stale');
+    expect(index, 2, reason: 'the newer event reads again');
 
     gates[1].complete('Office');
     await tester.pumpAndSettle();
     expect(currentSsid(), 'Office');
-
-    gates[0].complete('Home');
-    await tester.pumpAndSettle();
-
-    expect(
-      currentSsid(),
-      'Office',
-      reason: 'the first read resolved last but is stale',
-    );
   });
 
   testWidgets('a slow read cannot resurrect the SSID after Wi-Fi drops', (
