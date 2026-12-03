@@ -433,6 +433,11 @@ func TestVpsLineRate(t *testing.T) {
 		"US · 3x · Hysteria2":       3,
 		"SG-REALITY":                1,
 		"新加坡2":                      1,
+		"[2x] 香港 01":                2,
+		"🇯🇵【倍率:3】东京 IPLC":           3,
+		"倍率2 日本":                    2,
+		"US 01 (IPv6)":              1,
+		"JP 02 [IEPL]":              1,
 	} {
 		if got := vpsLineRate(name); got != want {
 			t.Errorf("vpsLineRate(%q) = %v, want %v", name, got, want)
@@ -610,5 +615,31 @@ func TestVpsAIRefusedLine(t *testing.T) {
 		if got := vpsAIRefusedLine(name); got != want {
 			t.Errorf("vpsAIRefusedLine(%q) = %v, want %v", name, got, want)
 		}
+	}
+}
+
+func TestVpsInfoLine(t *testing.T) {
+	for name, want := range map[string]bool{
+		"剩余流量：10 GB": true, "套餐到期：2026-12-31": true, "官网：example.com": true, "TG 频道": true,
+		"Next Reset: 12 days": true, "Traffic: 10 GB": true,
+		"香港 01": false, "US 大带宽": false, "HK 大流量": false, "US Reserved": false, "Montgomery": false,
+	} {
+		if got := vpsInfoLine(name); got != want {
+			t.Errorf("vpsInfoLine(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestVps2vpnEnhanceStillAddsAIOverStreamingSets(t *testing.T) {
+	vpsOn(t)
+	raw := vpsTestRaw("GEOSITE,youtube,Proxy", "RULE-SET,netflix,Proxy", "MATCH,Proxy")
+	vps2vpnEnhance(raw, 0)
+	if vpsGroup(raw, vpsAIGroup) == nil {
+		t.Fatal("no AI group behind streaming-only rule sets")
+	}
+	raw = vpsTestRaw("GEOSITE,google,Proxy", "MATCH,Proxy")
+	vps2vpnEnhance(raw, 0)
+	if vpsGroup(raw, vpsAIGroup) != nil {
+		t.Fatal("AI group added over GEOSITE,google, which holds Gemini")
 	}
 }
