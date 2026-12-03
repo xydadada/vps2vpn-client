@@ -468,9 +468,9 @@ class SetupAction extends _$SetupAction {
         .read(patchClashConfigProvider.notifier)
         .update((state) => state.copyWith(mode: mode));
     if (mode == Mode.global) {
-      ref
-          .read(proxiesActionProvider.notifier)
-          .updateCurrentGroupName(GroupName.GLOBAL.name);
+      ref.read(proxiesActionProvider.notifier)
+        ..updateCurrentGroupName(GroupName.GLOBAL.name)
+        ..ensureGlobalOutbound();
     }
   }
 

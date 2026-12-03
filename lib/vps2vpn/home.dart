@@ -163,6 +163,12 @@ final _rateTail = RegExp(
   caseSensitive: false,
 );
 
+final _rateAnywhere = RegExp(
+  r'\s*(?:[\[(（【]\s*(?:[x×]\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:[x×]|倍率?)'
+  r'|倍率\s*[:：]?\s*(\d+(?:\.\d+)?))\s*[\])）】]|倍率\s*[:：]?\s*(\d+(?:\.\d+)?))\s*',
+  caseSensitive: false,
+);
+
 // Our panel puts the protocol after the rate: "Tokyo ×2 Hysteria2".
 final _protocolTail = RegExp(
   r'\s+(?:hysteria2?|hy2|reality|vless|tuic|trojan|vmess|ss|anytls|wireguard|wg)$',
@@ -180,6 +186,16 @@ final _protocolTail = RegExp(
     if (parsed != null && parsed.isFinite) {
       rate = parsed;
       name = head.substring(0, m.start) + (tail?[0] ?? '');
+    }
+  }
+  if (rate == null) {
+    final m = _rateAnywhere.firstMatch(name);
+    final parsed = m == null
+        ? null
+        : double.tryParse(m[1] ?? m[2] ?? m[3] ?? m[4]!);
+    if (m != null && parsed != null && parsed.isFinite) {
+      rate = parsed;
+      name = '${name.substring(0, m.start)} ${name.substring(m.end)}';
     }
   }
   name = name.replaceAll(_flagPair, '').trim();

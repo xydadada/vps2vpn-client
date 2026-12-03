@@ -433,6 +433,11 @@ func TestVpsLineRate(t *testing.T) {
 		"US · 3x · Hysteria2":       3,
 		"SG-REALITY":                1,
 		"新加坡2":                      1,
+		"[2x] 香港 01":                2,
+		"🇯🇵【倍率:3】东京 IPLC":           3,
+		"倍率2 日本":                    2,
+		"US 01 (IPv6)":              1,
+		"JP 02 [IEPL]":              1,
 	} {
 		if got := vpsLineRate(name); got != want {
 			t.Errorf("vpsLineRate(%q) = %v, want %v", name, got, want)
@@ -558,5 +563,83 @@ func TestVps2vpnSmartPutsLinesUnderMaintenanceLast(t *testing.T) {
 	vps2vpnEnhance(raw, 0)
 	if got := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string); !slices.Equal(got, []string{vpsCheapGroup, "TW · 5.0x"}) {
 		t.Fatalf("no status: smart members = %v", got)
+	}
+}
+
+func TestVps2vpnAILineTriesRefusedRegionsLast(t *testing.T) {
+	vpsOn(t)
+	raw := config.DefaultRawConfig()
+	raw.Proxy = []map[string]any{
+		{"name": "🇭🇰 HK01 · 1x", "type": "hysteria2", "server": "192.0.2.1", "port": 443, "password": "p"},
+		{"name": "🇯🇵 日本 01", "type": "hysteria2", "server": "192.0.2.2", "port": 443, "password": "p"},
+		{"name": "🇺🇸 美国 01", "type": "hysteria2", "server": "192.0.2.3", "port": 443, "password": "p"},
+	}
+	raw.ProxyGroup = []map[string]any{
+		{"name": "Proxy", "type": "select", "proxies": []any{"🇭🇰 HK01 · 1x", "🇯🇵 日本 01", "🇺🇸 美国 01"}},
+	}
+	raw.Rule = []string{"MATCH,Proxy"}
+	vps2vpnEnhance(raw, 0)
+	ai := vpsGroup(raw, vpsAIGroup)["proxies"].([]string)
+	if !slices.Equal(ai, []string{"🇯🇵 日本 01", "🇺🇸 美国 01", "🇭🇰 HK01 · 1x"}) {
+		t.Fatalf("ai order %v", ai)
+	}
+	if smart := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string); len(smart) != 3 {
+		t.Fatalf("smart members %v", smart)
+	}
+}
+
+func TestVps2vpnSmartLeavesOutMainlandLines(t *testing.T) {
+	vpsOn(t)
+	raw := config.DefaultRawConfig()
+	raw.Proxy = []map[string]any{
+		{"name": "🇨🇳 回国 上海", "type": "hysteria2", "server": "192.0.2.1", "port": 443, "password": "p"},
+		{"name": "🇸🇬 新加坡 01", "type": "hysteria2", "server": "192.0.2.2", "port": 443, "password": "p"},
+		{"name": "🇨🇳 台湾 01", "type": "hysteria2", "server": "192.0.2.3", "port": 443, "password": "p"},
+	}
+	raw.ProxyGroup = []map[string]any{
+		{"name": "Proxy", "type": "select", "proxies": []any{"🇸🇬 新加坡 01", "🇨🇳 回国 上海", "🇨🇳 台湾 01"}},
+	}
+	vps2vpnEnhance(raw, -1)
+	smart := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string)
+	if !slices.Equal(smart, []string{"🇸🇬 新加坡 01", "🇨🇳 台湾 01"}) {
+		t.Fatalf("smart members %v", smart)
+	}
+}
+
+func TestVpsAIRefusedLine(t *testing.T) {
+	for name, want := range map[string]bool{
+		"🇭🇰 香港 01": true, "HK01": true, "hk-iplc-2": true, "Hong Kong 3": true, "深港 IPLC": true,
+		"RU Moscow": true, "澳门 01": true,
+		"HKBN 家宽": false, "Thunder US": false, "🇹🇼 台湾": false, "日本 东京": false, "Peru 01": false,
+	} {
+		if got := vpsAIRefusedLine(name); got != want {
+			t.Errorf("vpsAIRefusedLine(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestVpsInfoLine(t *testing.T) {
+	for name, want := range map[string]bool{
+		"剩余流量：10 GB": true, "套餐到期：2026-12-31": true, "官网：example.com": true, "TG 频道": true,
+		"Next Reset: 12 days": true, "Traffic: 10 GB": true,
+		"香港 01": false, "US 大带宽": false, "HK 大流量": false, "US Reserved": false, "Montgomery": false,
+	} {
+		if got := vpsInfoLine(name); got != want {
+			t.Errorf("vpsInfoLine(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestVps2vpnEnhanceStillAddsAIOverStreamingSets(t *testing.T) {
+	vpsOn(t)
+	raw := vpsTestRaw("GEOSITE,youtube,Proxy", "RULE-SET,netflix,Proxy", "MATCH,Proxy")
+	vps2vpnEnhance(raw, 0)
+	if vpsGroup(raw, vpsAIGroup) == nil {
+		t.Fatal("no AI group behind streaming-only rule sets")
+	}
+	raw = vpsTestRaw("GEOSITE,google,Proxy", "MATCH,Proxy")
+	vps2vpnEnhance(raw, 0)
+	if vpsGroup(raw, vpsAIGroup) != nil {
+		t.Fatal("AI group added over GEOSITE,google, which holds Gemini")
 	}
 }
