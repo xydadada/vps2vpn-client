@@ -244,7 +244,7 @@ void main() {
         vehicleType: 'HTTP',
         updateAt: DateTime.now(),
       );
-      expect(provider.updatingKey, 'provider_MyProvider');
+      expect(provider.updatingKey, 'provider_Proxy_MyProvider');
     });
   });
 

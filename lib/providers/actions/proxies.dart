@@ -312,11 +312,11 @@ class ProxiesAction extends _$ProxiesAction {
     if (!ref.mounted) return false;
     final current = ref
         .read(providersProvider)
-        .where((item) => item.name == provider.name)
+        .where(
+          (item) => item.name == provider.name && item.type == scope.type,
+        )
         .firstOrNull;
-    return current != null &&
-        scope == _providerScope(current) &&
-        current.type == scope.type;
+    return current != null && scope == _providerScope(current);
   }
 
   /// False when nothing was written: the sync was refused, or the profile,
@@ -341,8 +341,11 @@ class ProxiesAction extends _$ProxiesAction {
         return false;
       }
       if (!_stillScoped(provider, scope)) return false;
-      await _core.updateExternalProvider(provider.name);
-      final updated = await _core.getExternalProvider(provider.name);
+      await _core.updateExternalProvider(provider.name, type: provider.type);
+      final updated = await _core.getExternalProvider(
+        provider.name,
+        type: provider.type,
+      );
       if (!_stillScoped(provider, scope)) return false;
       ref.read(providersProvider.notifier).setProvider(updated);
       return true;
@@ -372,9 +375,13 @@ class ProxiesAction extends _$ProxiesAction {
       if (!_stillScoped(provider, scope)) return false;
       await _core.sideLoadExternalProvider(
         providerName: provider.name,
+        type: provider.type,
         data: data,
       );
-      final updated = await _core.getExternalProvider(provider.name);
+      final updated = await _core.getExternalProvider(
+        provider.name,
+        type: provider.type,
+      );
       if (!_stillScoped(provider, scope)) return false;
       ref.read(providersProvider.notifier).setProvider(updated);
       return true;

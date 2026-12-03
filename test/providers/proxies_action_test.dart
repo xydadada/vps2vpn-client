@@ -1110,10 +1110,10 @@ void main() {
         final refreshed = _provider('geo', count: 5);
         final release = Completer<void>();
         when(
-          () => core.updateExternalProvider('geo'),
+          () => core.updateExternalProvider('geo', type: any(named: 'type')),
         ).thenAnswer((_) => release.future);
         when(
-          () => core.getExternalProvider('geo'),
+          () => core.getExternalProvider('geo', type: any(named: 'type')),
         ).thenAnswer((_) async => refreshed);
         final container = buildContainer();
         container.read(providersProvider.notifier).value = [_provider('geo')];
@@ -1122,13 +1122,13 @@ void main() {
           container,
         ).updateProvider(_provider('geo'), showLoading: true);
 
-        expect(container.read(isUpdatingProvider('provider_geo')), isTrue);
+        expect(container.read(isUpdatingProvider('provider_Proxy_geo')), isTrue);
 
         release.complete();
         await update;
 
         expect(container.read(providersProvider), [refreshed]);
-        expect(container.read(isUpdatingProvider('provider_geo')), isFalse);
+        expect(container.read(isUpdatingProvider('provider_Proxy_geo')), isFalse);
       },
     );
 
@@ -1138,10 +1138,10 @@ void main() {
       final refreshed = _provider('geo', count: 8);
       final release = Completer<void>();
       when(
-        () => core.updateExternalProvider('geo'),
+        () => core.updateExternalProvider('geo', type: any(named: 'type')),
       ).thenAnswer((_) => release.future);
       when(
-        () => core.getExternalProvider('geo'),
+        () => core.getExternalProvider('geo', type: any(named: 'type')),
       ).thenAnswer((_) async => refreshed);
       final container = buildContainer();
       container.read(updatingActionProvider.notifier);
@@ -1153,7 +1153,7 @@ void main() {
 
       await tester.pump(updatingStaleTimeout + updatingSweepInterval);
 
-      expect(container.read(isUpdatingProvider('provider_geo')), isFalse);
+      expect(container.read(isUpdatingProvider('provider_Proxy_geo')), isFalse);
 
       release.complete();
 
@@ -1168,10 +1168,10 @@ void main() {
     ) async {
       final release = Completer<void>();
       when(
-        () => core.updateExternalProvider('geo'),
+        () => core.updateExternalProvider('geo', type: any(named: 'type')),
       ).thenAnswer((_) => release.future);
       when(
-        () => core.getExternalProvider('geo'),
+        () => core.getExternalProvider('geo', type: any(named: 'type')),
       ).thenAnswer((_) async => _provider('geo'));
       final container = buildContainer();
       container.read(coreStatusProvider.notifier).value = CoreStatus.connected;
@@ -1180,13 +1180,13 @@ void main() {
         container,
       ).updateProvider(_provider('geo'), showLoading: true);
 
-      expect(container.read(isUpdatingProvider('provider_geo')), isTrue);
+      expect(container.read(isUpdatingProvider('provider_Proxy_geo')), isTrue);
 
       container.read(coreStatusProvider.notifier).value =
           CoreStatus.disconnected;
       await tester.pump();
 
-      expect(container.read(isUpdatingProvider('provider_geo')), isFalse);
+      expect(container.read(isUpdatingProvider('provider_Proxy_geo')), isFalse);
 
       release.complete();
       await update;
@@ -1194,7 +1194,7 @@ void main() {
     });
 
     test('surfaces the core error without storing a provider', () async {
-      when(() => core.updateExternalProvider('geo')).thenThrow(
+      when(() => core.updateExternalProvider('geo', type: any(named: 'type'))).thenThrow(
         const CoreMethodException(code: 'core_error', message: 'update failed'),
       );
       final container = buildContainer();
@@ -1206,13 +1206,13 @@ void main() {
       );
 
       expect(container.read(providersProvider), [_provider('geo')]);
-      expect(container.read(isUpdatingProvider('provider_geo')), isFalse);
-      verifyNever(() => core.getExternalProvider(any()));
+      expect(container.read(isUpdatingProvider('provider_Proxy_geo')), isFalse);
+      verifyNever(() => core.getExternalProvider(any(), type: any(named: 'type')));
     });
 
     test('clears the updating flag when core throws', () async {
       when(
-        () => core.updateExternalProvider('geo'),
+        () => core.updateExternalProvider('geo', type: any(named: 'type')),
       ).thenThrow(StateError('boom'));
       final container = buildContainer();
       container.read(providersProvider.notifier).value = [_provider('geo')];
@@ -1222,7 +1222,27 @@ void main() {
         throwsStateError,
       );
 
-      expect(container.read(isUpdatingProvider('provider_geo')), isFalse);
+      expect(container.read(isUpdatingProvider('provider_Proxy_geo')), isFalse);
+    });
+
+    test('a rule provider sharing a proxy provider name stays apart (#314)', () async {
+      final proxy = _provider('same');
+      final rule = _provider('same').copyWith(type: 'Rule');
+      final refreshed = rule.copyWith(count: 9);
+      when(
+        () => core.updateExternalProvider('same', type: 'Rule'),
+      ).thenAnswer((_) async {});
+      when(
+        () => core.getExternalProvider('same', type: 'Rule'),
+      ).thenAnswer((_) async => refreshed);
+      final container = buildContainer();
+      container.read(providersProvider.notifier).value = [proxy, rule];
+
+      expect(await actionOf(container).updateProvider(rule), isTrue);
+
+      expect(container.read(providersProvider), [proxy, refreshed]);
+      expect(proxy.updatingKey, isNot(rule.updatingKey));
+      verifyNever(() => core.updateExternalProvider('same', type: 'Proxy'));
     });
   });
 
@@ -1234,10 +1254,11 @@ void main() {
         () => core.sideLoadExternalProvider(
           providerName: 'rules',
           data: 'payload',
+          type: any(named: 'type'),
         ),
       ).thenAnswer((_) => release.future);
       when(
-        () => core.getExternalProvider('rules'),
+        () => core.getExternalProvider('rules', type: any(named: 'type')),
       ).thenAnswer((_) async => refreshed);
       final container = buildContainer();
       container.read(providersProvider.notifier).value = [_provider('rules')];
@@ -1248,18 +1269,18 @@ void main() {
         showLoading: true,
       );
 
-      expect(container.read(isUpdatingProvider('provider_rules')), isTrue);
+      expect(container.read(isUpdatingProvider('provider_Proxy_rules')), isTrue);
 
       release.complete();
       await sideLoad;
 
       expect(container.read(providersProvider), [refreshed]);
-      expect(container.read(isUpdatingProvider('provider_rules')), isFalse);
+      expect(container.read(isUpdatingProvider('provider_Proxy_rules')), isFalse);
     });
 
     test('surfaces the core error and skips the refresh', () async {
       when(
-        () => core.sideLoadExternalProvider(providerName: 'rules', data: 'bad'),
+        () => core.sideLoadExternalProvider(providerName: 'rules', data: 'bad', type: any(named: 'type')),
       ).thenThrow(
         const CoreMethodException(
           code: 'core_error',
@@ -1273,7 +1294,7 @@ void main() {
         actionOf(container).sideLoadExternalProvider(_provider('rules'), 'bad'),
         throwsA(isA<CoreMethodException>()),
       );
-      verifyNever(() => core.getExternalProvider(any()));
+      verifyNever(() => core.getExternalProvider(any(), type: any(named: 'type')));
     });
   });
 
@@ -1281,10 +1302,10 @@ void main() {
     test('a refresh answered after a profile switch writes nothing', () async {
       final release = Completer<void>();
       when(
-        () => core.updateExternalProvider('geo'),
+        () => core.updateExternalProvider('geo', type: any(named: 'type')),
       ).thenAnswer((_) => release.future);
       when(
-        () => core.getExternalProvider('geo'),
+        () => core.getExternalProvider('geo', type: any(named: 'type')),
       ).thenAnswer((_) async => _provider('geo', count: 9));
       final container = buildContainer();
       container.read(providersProvider.notifier).value = [_provider('geo')];
@@ -1305,10 +1326,11 @@ void main() {
         () => core.sideLoadExternalProvider(
           providerName: 'rules',
           data: 'payload',
+          type: any(named: 'type'),
         ),
       ).thenAnswer((_) => release.future);
       when(
-        () => core.getExternalProvider('rules'),
+        () => core.getExternalProvider('rules', type: any(named: 'type')),
       ).thenAnswer((_) async => _provider('rules', count: 4));
       final container = buildContainer();
       container.read(providersProvider.notifier).value = [_provider('rules')];
@@ -1338,6 +1360,7 @@ void main() {
         () => core.sideLoadExternalProvider(
           providerName: any(named: 'providerName'),
           data: any(named: 'data'),
+          type: any(named: 'type'),
         ),
       );
     });

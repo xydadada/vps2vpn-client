@@ -614,7 +614,7 @@ func TestProxyTableReadsAreSerialisedAgainstAnApply(t *testing.T) {
 				}
 				tunnel.AllProxies()
 				externalProviders()
-				lookupExternalProvider("subscription-0")
+				_, _ = lookupExternalProvider("subscription-0", "")
 			}
 		}()
 	}
@@ -699,7 +699,7 @@ func TestUpdateExternalProviderReportsRequestFailureDetails(t *testing.T) {
 	}
 	withTunnelProviders(t, map[string]cp.ProxyProvider{name: provider}, nil)
 
-	methodError := asMethodError(handleUpdateExternalProvider(NameParams{Name: name}))
+	methodError := asMethodError(handleUpdateExternalProvider(ProviderParams{Name: name}))
 	if methodError.Code != "request_bad_response" {
 		t.Fatalf("methodError = %+v, want request_bad_response", methodError)
 	}
@@ -717,7 +717,7 @@ func TestUpdateExternalProviderCategorizesFailure(t *testing.T) {
 	}
 	withTunnelProviders(t, map[string]cp.ProxyProvider{name: provider}, nil)
 
-	err := handleUpdateExternalProvider(NameParams{Name: name})
+	err := handleUpdateExternalProvider(ProviderParams{Name: name})
 	if err == nil {
 		t.Fatal("the provider error was reported as success")
 	}
@@ -753,7 +753,7 @@ func TestUpdateExternalProviderRunsOneAtATime(t *testing.T) {
 	t.Cleanup(func() { close(provider.release) })
 
 	first := make(chan error, 1)
-	go func() { first <- handleUpdateExternalProvider(NameParams{Name: name}) }()
+	go func() { first <- handleUpdateExternalProvider(ProviderParams{Name: name}) }()
 
 	select {
 	case <-provider.started:
@@ -762,7 +762,7 @@ func TestUpdateExternalProviderRunsOneAtATime(t *testing.T) {
 	}
 
 	second := make(chan error, 1)
-	go func() { second <- handleUpdateExternalProvider(NameParams{Name: name}) }()
+	go func() { second <- handleUpdateExternalProvider(ProviderParams{Name: name}) }()
 
 	select {
 	case err := <-second:
@@ -789,10 +789,10 @@ func TestUpdateExternalProviderRunsOneAtATime(t *testing.T) {
 	if got := provider.calls.Load(); got != 1 {
 		t.Errorf("Update ran %d times, want 1", got)
 	}
-	if !claimUpdate(providerUpdateScope + name) {
+	if !claimUpdate(providerUpdateKey(provider)) {
 		t.Fatal("the in-flight claim was never released, so the provider can never be updated again")
 	}
-	releaseUpdate(providerUpdateScope + name)
+	releaseUpdate(providerUpdateKey(provider))
 }
 
 // cachingProvider counts how often the tunnel walked its proxy list, which is

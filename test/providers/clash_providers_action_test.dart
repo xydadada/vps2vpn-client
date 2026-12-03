@@ -104,7 +104,7 @@ void main() {
     final cacheRoot = Directory(await appPath.providerCacheRootPath);
     if (cacheRoot.existsSync()) cacheRoot.deleteSync(recursive: true);
     final core = _MockCoreHandlerInterface();
-    when(() => core.updateExternalProvider(any())).thenAnswer((
+    when(() => core.updateExternalProvider(any(), type: any(named: 'type'))).thenAnswer((
       invocation,
     ) async {
       reloads.add(invocation.positionalArguments.single as String);

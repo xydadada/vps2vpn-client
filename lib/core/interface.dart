@@ -247,25 +247,30 @@ abstract class CoreHandlerInterface {
     return _query(CoreMethod.providerList, _models(ExternalProvider.fromJson));
   }
 
-  Future<ExternalProvider?> getExternalProvider(String name) {
+  /// [type] is "Proxy" or "Rule": the two kinds may share a name (#314).
+  Future<ExternalProvider?> getExternalProvider(String name, {String? type}) {
     return _find(
       CoreMethod.providerGet,
       _model(ExternalProvider.fromJson),
-      arguments: {'name': name},
+      arguments: {'name': name, 'type': ?type},
     );
   }
 
-  Future<void> updateExternalProvider(String name) {
-    return _command(CoreMethod.providerUpdate, arguments: {'name': name});
+  Future<void> updateExternalProvider(String name, {String? type}) {
+    return _command(
+      CoreMethod.providerUpdate,
+      arguments: {'name': name, 'type': ?type},
+    );
   }
 
   Future<void> sideLoadExternalProvider({
     required String providerName,
+    String? type,
     required String data,
   }) {
     return _command(
       CoreMethod.providerSideLoad,
-      arguments: {'name': providerName, 'data': data},
+      arguments: {'name': providerName, 'type': ?type, 'data': data},
     );
   }
 

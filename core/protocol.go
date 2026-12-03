@@ -235,8 +235,17 @@ type ValidationIssue struct {
 	Message string `json:"message"`
 }
 
+// ProviderParams names an external provider. Proxy and rule providers have
+// separate namespaces, so Type ("Proxy" or "Rule") picks one; an older host
+// sends only the name.
+type ProviderParams struct {
+	Name string `json:"name"`
+	Type string `json:"type,omitempty"`
+}
+
 type SideLoadParams struct {
 	Name string `json:"name"`
+	Type string `json:"type,omitempty"`
 	Data string `json:"data"`
 }
 
