@@ -463,7 +463,7 @@ final vpsFeedbackSyncProvider = Provider.autoDispose<void>((ref) {
 
 void vpsSynchronizeFeedback(Ref ref, {VpsFeedbackUnread? notices}) {
   final profile = ref.watch(currentProfileProvider);
-  final result = ref.watch(vpsMemberProvider);
+  final result = ref.watch(vpsMemberNowProvider);
   if (result.isLoading || result.hasError) return;
   final member = result.value?.member;
   if (profile == null || member == null || !member.feedback) return;
@@ -503,7 +503,7 @@ void vpsSynchronizeFeedback(Ref ref, {VpsFeedbackUnread? notices}) {
               ref.read(currentProfileProvider)?.url == profile.url &&
               !ref.read(vpsMemberProvider).isLoading &&
               !ref.read(vpsMemberProvider).hasError &&
-              identical(ref.read(vpsMemberProvider).value?.member, member),
+              identical(ref.read(vpsMemberNowProvider).value?.member, member),
           show: () {
             final context = globalState.navigatorKey.currentContext;
             if (context == null || !context.mounted) return false;
@@ -634,7 +634,7 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
     if (base == null || _replies != null) return;
     final outbox = ref.read(vpsFeedbackOutboxProvider.notifier);
     final peek =
-        ref.read(vpsMemberProvider).value?.member?.feedbackReceipts == true;
+        ref.read(vpsMemberNowProvider).value?.member?.feedbackReceipts == true;
     unawaited(_offerRefused(outbox, base));
     _replies = () async {
       final items = await outbox.replies(base, peek: peek);
@@ -651,7 +651,7 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
             if (item.answer.isNotEmpty) item,
         ];
         final versions =
-            ref.read(vpsMemberProvider).value?.member?.feedbackSeenVersions ==
+            ref.read(vpsMemberNowProvider).value?.member?.feedbackSeenVersions ==
             true;
         await outbox.seen(
           base,
@@ -1000,7 +1000,7 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
 }
 
 int _unread(WidgetRef ref) => ref.watch(
-  vpsMemberProvider.select((s) => s.value?.member?.feedbackUnread ?? 0),
+  vpsMemberNowProvider.select((s) => s.value?.member?.feedbackUnread ?? 0),
 );
 
 class VpsFeedbackNotice extends ConsumerWidget {

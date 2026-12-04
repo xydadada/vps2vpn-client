@@ -777,7 +777,7 @@ final vpsDeviceSyncProvider = Provider.autoDispose<void>((ref) {
   if (Platform.environment.containsKey('FLUTTER_TEST')) return;
   final on = ref.watch(isStartProvider) && !ref.watch(suspendProvider);
   final feature = ref.watch(
-    vpsMemberProvider.select((s) => s.value?.member?.devices ?? false),
+    vpsMemberNowProvider.select((s) => s.value?.member?.devices ?? false),
   );
   final profile = ref.watch(
     currentProfileProvider.select(
@@ -841,7 +841,7 @@ final vpsDeviceFeatureOffProvider = Provider.autoDispose<void>((ref) {
     ),
   );
   final off = ref.watch(
-    vpsMemberProvider.select(
+    vpsMemberNowProvider.select(
       (s) => !s.isLoading && !s.hasError && s.value?.member?.devices == false,
     ),
   );
@@ -1065,7 +1065,7 @@ class _DeviceRemovedNoticeState extends ConsumerState<_DeviceRemovedNotice> {
   Widget build(BuildContext context) {
     final profile = widget.profile;
     final p = VpsPalette.of(context);
-    final member = ref.watch(vpsMemberProvider);
+    final member = ref.watch(vpsMemberNowProvider);
     final canCheck =
         vpsApiBase(profile.url) != null &&
         !member.isLoading &&
@@ -1161,7 +1161,7 @@ class VpsDevicesRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final feature = ref.watch(
-      vpsMemberProvider.select((s) => s.value?.member?.devices ?? false),
+      vpsMemberNowProvider.select((s) => s.value?.member?.devices ?? false),
     );
     final id = ref.watch(currentProfileProvider.select((p) => p?.id));
     if (!feature || id == null) return const SizedBox.shrink();

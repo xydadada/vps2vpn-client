@@ -499,11 +499,26 @@ class VpsMember {
 enum VpsPanelProblem { unavailable, httpsRequired, unreachable }
 
 class VpsMemberResult {
-  const VpsMemberResult({this.member, this.linkChanged = false, this.problem});
+  const VpsMemberResult({
+    this.member,
+    this.linkChanged = false,
+    this.problem,
+    this.owner,
+  });
 
   final VpsMember? member;
   final bool linkChanged;
   final VpsPanelProblem? problem;
+
+  /// The subscription (id, link) this answer is for; null when unknown.
+  final (int?, String)? owner;
+
+  VpsMemberResult ownedBy((int?, String) owner) => VpsMemberResult(
+    member: member,
+    linkChanged: linkChanged,
+    problem: problem,
+    owner: owner,
+  );
 
   static VpsMemberResult fromResponse(Uri base, int code, String text) {
     Object? json;
@@ -1345,8 +1360,22 @@ final vpsMemberProvider = FutureProvider.autoDispose<VpsMemberResult?>((
   fetchedAt = DateTime.now();
   finished = true;
   schedule();
-  return result;
+  return result.ownedBy((profileId, url));
 });
+
+/// [vpsMemberProvider] for the subscription in use. While it reloads after a
+/// switch it still holds the old subscription's answer (its quota, its block,
+/// its config version); here that reads as not known yet.
+final vpsMemberNowProvider =
+    Provider.autoDispose<AsyncValue<VpsMemberResult?>>((ref) {
+      final state = ref.watch(vpsMemberProvider);
+      final owner = state.value?.owner;
+      if (owner == null) return state;
+      final current = ref.watch(
+        currentProfileProvider.select((p) => (p?.id, p?.url ?? '')),
+      );
+      return owner == current ? state : const AsyncLoading();
+    });
 
 bool _always() => true;
 

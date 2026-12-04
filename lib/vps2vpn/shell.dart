@@ -327,7 +327,7 @@ class _SideStatus extends ConsumerWidget {
         : const Traffic();
     // Same order as the overview: a refused account or a silent line is not
     // "connected", whatever the Core says.
-    final block = vpsAccountBlock(ref.watch(vpsMemberProvider).value);
+    final block = vpsAccountBlock(ref.watch(vpsMemberNowProvider).value);
     final delay = group == null || !on
         ? null
         : ref.watch(
