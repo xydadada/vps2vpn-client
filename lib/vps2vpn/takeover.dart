@@ -421,11 +421,20 @@ Future<List<String>> quitRivals(
   if (_underTest && identical(run, _run)) return rivalNames(rivals);
   bool canKill() => isCurrent == null || isCurrent();
   if (!canKill()) return rivalNames(rivals);
+  // The PIDs come from a scan made before the user decided: one that ended
+  // meanwhile may belong to another program now (#294). Only a PID that
+  // still shows the same image is ended.
+  final live = {
+    for (final rival in await scanRivals(run: run)) rival.pid: rival.image,
+  };
+  if (!canKill()) return rivalNames(rivals);
   // Kill ONLY the specific observed processes: /IM would also terminate
   // newly launched or unrelated processes sharing the same executable name.
-  for (final pid in {for (final rival in rivals) rival.pid}) {
+  for (final (pid, image) in {
+    for (final rival in rivals) (rival.pid, rival.image.toLowerCase()),
+  }) {
     if (!canKill()) break; // disconnect/takeover disable cancels pending kills
-    if (pid <= 0) continue;
+    if (pid <= 0 || live[pid] != image) continue;
     try {
       // /T would also kill descendants that were never in the observed
       // rival list, including unrelated processes launched by the app.
@@ -575,6 +584,27 @@ Set<int> parseVpnRouteIndexes(String routes) {
   return found;
 }
 
+/// The same for IPv6, from `netsh interface ipv6 show route` (#298): the
+/// split defaults ::/1 and 8000::/1, or ::/0 straight onto an interface (the
+/// last column names the interface instead of a gateway address).
+@visibleForTesting
+Set<int> parseVpnRoute6Indexes(String routes) {
+  final row = RegExp(
+    r'^\s*\S+\s+\S+\s+\d+\s+(::/[01]|8000::/1)\s+(\d+)\s+(.+?)\s*$',
+    caseSensitive: false,
+  );
+  final found = <int>{};
+  for (final line in routes.split(RegExp(r'\r?\n'))) {
+    final m = row.firstMatch(line);
+    if (m == null) continue;
+    final via = m[3]!;
+    final gateway = InternetAddress.tryParse(via.split('%').first) != null;
+    if (m[1] == '::/0' && gateway && via != '::') continue;
+    found.add(int.parse(m[2]!));
+  }
+  return found;
+}
+
 /// Index → name, from `netsh interface ipv4 show interfaces`.
 @visibleForTesting
 Map<int, String> parseInterfaceNames(String interfaces) {
@@ -594,23 +624,29 @@ Future<List<String>> scanOtherVpns({
   VpsRun run = _run,
 }) async {
   if (!Platform.isWindows && identical(run, _run)) return const [];
-  try {
-    final routes = await run('netsh', ['interface', 'ipv4', 'show', 'route']);
-    if (routes.exitCode != 0) return const [];
-    final indexes = parseVpnRouteIndexes('${routes.stdout}');
-    if (indexes.isEmpty) return const [];
-    final r = await run('netsh', ['interface', 'ipv4', 'show', 'interfaces']);
-    if (r.exitCode != 0) return const [];
-    final names = parseInterfaceNames('${r.stdout}');
-    final own = ownDevice.toLowerCase();
-    return {
-      for (final i in indexes)
-        if (names[i] case final name?)
-          if (name.toLowerCase() != own) name,
-    }.toList()..sort();
-  } catch (_) {
-    return const [];
+  final own = ownDevice.toLowerCase();
+  final found = <String>{};
+  // IPv4 and IPv6 apart: a tunnel may take only one of them.
+  for (final (family, parse) in [
+    ('ipv4', parseVpnRouteIndexes),
+    ('ipv6', parseVpnRoute6Indexes),
+  ]) {
+    try {
+      final routes = await run('netsh', ['interface', family, 'show', 'route']);
+      if (routes.exitCode != 0) continue;
+      final indexes = parse('${routes.stdout}');
+      if (indexes.isEmpty) continue;
+      final r = await run('netsh', ['interface', family, 'show', 'interfaces']);
+      if (r.exitCode != 0) continue;
+      final names = parseInterfaceNames('${r.stdout}');
+      for (final i in indexes) {
+        if (names[i] case final name? when name.toLowerCase() != own) {
+          found.add(name);
+        }
+      }
+    } catch (_) {}
   }
+  return found.toList()..sort();
 }
 
 /// What the last takeover found and did, for the overview notice.

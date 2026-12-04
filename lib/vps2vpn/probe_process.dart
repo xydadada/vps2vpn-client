@@ -40,19 +40,42 @@ enum VpsProbeFailure implements Exception {
 }
 
 /// A timed-out caller cannot release a child which has not actually exited.
+/// One that stays unconfirmed for [abandonAfter] gives its slot up, so one
+/// stuck start or exit does not end the probe for the app's whole life
+/// (#312); at most [maxAbandoned] such children are ever left waiting.
 class VpsProcessProbe {
   VpsProcessProbe({
     VpsProbeStart? start,
     this.timeout = const Duration(seconds: 5),
     this.drainTimeout = const Duration(milliseconds: 500),
     this.maxOutputBytes = 64 * 1024,
+    this.abandonAfter = const Duration(minutes: 1),
+    this.maxAbandoned = 2,
   }) : _start = start ?? ((file, args) => Process.start(file, args));
 
   final VpsProbeStart _start;
   final Duration timeout;
   final Duration drainTimeout;
   final int maxOutputBytes;
+  final Duration abandonAfter;
+  final int maxAbandoned;
   _ProbeFlight? _active;
+  int _abandoned = 0;
+
+  bool _release() {
+    final active = _active;
+    if (active == null) return true;
+    final since = active.failedAt;
+    if (since == null ||
+        _abandoned >= maxAbandoned ||
+        DateTime.now().difference(since) < abandonAfter) {
+      return false;
+    }
+    active.abandoned = true;
+    _abandoned++;
+    _active = null;
+    return true;
+  }
 
   Future<String> run(
     String executable,
@@ -62,7 +85,7 @@ class VpsProcessProbe {
     if (cancellation?.cancelled == true) {
       return Future.error(VpsProbeFailure.cancelled);
     }
-    if (_active != null) return Future.error(VpsProbeFailure.busy);
+    if (!_release()) return Future.error(VpsProbeFailure.busy);
     final flight = _ProbeFlight(this);
     _active = flight;
     flight.begin(executable, arguments, cancellation);
@@ -84,6 +107,8 @@ class _ProbeFlight {
   bool _killed = false;
   int _bytes = 0;
   bool _stderr = false;
+  DateTime? failedAt;
+  bool abandoned = false;
 
   void begin(
     String executable,
@@ -110,6 +135,7 @@ class _ProbeFlight {
 
   void _fail(VpsProbeFailure failure) {
     if (!result.isCompleted) {
+      failedAt = DateTime.now();
       _finish();
       result.completeError(failure);
     }
@@ -183,6 +209,10 @@ class _ProbeFlight {
       // A failed wait or a still-pending start keeps its slot. Do not spawn an
       // unbounded replacement pool when Windows cannot confirm termination.
       if (_exited && identical(owner._active, this)) owner._active = null;
+      if (abandoned && _exited) {
+        abandoned = false;
+        owner._abandoned--;
+      }
     }
   }
 }

@@ -329,6 +329,33 @@ void main() {
       expect(container.read(vpsFeedbackOutboxProvider), hasLength(1));
     });
 
+    test('a full outbox keeps no more and says so (#300)', () async {
+      final outbox = container.read(vpsFeedbackOutboxProvider.notifier);
+      Future<void> queue(String text) => outbox.send(base, {
+        'text': text,
+      }, (_, _) async => _answer(VpsFeedbackOutcome.unreachable));
+      for (var i = 0; i < vpsFeedbackOutboxMax; i++) {
+        await queue('note $i');
+        expect(outbox.lastKept, isTrue);
+      }
+      await queue('one too many');
+      expect(outbox.lastKept, isFalse);
+      expect(outbox.lastFull, isTrue);
+      expect(
+        container.read(vpsFeedbackOutboxProvider),
+        hasLength(vpsFeedbackOutboxMax),
+      );
+      expect(stored, isNot(contains('one too many')));
+
+      await container
+          .read(vpsFeedbackOutboxProvider.notifier)
+          .discard(container.read(vpsFeedbackOutboxProvider).first);
+      await queue('x' * (vpsFeedbackOutboxBytes + 1));
+      expect(outbox.lastFull, isTrue, reason: 'bytes count too');
+      await queue('fits');
+      expect(outbox.lastKept, isTrue);
+    });
+
     test('a rate limit or a dead network keeps the note waiting', () async {
       final outbox = container.read(vpsFeedbackOutboxProvider.notifier);
       await outbox.send(base, {

@@ -129,14 +129,20 @@ final vpsTunReadyProvider = StreamProvider.autoDispose<VpsTunReadiness>((
   }
 
   final url = vpsTunProbeUrl(raw);
-  var state = await vpsProbeTun(
+  VpsTunReadiness? state;
+  // After the last recheck, a network that comes back is told by the Core's
+  // network reset: a stuck warning looks again then (#310).
+  ref.listen(networkResetsProvider, (_, _) {
+    if (state == VpsTunReadiness.notThrough && !gone) ref.invalidateSelf();
+  });
+  final first = await vpsProbeTun(
     url,
     get: get,
     elapsed: () => clock.elapsed,
     gone: () => gone,
   );
   if (gone) return;
-  yield state;
+  yield state = first;
   // Routes or DNS that settle later, or a network that comes back, should
   // turn the warning off without reconnecting.
   for (final wait in vpsTunRecheck) {

@@ -261,6 +261,10 @@ String vpsFeedbackRequestId() {
       '${h.substring(16, 20)}-${h.substring(20)}';
 }
 
+/// At most this many notes wait, in at most this many bytes of JSON (#300).
+const vpsFeedbackOutboxMax = 20;
+const vpsFeedbackOutboxBytes = 1 << 20;
+
 /// Notes that could not reach the panel, kept until it answers, and notes it
 /// refused, kept until the user deals with them: what the user wrote is never
 /// lost to a failed send.
@@ -286,9 +290,12 @@ class VpsFeedbackOutbox extends Notifier<List<VpsFeedbackDraft>> {
     } catch (_) {}
   }();
 
+  String _encode(List<VpsFeedbackDraft> drafts) =>
+      jsonEncode([for (final d in drafts) d.toJson()]);
+
   Future<bool> _save() async {
     try {
-      await vpsFeedbackSave(jsonEncode([for (final d in state) d.toJson()]));
+      await vpsFeedbackSave(_encode(state));
       return true;
     } catch (_) {
       commonPrint.log('Could not save the feedback outbox');
@@ -309,13 +316,22 @@ class VpsFeedbackOutbox extends Notifier<List<VpsFeedbackDraft>> {
         : {...body, 'request_id': vpsFeedbackRequestId()};
     final answer = await (post ?? _postFor(ref))(base, note);
     lastKept = true;
+    lastFull = false;
     if (answer.outcome == VpsFeedbackOutcome.unreachable) {
       final draft = VpsFeedbackDraft(
         base: '$base',
         body: note,
         at: DateTime.now(),
       );
-      state = [...state, draft];
+      final next = [...state, draft];
+      if (next.length > vpsFeedbackOutboxMax ||
+          utf8.encode(_encode(next)).length > vpsFeedbackOutboxBytes) {
+        // Full: the user keeps the text in the dialog instead.
+        lastKept = false;
+        lastFull = true;
+        return answer;
+      }
+      state = next;
       if (!await _save()) {
         // Not on disk: do not claim it is saved, and do not send it behind
         // the user's back while they still hold the text to try again.
@@ -331,6 +347,9 @@ class VpsFeedbackOutbox extends Notifier<List<VpsFeedbackDraft>> {
 
   /// Whether the last unreachable [send] really kept its note on disk.
   bool lastKept = true;
+
+  /// The last unreachable [send] found the outbox full.
+  bool lastFull = false;
 
   /// The oldest note this panel refused, for the dialog to offer again.
   Future<VpsFeedbackDraft?> refusedFor(Uri base) async {
@@ -715,13 +734,22 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
           ),
         );
       case VpsFeedbackOutcome.unreachable when !kept:
+        final full = ref.read(vpsFeedbackOutboxProvider.notifier).lastFull;
         setState(
-          () => _error = tr(
-            context,
-            '现在连不上服务器，也没能存到本机。写的内容还在这里，稍后再点发送',
-            'The server is out of reach and the note could not be saved '
-                'here. What you wrote is kept; send again later',
-          ),
+          () => _error = full
+              ? tr(
+                  context,
+                  '现在连不上服务器，本机等待发送的反馈也已经存满了。写的内容还在这里，可以先复制下来，稍后再点发送',
+                  'The server is out of reach and too many notes already '
+                      'wait to be sent. What you wrote is kept here; copy it '
+                      'or send again later',
+                )
+              : tr(
+                  context,
+                  '现在连不上服务器，也没能存到本机。写的内容还在这里，稍后再点发送',
+                  'The server is out of reach and the note could not be saved '
+                      'here. What you wrote is kept; send again later',
+                ),
         );
       case VpsFeedbackOutcome.unreachable:
         Navigator.of(context).pop();

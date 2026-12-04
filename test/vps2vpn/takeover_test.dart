@@ -132,6 +132,39 @@ void main() {
       );
     });
 
+    test('a tunnel that takes only IPv6 is found too (#298)', () async {
+      const routes6 =
+          'No       Manual    256  ::/0                        5  fe80::1\r\n'
+          'No       Manual    0    ::/1                       77  six tun\r\n'
+          'No       Manual    0    8000::/1                   77  six tun\r\n'
+          'No       Manual    0    ::/0                       78  wg6\r\n'
+          'No       Manual    0    ::/0                       79  ::\r\n'
+          'No       System    256  2001:db8::/64               5  Ethernet\r\n';
+      expect(parseVpnRoute6Indexes(routes6), {77, 78, 79});
+      const interfaces6 =
+          'Idx     Met         MTU          State                Name\r\n'
+          '  5          25        1500  connected     Ethernet\r\n'
+          ' 77           0        1500  connected     six tun\r\n'
+          ' 78           5        1420  connected     wg6\r\n'
+          ' 79           0        1500  connected     vps2vpn\r\n';
+      Future<ProcessResult> run(String exe, List<String> args) async {
+        final six = args[1] == 'ipv6';
+        if (args.last == 'route') {
+          return _ok(
+            six
+                ? routes6
+                : 'No       Manual    0    0.0.0.0/0                   5  192.0.2.1\r\n',
+          );
+        }
+        return _ok(six ? interfaces6 : interfaces);
+      }
+
+      expect(await scanOtherVpns(ownDevice: 'vps2vpn', run: run), [
+        'six tun',
+        'wg6',
+      ]);
+    });
+
     test('a plain network card is no other VPN', () async {
       Future<ProcessResult> run(String exe, List<String> args) async => _ok(
         args.last == 'route'
@@ -297,7 +330,11 @@ void main() {
         if (exe == 'tasklist') {
           scans++;
           // After taskkill only an elevated FlClash core survives.
-          return _ok('"FlClashCore.exe","4188","Services","0","9 K"\r\n');
+          return _ok(
+            scans == 1
+                ? tasklist
+                : '"FlClashCore.exe","4188","Services","0","9 K"\r\n',
+          );
         }
         return _ok('');
       }
@@ -311,7 +348,7 @@ void main() {
         ),
         isTrue,
       );
-      expect(scans, 1);
+      expect(scans, 2, reason: 'once to confirm the PIDs, once after');
       expect(left, ['FlClash']);
     },
   );
@@ -325,7 +362,14 @@ void main() {
     final kills = <List<String>>[];
     Future<ProcessResult> run(String exe, List<String> args) async {
       if (exe == 'taskkill') kills.add(args);
-      if (exe == 'tasklist') return _ok('');
+      if (exe == 'tasklist') {
+        return _ok(
+          kills.isNotEmpty
+              ? ''
+              : '"FlClash.exe","4120","Console","1","9 K"\r\n'
+                    '"FlClash.exe","4130","Console","1","9 K"\r\n',
+        );
+      }
       return _ok('');
     }
 
@@ -350,7 +394,13 @@ void main() {
         current = false; // user disconnected during the first termination
       }
       if (exe == 'tasklist') {
-        fail('Cancelled operation must not scan after kills');
+        if (kills.isNotEmpty) {
+          fail('Cancelled operation must not scan after kills');
+        }
+        return _ok(
+          '"FlClash.exe","4120","Console","1","9 K"\r\n'
+          '"mihomo.exe","5000","Console","1","9 K"\r\n',
+        );
       }
       return _ok('');
     }
@@ -362,6 +412,28 @@ void main() {
     kills.clear();
     await quitRivals(rivals, run: run, isCurrent: () => false);
     expect(kills, isEmpty);
+  });
+
+  test('a PID that now belongs to another program is left alone', () async {
+    const rivals = [
+      VpsRival('flclash.exe', 4120, 'FlClash'),
+      VpsRival('verge-mihomo.exe', 5000, 'Clash Verge'),
+    ];
+    final kills = <String>[];
+    Future<ProcessResult> run(String exe, List<String> args) async {
+      if (exe == 'taskkill') kills.add(args.last);
+      if (exe == 'tasklist') {
+        // 4120 ended while the user decided; Windows gave its PID away.
+        return _ok(
+          '"notepad.exe","4120","Console","1","9 K"\r\n'
+          '"verge-mihomo.exe","5000","Console","1","9 K"\r\n',
+        );
+      }
+      return _ok('');
+    }
+
+    await quitRivals(rivals, run: run);
+    expect(kills, ['5000']);
   });
 
   group('bare cores', () {

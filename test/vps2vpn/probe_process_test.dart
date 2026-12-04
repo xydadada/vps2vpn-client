@@ -170,6 +170,57 @@ void main() {
     await settle();
   });
 
+  test('a child stuck past the limit gives up its slot, a bounded number of '
+      'times (#312)', () async {
+    final stuck = Completer<Process>();
+    final children = <FakeProcess>[];
+    var starts = 0;
+    final probe = VpsProcessProbe(
+      start: (_, _) {
+        starts++;
+        if (starts == 1) return stuck.future;
+        final child = FakeProcess()..exitWhenKilled = false;
+        children.add(child);
+        return Future.value(child);
+      },
+      timeout: const Duration(milliseconds: 10),
+      abandonAfter: Duration.zero,
+      maxAbandoned: 2,
+    );
+    await expectLater(
+      probe.run('synthetic', const []),
+      throwsA(VpsProbeFailure.timeout),
+    );
+    for (var i = 0; i < 2; i++) {
+      await expectLater(
+        probe.run('synthetic', const []),
+        throwsA(VpsProbeFailure.timeout),
+      );
+    }
+    expect(starts, 3);
+    await expectLater(
+      probe.run('synthetic', const []),
+      throwsA(VpsProbeFailure.busy),
+      reason: 'two children already left waiting: no more',
+    );
+    expect(starts, 3);
+
+    final late = FakeProcess();
+    stuck.complete(late);
+    await settle();
+    await settle();
+    expect(late.kills, 1, reason: 'a late start is killed at once');
+    await expectLater(
+      probe.run('synthetic', const []),
+      throwsA(VpsProbeFailure.timeout),
+    );
+    expect(starts, 4);
+    for (final child in children) {
+      child.finish(-1);
+    }
+    await settle();
+  });
+
   test(
     'start error releases the slot and pre-cancelled requests never start',
     () async {

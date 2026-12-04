@@ -133,6 +133,35 @@ void main() {
     expect(currentSsid(), isNull);
   });
 
+  testWidgets('a wedged read is waited on once, then given up (#317)', (
+    tester,
+  ) async {
+    var reads = 0;
+    final wedged = Completer<String?>();
+    await pumpManager(
+      tester,
+      readSsid: () {
+        reads++;
+        return wedged.future;
+      },
+    );
+    container.read(currentSSIDProvider.notifier).value = 'Old';
+
+    for (var i = 0; i < 5; i++) {
+      connectivity.add(_wifi);
+      await tester.pump();
+    }
+    expect(reads, 1);
+    await tester.pump(const Duration(seconds: 9));
+    expect(currentSsid(), isNull, reason: 'unknown, not the old network');
+
+    wedged.complete('Home');
+    await tester.pump();
+    connectivity.add(_wifi);
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+  });
+
   testWidgets('does not read the SSID while off Wi-Fi', (tester) async {
     var reads = 0;
     await pumpManager(
@@ -284,19 +313,16 @@ void main() {
     await tester.pump();
     connectivity.add(_wifi);
     await tester.pump();
+    expect(index, 1, reason: 'one platform read at a time (#317)');
+
+    gates[0].complete('Home');
+    await tester.pumpAndSettle();
+    expect(currentSsid(), isNull, reason: 'the first read is stale');
+    expect(index, 2, reason: 'the newer event reads again');
 
     gates[1].complete('Office');
     await tester.pumpAndSettle();
     expect(currentSsid(), 'Office');
-
-    gates[0].complete('Home');
-    await tester.pumpAndSettle();
-
-    expect(
-      currentSsid(),
-      'Office',
-      reason: 'the first read resolved last but is stale',
-    );
   });
 
   testWidgets('a slow read cannot resurrect the SSID after Wi-Fi drops', (
