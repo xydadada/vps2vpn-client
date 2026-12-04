@@ -5,6 +5,11 @@ on:
     branches: ['**']   # tags point at commits their branch already verified
   pull_request:
   workflow_dispatch:
+    inputs:
+      hosted:
+        description: Every job on GitHub-hosted runners (the laptop watchdog sets this when the laptop does not take its jobs)
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
@@ -24,7 +29,40 @@ env:
   GO_VERSION: '1.27.4'
   FLUTTER_VERSION: '3.50.0'
 
+# The owner's laptop (runner label vps2vpn-laptop, Windows, a NETWORK SERVICE account that cannot touch the
+# owner's proxy settings) takes the Windows legs and the Dart tests when the owner pushes a branch: no wait
+# for a shared slot, 16 threads, and builds stay warm between runs. The `where` job decides. Everything else
+# stays on GitHub: pull requests, other people's pushes, release builds (they call this workflow, and
+# github.workflow is then the caller's name), runs the watchdog started (`hosted`), and every run while the
+# laptop is away. "Away" comes from the repository variable LAPTOP_SEEN, which the laptop refreshes every
+# 2 minutes (.github/laptop-runner/heartbeat.ps1); LAPTOP_RUNNER=off forces GitHub. If the laptop still does
+# not take a job, laptop-watchdog.yaml cancels the run and starts it again on GitHub, so nothing queues for
+# long. Pushes to vps2vpn run the Dart tests on GitHub's Linux as well, so the default branch keeps them.
 jobs:
+  where:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      laptop: ${{ steps.pick.outputs.laptop }}
+    steps:
+      - id: pick
+        env:
+          ELIGIBLE: ${{ vars.LAPTOP_RUNNER != 'off' && github.workflow == 'Source verification' && github.event_name != 'pull_request' && github.actor == github.repository_owner && !inputs.hosted }}
+          SEEN: ${{ vars.LAPTOP_SEEN }}
+        run: |
+          laptop=false why='not an owner push from this workflow, or LAPTOP_RUNNER is off'
+          if [[ "$ELIGIBLE" == true ]]; then
+            read -r at state busy <<< "$SEEN"
+            age=$(( $(date +%s) - ${at:-0} ))
+            if [[ -z "$SEEN" ]]; then laptop=true why='no heartbeat yet; the watchdog falls back if the laptop does not take the jobs'
+            elif (( age > 360 )); then why="laptop last seen ${age}s ago"
+            elif [[ "$state" != online ]]; then why="laptop runner $state"
+            else laptop=true why="laptop runner $state and $busy, seen ${age}s ago"; fi
+          fi
+          echo "laptop=$laptop" >> "$GITHUB_OUTPUT"
+          echo "::notice::laptop: $laptop ($why)"
+
   go:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
@@ -50,12 +88,15 @@ jobs:
           go vet -tags=with_gvisor ./...
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags=with_gvisor -o "$RUNNER_TEMP/vps2vpnCore.exe" ./cmd/core
 
-  # The Core's IPC host check (#299) reads named-pipe server identity, which only Windows has. Always on a
-  # GitHub-hosted runner: the test starts processes and pipes, which the laptop runner is not for.
+  # The Core's IPC host check (#299) reads named-pipe server identity, which only Windows has. The test starts
+  # its own host processes and pipes, as the runner's account; on the laptop that is NETWORK SERVICE.
   go-windows-ipc:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: windows-2022
+    needs: where
+    runs-on: ${{ needs.where.outputs.laptop == 'true' && fromJSON('["self-hosted","vps2vpn-laptop"]') || 'windows-2022' }}
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,22 +105,28 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: core/go.sum
+          cache: ${{ runner.environment == 'github-hosted' }}   # the laptop keeps its own module cache
       - name: Apply hash-pinned controller and fallback fixes
         run: go run tool/apply_core_patches.go
       - name: Test the IPC host check on a real named pipe
         working-directory: core
-        shell: bash
         run: CGO_ENABLED=0 go test -tags=with_gvisor -count=1 -v -run 'IPCHost|VerifyPrivileged|HostExecutable|WindowsHostImage' .
 
+  # On the laptop this is the Windows build of the same tests, about 2x faster than GitHub's Linux one. Pushes to
+  # vps2vpn and release builds run them on Linux, so the default branch keeps the Linux-only checks.
   dart:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: ubuntu-24.04
+    needs: where
+    runs-on: ${{ needs.where.outputs.laptop == 'true' && github.ref != 'refs/heads/vps2vpn' && fromJSON('["self-hosted","vps2vpn-laptop"]') || 'ubuntu-24.04' }}
     timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
       - name: Install Linux native build dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libgtk-3-dev
@@ -88,16 +135,23 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: core/go.sum
+          cache: ${{ runner.environment == 'github-hosted' }}   # the laptop keeps its own module cache
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
+          cache: ${{ runner.environment == 'github-hosted' }}   # the laptop keeps the SDK in its tool cache
+      - uses: actions/setup-java@v4    # Test Lab's exit address check compiles Java; GitHub's Linux image has it
+        if: runner.environment == 'self-hosted'
+        with:
+          distribution: temurin
+          java-version: '17'
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install 1.99.0 --profile minimal
           rustup default 1.99.0
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: |
             plugins/rust_api/rust
@@ -107,9 +161,19 @@ jobs:
           flutter pub get --enforce-lockfile
           flutter analyze --no-fatal-infos
       - name: Root tests and coverage
-        run: dart run tool/test.dart -- --reporter expanded --coverage
+        env:
+          # 8 test processes at a time on the laptop: measured 275 s there, against 390 s and more cross-file
+          # failures at 16, its thread count (its 16 GB is shared with the owner's own work).
+          # The repository variable LAPTOP_DART_CONCURRENCY overrides; GitHub's runners use their CPU count.
+          LAPTOP_CONCURRENCY: ${{ vars.LAPTOP_DART_CONCURRENCY || 8 }}
+        run: |
+          concurrency=()
+          [[ "$RUNNER_ENVIRONMENT" == self-hosted ]] && concurrency=("--concurrency=$LAPTOP_CONCURRENCY")
+          dart run tool/test.dart -- --reporter expanded --coverage "${concurrency[@]}"
       - name: Test Lab summaries hide the subscription
-        run: python3 -m unittest discover -s .github/testlab -p '*_test.py' -v
+        run: |
+          python=python3; [[ "$RUNNER_OS" == Windows ]] && python=python
+          "$python" -m unittest discover -s .github/testlab -p '*_test.py' -v
       - name: Bundled plugin checks
         run: bash tool/check_plugins.sh
       - name: Pure Dart build hook tests
@@ -122,14 +186,13 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: dart-test-evidence
+          name: dart-test-evidence-${{ runner.os }}
           path: |
             coverage/lcov.info
             .dart_tool/test_bundles/report.json
           if-no-files-found: warn
 
   rust:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -137,12 +200,9 @@ jobs:
         include:
           - os: windows-2022
             laptop: true
-    # The Windows leg runs on the owner's laptop (runner label vps2vpn-laptop, a NETWORK SERVICE account that
-    # cannot touch the owner's proxy settings) when the owner pushes a branch: no wait for a shared slot, and
-    # the Cargo build stays warm between runs. Pull requests and other people's pushes stay on GitHub, and so
-    # does everything when the repository variable LAPTOP_RUNNER is 'off' (laptop away). Release builds call this
-    # workflow too (github.workflow is then the caller's name) and always stay on GitHub.
-    runs-on: ${{ matrix.laptop && vars.LAPTOP_RUNNER != 'off' && github.workflow == 'Source verification' && github.event_name != 'pull_request' && github.actor == github.repository_owner && fromJSON('["self-hosted","vps2vpn-laptop"]') || matrix.os }}
+    # The Windows leg goes to the laptop when `where` says so; the Cargo build stays warm there between runs.
+    needs: where
+    runs-on: ${{ matrix.laptop && needs.where.outputs.laptop == 'true' && fromJSON('["self-hosted","vps2vpn-laptop"]') || matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

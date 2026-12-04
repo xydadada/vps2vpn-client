@@ -1,0 +1,65 @@
+name: Laptop watchdog
+
+# verify.yaml sends some jobs to the owner's laptop when its heartbeat says it is there. If the laptop went to
+# sleep since its last beat, or is still busy with another branch, those jobs would wait up to a day. This
+# watches each owner push run of Source verification: once every laptop job has started it stops (usually
+# within seconds). If one is still waiting after LAPTOP_WAIT_IDLE minutes (3; LAPTOP_WAIT_BUSY, 12, when the
+# heartbeat said the laptop was busy), it starts the run again with every job on GitHub (input `hosted`) and
+# cancels the waiting one. A separate workflow because release builds call verify.yaml with read-only rights,
+# and cancelling and starting runs needs `actions: write`. workflow_run always uses this file from vps2vpn.
+
+on:
+  workflow_run:
+    workflows: ['Source verification']
+    types: [requested]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Source verification run to watch
+        required: true
+
+permissions:
+  actions: write
+
+jobs:
+  watch:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.actor.login == github.repository_owner)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run_id || github.event.workflow_run.id }}
+          SEEN: ${{ vars.LAPTOP_SEEN }}
+          WAIT_IDLE: ${{ vars.LAPTOP_WAIT_IDLE || 3 }}
+          WAIT_BUSY: ${{ vars.LAPTOP_WAIT_BUSY || 12 }}
+        run: |
+          read -r _ _ busy <<< "$SEEN"
+          wait_min=$WAIT_IDLE; [[ "$busy" == busy ]] && wait_min=$WAIT_BUSY
+          api="repos/$GITHUB_REPOSITORY/actions/runs/$RUN"
+          deadline=''
+          for _ in $(seq 160); do                      # about 27 minutes at most, under the job's timeout
+            run=$(gh api "$api")
+            if [[ $(jq -r .status <<< "$run") == completed ]]; then echo "run finished"; exit 0; fi
+            jobs=$(gh api "$api/jobs?filter=latest&per_page=100")
+            where=$(jq -r '[.jobs[] | select(.name == "where")][0] | "\(.status) \(.completed_at)"' <<< "$jobs")
+            if [[ "$where" == completed* ]]; then
+              [[ -n "$deadline" ]] || deadline=$(( $(date -d "${where#completed }" +%s) + wait_min * 60 ))
+              laptop=$(jq '[.jobs[] | select(.labels | index("vps2vpn-laptop"))] | length' <<< "$jobs")
+              waiting=$(jq -r '[.jobs[] | select((.labels | index("vps2vpn-laptop")) and (.status == "queued" or .status == "waiting" or .status == "pending")) | .name] | join(", ")' <<< "$jobs")
+              if [[ "$laptop" == 0 ]] && (( $(date +%s) > deadline - wait_min * 60 + 30 )); then
+                echo "no laptop jobs in this run"; exit 0
+              fi
+              if [[ "$laptop" != 0 && -z "$waiting" ]]; then echo "the laptop took all $laptop of its jobs"; exit 0; fi
+              if [[ -n "$waiting" ]] && (( $(date +%s) > deadline )); then
+                branch=$(jq -r .head_branch <<< "$run")
+                echo "::warning::the laptop did not take $waiting within $wait_min minutes; running $branch again on GitHub"
+                gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yaml/dispatches" \
+                  -f ref="$branch" -f 'inputs[hosted]=true'
+                gh api -X POST "$api/cancel"
+                exit 0
+              fi
+            fi
+            sleep 10
+          done
+          echo "::warning::stopped watching run $RUN after the time limit"
