@@ -42,7 +42,7 @@ class VpsServerAiCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final ai = ref.watch(vpsMemberProvider).value?.member?.ai;
+    final ai = ref.watch(vpsMemberNowProvider).value?.member?.ai;
     if (ai == null) return const SizedBox.shrink();
     final p = VpsPalette.of(context);
     final meta = [
@@ -314,7 +314,7 @@ class VpsAccountCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(vpsMemberProvider);
+    final state = ref.watch(vpsMemberNowProvider);
     final result = state.value;
     if (result == null) return const SizedBox.shrink();
     final p = VpsPalette.of(context);
@@ -598,7 +598,7 @@ class VpsUpdateCard extends ConsumerWidget {
     final current = currentVersion ?? vpsAppVersion();
     final check = ref.watch(vpsUpdateCheckProvider);
     final mirror = ref
-        .watch(vpsMemberProvider)
+        .watch(vpsMemberNowProvider)
         .value
         ?.member
         ?.client

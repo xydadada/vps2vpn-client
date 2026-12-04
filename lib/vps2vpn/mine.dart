@@ -14,7 +14,7 @@ import 'package:fl_clash/vps2vpn/devices.dart';
 import 'package:fl_clash/vps2vpn/feedback.dart';
 import 'package:fl_clash/vps2vpn/flags.dart';
 import 'package:fl_clash/vps2vpn/kit.dart';
-import 'package:fl_clash/vps2vpn/panel.dart' show vpsMemberProvider;
+import 'package:fl_clash/vps2vpn/panel.dart' show vpsMemberNowProvider;
 import 'package:fl_clash/vps2vpn/profile_health.dart';
 import 'package:fl_clash/vps2vpn/qr_view.dart';
 import 'package:fl_clash/vps2vpn/shell.dart';
@@ -866,7 +866,7 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
     // The panel no longer takes this link: the new one replaces it here
     // rather than being imported beside it, even before an update failed.
     final linkChanged =
-        ref.watch(vpsMemberProvider.select((s) => s.value?.linkChanged)) ==
+        ref.watch(vpsMemberNowProvider.select((s) => s.value?.linkChanged)) ==
             true &&
         selected;
     final sub = profile.subscriptionInfo;

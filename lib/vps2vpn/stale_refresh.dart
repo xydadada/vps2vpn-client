@@ -97,7 +97,7 @@ final _syncedAt = <int, DateTime>{};
 
 final vpsPanelSyncProvider = Provider.autoDispose<void>((ref) {
   if (Platform.environment.containsKey('FLUTTER_TEST')) return;
-  final member = ref.watch(vpsMemberProvider).value?.member;
+  final member = ref.watch(vpsMemberNowProvider).value?.member;
   final profile = ref.watch(currentProfileProvider);
   final sub = profile?.subscriptionInfo;
   if (member == null ||
@@ -155,7 +155,7 @@ final _configWanted = <int, String>{}; // the newest version announced
 final vpsConfigVersionSyncProvider = Provider.autoDispose<void>((ref) {
   if (Platform.environment.containsKey('FLUTTER_TEST')) return;
   final version = ref.watch(
-    vpsMemberProvider.select((s) => s.value?.member?.configVersion),
+    vpsMemberNowProvider.select((s) => s.value?.member?.configVersion),
   );
   final profile = ref.watch(currentProfileProvider);
   if (version == null || profile == null || profile.type != ProfileType.url) {
@@ -239,7 +239,7 @@ final vpsNodeStatusSyncProvider = Provider.autoDispose<void>((ref) {
 void vpsSynchronizeNodeStatus(Ref ref) {
   final owner = ref.watch(vpsNodeStatusOwnerProvider);
   final told = ref.watch(_toldDownProvider);
-  final result = ref.watch(vpsMemberProvider);
+  final result = ref.watch(vpsMemberNowProvider);
   if (result.isLoading || result.hasError) return;
   final member = result.value?.member;
   if (member == null) return;

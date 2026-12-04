@@ -95,7 +95,7 @@ Future<String?> vpsReplaceProfileLink(
 Profile? vpsLinkReplaces(WidgetRef ref, String link) {
   final current = ref.read(currentProfileProvider);
   if (current == null ||
-      ref.read(vpsMemberProvider).value?.linkChanged != true ||
+      ref.read(vpsMemberNowProvider).value?.linkChanged != true ||
       vpsApiBase(link) == null ||
       vpsLinkSource(link) != vpsLinkSource(current.url)) {
     return null;
@@ -213,7 +213,7 @@ class _VpsClipboardOfferState extends ConsumerState<VpsClipboardOffer> {
     if (link == null) return const SizedBox.shrink();
     final p = VpsPalette.of(context);
     final first = ref.watch(profilesProvider.select((s) => s.isEmpty));
-    ref.watch(vpsMemberProvider.select((s) => s.value?.linkChanged));
+    ref.watch(vpsMemberNowProvider.select((s) => s.value?.linkChanged));
     final replaces = vpsLinkReplaces(ref, link) != null;
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),

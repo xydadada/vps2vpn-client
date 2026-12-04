@@ -713,7 +713,7 @@ class _HeroState extends ConsumerState<_Hero> {
     final mode = ref.watch(patchClashConfigProvider.select((s) => s.mode));
     // What the panel says about the account outranks what the Core says:
     // connected to a server that refuses you is not connected.
-    final block = vpsAccountBlock(ref.watch(vpsMemberProvider).value);
+    final block = vpsAccountBlock(ref.watch(vpsMemberNowProvider).value);
     final delay = group == null || !on
         ? null
         : ref.watch(
@@ -1530,7 +1530,7 @@ class _Stats extends ConsumerWidget {
     // The panel's live numbers when it has answered, the ones the
     // subscription carried at its last update otherwise, so this tile and
     // the account card in Settings never disagree.
-    final member = ref.watch(vpsMemberProvider).value?.member;
+    final member = ref.watch(vpsMemberNowProvider).value?.member;
     TrafficShow? left;
     int? plan;
     String? expire;
