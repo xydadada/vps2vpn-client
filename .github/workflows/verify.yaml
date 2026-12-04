@@ -30,14 +30,14 @@ env:
   FLUTTER_VERSION: '3.50.0'
 
 # The owner's laptop (runner label vps2vpn-laptop, Windows, a NETWORK SERVICE account that cannot touch the
-# owner's proxy settings) takes the Windows legs and the Dart tests when the owner pushes a branch: no wait
-# for a shared slot, 16 threads, and builds stay warm between runs. The `where` job decides. Everything else
+# owner's proxy settings) takes the Windows legs (and the Dart tests, if LAPTOP_DART is on) when the owner
+# pushes a branch: no wait for a shared slot, and builds stay warm between runs. The `where` job decides. Everything else
 # stays on GitHub: pull requests, other people's pushes, release builds (they call this workflow, and
 # github.workflow is then the caller's name), runs the watchdog started (`hosted`), and every run while the
 # laptop is away. "Away" comes from the repository variable LAPTOP_SEEN, which the laptop refreshes every
 # 2 minutes (.github/laptop-runner/heartbeat.ps1); LAPTOP_RUNNER=off forces GitHub. If the laptop still does
 # not take a job, laptop-watchdog.yaml cancels the run and starts it again on GitHub, so nothing queues for
-# long. Pushes to vps2vpn run the Dart tests on GitHub's Linux as well, so the default branch keeps them.
+# long.
 jobs:
   where:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
@@ -122,11 +122,16 @@ jobs:
         working-directory: core
         run: CGO_ENABLED=0 go test -tags=with_gvisor -count=1 -v -run 'IPCHost|VerifyPrivileged|HostExecutable|WindowsHostImage' .
 
-  # On the laptop this is the Windows build of the same tests, about 2x faster than GitHub's Linux one. Pushes to
-  # vps2vpn and release builds run them on Linux, so the default branch keeps the Linux-only checks.
+  # Stays on GitHub unless the repository variable LAPTOP_DART is 'on'. Measured 2026-12-04: the test pass takes
+  # 2.5 min on the laptop when the owner runs it, but 9 min inside the runner service (Windows throttles a
+  # service's processes; each test process used under one core while half the CPU was idle) and it pushed free
+  # RAM to zero, so the whole job took 15 min warm against about 11 on GitHub. Turning throttling off for the
+  # runner's flutter_tester.exe and dart.exe (powercfg /powerthrottling disable /path ..., as admin) may fix it;
+  # measure before switching LAPTOP_DART on. On the laptop it runs the Windows build of the tests; pushes to
+  # vps2vpn and release builds always run them on Linux.
   dart:
     needs: where
-    runs-on: ${{ needs.where.outputs.laptop == 'true' && github.ref != 'refs/heads/vps2vpn' && fromJSON('["self-hosted","vps2vpn-laptop"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ needs.where.outputs.laptop == 'true' && vars.LAPTOP_DART == 'on' && github.ref != 'refs/heads/vps2vpn' && fromJSON('["self-hosted","vps2vpn-laptop"]') || 'ubuntu-24.04' }}
     timeout-minutes: 60
     defaults:
       run:
