@@ -131,6 +131,9 @@ class GoBuilder {
       ],
       workingDirectory: _corePath,
       environment: env,
+      // `go env -json` writes UTF-8 whatever the code page: a non-ASCII user folder in GOPATH or GOCACHE
+      // (a Chinese Windows account name) failed to decode as the system encoding.
+      stdoutEncoding: utf8,
     );
     final goEnv = jsonDecode((goEnvResult.stdout as String).trim());
     builder.addValue('go_env', goEnv);
