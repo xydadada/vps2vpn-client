@@ -1185,6 +1185,21 @@ void main() {
       expect(container.read(patchClashConfigProvider).mode, Mode.direct);
     });
 
+    test('simple mode never goes direct, advanced mode does', () {
+      vps2vpnUpstreamUi = false;
+      addTearDown(() => vps2vpnUpstreamUi = true);
+      final setup = container.read(setupActionProvider.notifier);
+
+      setup.changeMode(Mode.direct);
+      expect(container.read(patchClashConfigProvider).mode, Mode.rule);
+
+      container
+          .read(appSettingProvider.notifier)
+          .update((s) => s.copyWith(advancedMode: true));
+      setup.changeMode(Mode.direct);
+      expect(container.read(patchClashConfigProvider).mode, Mode.direct);
+    });
+
     test('leaving global alone keeps the selected group', () {
       final profile = Profile.normal(
         label: 'p',

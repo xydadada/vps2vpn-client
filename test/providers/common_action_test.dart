@@ -9,6 +9,7 @@ import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/core.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/vps2vpn/flags.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -61,6 +62,24 @@ void main() {
 
       expect(seen.sublist(0, Mode.values.length), Mode.values);
       expect(seen.last, Mode.values.first, reason: 'wraps after the last mode');
+    });
+
+    test('simple mode cycles rule and global, and leaves direct', () {
+      vps2vpnUpstreamUi = false;
+      addTearDown(() => vps2vpnUpstreamUi = true);
+      final container = buildContainer();
+      final action = container.read(commonActionProvider.notifier);
+      Mode mode() => container.read(patchClashConfigProvider).mode;
+      container
+          .read(patchClashConfigProvider.notifier)
+          .update((state) => state.copyWith(mode: Mode.direct));
+
+      action.updateMode();
+      expect(mode(), Mode.rule);
+      action.updateMode();
+      expect(mode(), Mode.global);
+      action.updateMode();
+      expect(mode(), Mode.rule);
     });
   });
 
