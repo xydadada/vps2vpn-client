@@ -245,10 +245,18 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
   }
 
   void _tellTested(Group group) {
-    final nodes = [
+    // Servers only: the smart line and other groups answer with one of
+    // their members' delays, so counting them would count a server twice.
+    // A group made only of groups (regions, say) counts those instead.
+    final choices = [
       for (final proxy in group.all)
-        if (!vpsBuiltinOutbound(proxy.name)) proxy,
+        if (!vpsBuiltinOutbound(proxy.name) && !_isPinned(proxy.name)) proxy,
     ];
+    final servers = [
+      for (final proxy in choices)
+        if (!_isGroupType(proxy.type)) proxy,
+    ];
+    final nodes = servers.isEmpty ? choices : servers;
     final ok = nodes.where((proxy) {
       final delay = ref.read(
         delayProvider(proxyName: proxy.name, testUrl: group.testUrl),
