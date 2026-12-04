@@ -277,6 +277,44 @@ void main() {
     },
   );
 
+  testWidgets(
+    'a link the panel no longer takes is replaced, not imported beside it',
+    (tester) async {
+      final container = ProviderContainer(
+        overrides: [
+          profilesProvider.overrideWith(() => TestProfiles([profile])),
+          currentProfileIdProvider.overrideWithBuild((_, _) => profile.id),
+          vpsMemberProvider.overrideWith(
+            (ref) async => const VpsMemberResult(linkChanged: true),
+          ),
+          localIpProvider.overrideWithValue(null),
+        ],
+      );
+      addTearDown(container.dispose);
+      globalState.container = container;
+      tester.view.physicalSize = const Size(1200, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const TestApp(locale: Locale('en'), child: VpsMePage()),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Your link was replaced'), findsOneWidget);
+      // No failed update yet: the card still offers the replacement.
+      await tester.tap(find.text('Replace link'));
+      await tester.pump();
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is VpsImportField && widget.replace != null,
+        ),
+        findsOneWidget,
+      );
+    },
+  );
+
   testWidgets('an inline replacement stays with its subscription on reorder', (
     tester,
   ) async {

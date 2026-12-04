@@ -14,6 +14,7 @@ import 'package:fl_clash/vps2vpn/devices.dart';
 import 'package:fl_clash/vps2vpn/feedback.dart';
 import 'package:fl_clash/vps2vpn/flags.dart';
 import 'package:fl_clash/vps2vpn/kit.dart';
+import 'package:fl_clash/vps2vpn/panel.dart' show vpsMemberProvider;
 import 'package:fl_clash/vps2vpn/profile_health.dart';
 import 'package:fl_clash/vps2vpn/qr_view.dart';
 import 'package:fl_clash/vps2vpn/shell.dart';
@@ -862,6 +863,12 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
       vpsProfileHealthProvider.select((m) => m[profile.id]),
     );
     final failing = busy ? null : vpsFailingText(context, health);
+    // The panel no longer takes this link: the new one replaces it here
+    // rather than being imported beside it, even before an update failed.
+    final linkChanged =
+        ref.watch(vpsMemberProvider.select((s) => s.value?.linkChanged)) ==
+            true &&
+        selected;
     final sub = profile.subscriptionInfo;
     final used = sub?.used ?? 0.0;
     final total = sub?.total ?? 0;
@@ -988,8 +995,7 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
             ),
           ],
           if (profile.url.isNotEmpty &&
-              health != null &&
-              !health.ok &&
+              (linkChanged || health != null && !health.ok) &&
               !busy) ...[
             const SizedBox(height: 10),
             if (_replacing)
@@ -1003,7 +1009,9 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
                 child: VpsButton(
                   label: tr(context, '替换链接', 'Replace link'),
                   icon: VpsIcon.paste,
-                  filled: health.deadAt(DateTime.now()),
+                  filled:
+                      linkChanged ||
+                      (health?.deadAt(DateTime.now()) ?? false),
                   onTap: () => setState(() => _replacing = true),
                 ),
               ),
