@@ -1535,6 +1535,8 @@ class _Stats extends ConsumerWidget {
     int? plan;
     String? expire;
     DateTime? expireDate;
+    // The footnote spells out the date, unless the value already is it.
+    var expireFoot = true;
     if (member != null) {
       if (!member.unlimited) {
         plan = member.quotaBytes;
@@ -1542,6 +1544,12 @@ class _Stats extends ConsumerWidget {
       }
       expire = vpsMemberExpiryText(context, member);
       expireDate = vpsMemberExpiryDate(member);
+      // "12月20日到期" from the panel's calendar day: the same date again
+      // under it says nothing. "已到期" still gets its date.
+      final at = member.expireAt;
+      expireFoot =
+          member.expireDay?.date == null ||
+          (at != null && !DateTime.now().isBefore(at));
     } else {
       if (sub != null && sub.total > 0) {
         plan = sub.total;
@@ -1630,7 +1638,7 @@ class _Stats extends ConsumerWidget {
               icon: VpsIcon.info,
               label: tr(context, '到期', 'Expires'),
               value: expire,
-              foot: expireDate == null
+              foot: expireDate == null || !expireFoot
                   ? null
                   : tr(
                       context,

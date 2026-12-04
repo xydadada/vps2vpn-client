@@ -6,15 +6,20 @@ import 'package:fl_clash/vps2vpn/tray_menu.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rust_api/tray.dart';
 
-TrayState _state({bool isStart = false, Mode mode = Mode.rule}) => TrayState(
+TrayState _state({
+  bool isStart = false,
+  Mode mode = Mode.rule,
+  List<Group> groups = const [],
+  Map<String, String> selectedMap = const {},
+}) => TrayState(
   mode: mode,
   port: 7890,
   autoLaunch: false,
   systemProxy: true,
   tunEnable: false,
   isStart: isStart,
-  groups: const [],
-  selectedMap: const {},
+  groups: groups,
+  selectedMap: selectedMap,
   showTrayTitle: false,
   safeMode: false,
 );
@@ -50,6 +55,39 @@ void main() {
       contains('Close all connections'),
     );
     expect(_labels(menu(_state())), isNot(contains('Close all connections')));
+  });
+
+  test('the tray names the line that runs, not a pick the group dropped', () {
+    const proxy = Group(
+      type: GroupType.Selector,
+      name: 'Proxy',
+      now: 'Tokyo',
+      all: [
+        Proxy(name: 'Tokyo', type: 'Hysteria2'),
+        Proxy(name: 'Osaka', type: 'Hysteria2'),
+      ],
+    );
+    // The smart line was switched off: its saved pick is gone from the group.
+    final stale = _labels(
+      menu(
+        _state(
+          isStart: true,
+          groups: const [proxy],
+          selectedMap: const {'Proxy': vpsSmartGroupName},
+        ),
+      ),
+    ).first;
+    expect(stale, 'Connected · Tokyo');
+    final picked = _labels(
+      menu(
+        _state(
+          isStart: true,
+          groups: const [proxy],
+          selectedMap: const {'Proxy': 'Osaka'},
+        ),
+      ),
+    ).first;
+    expect(picked, 'Connected · Osaka');
   });
 
   test('the tray offers no direct mode', () {
