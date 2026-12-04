@@ -32,9 +32,12 @@ List<TrayMenuItem>? vpsTrayMenu({
   final zh = currentAppLocalizations.localeName.startsWith('zh');
   String say(String cn, String en) => zh ? cn : en;
   final group = mainGroup(state.groups, mode: state.mode);
-  final picked = group == null
-      ? null
-      : state.selectedMap[group.name] ?? group.now;
+  // A saved pick the group no longer lists (the smart line switched off, a
+  // node renamed by an update) is not what runs: the window shows the
+  // group's live choice then, and so does the tray.
+  final picked = group?.getCurrentSelectedName(
+    state.selectedMap[group.name] ?? '',
+  );
   final line = switch (picked) {
     null || '' => null,
     vpsSmartGroupName => say('智能线路', 'Smart line'),
