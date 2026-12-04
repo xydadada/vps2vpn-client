@@ -261,12 +261,15 @@ void main() {
     final on = VpsMember.fromJson({
       'features': {'feedback': true},
       'feedback_unread': 2,
+      'feedback_replies': ['7:1700000001', 'bad', 3, '5:1700000000'],
     });
     expect(on.feedback, isTrue);
     expect(on.feedbackUnread, 2);
+    expect(on.feedbackReplies, ['7:1700000001', '5:1700000000']);
     final off = VpsMember.fromJson({'feedback_unread': 'x'});
     expect(off.feedback, isFalse);
     expect(off.feedbackUnread, 0);
+    expect(off.feedbackReplies, isNull);
   });
 
   group('outbox', () {

@@ -350,6 +350,7 @@ class VpsMember {
     this.feedbackReceipts = false,
     this.feedbackSeenVersions = false,
     this.feedbackUnread = 0,
+    this.feedbackReplies,
     this.devices = false,
     this.configVersion,
     this.ai,
@@ -388,6 +389,9 @@ class VpsMember {
   /// shown becomes read, not a newer one written meanwhile (server #329).
   final bool feedbackSeenVersions;
   final int feedbackUnread;
+
+  /// The unread replies as "id:answered_at"; null on panels without it.
+  final List<String>? feedbackReplies;
   final bool devices;
 
   /// Changes whenever this account's subscription would; null on other panels.
@@ -462,6 +466,14 @@ class VpsMember {
         _ => false,
       },
       feedbackUnread: _int(json['feedback_unread']),
+      feedbackReplies: switch (json['feedback_replies']) {
+        final List list => [
+          for (final reply in list)
+            if (reply is String && RegExp(r'^\d{1,19}:\d{1,19}$').hasMatch(reply))
+              reply,
+        ],
+        _ => null,
+      },
       devices: switch (json['features']) {
         final Map features => features['devices'] == true,
         _ => false,

@@ -250,7 +250,7 @@ class ClashProvidersAction extends _$ClashProvidersAction {
       return;
     }
     try {
-      await _core.updateExternalProvider(provider.label);
+      await _core.updateExternalProvider(provider.label, type: 'Rule');
       return;
     } catch (error) {
       commonPrint.log(

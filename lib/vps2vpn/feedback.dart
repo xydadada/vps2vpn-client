@@ -496,6 +496,7 @@ void vpsSynchronizeFeedback(Ref ref, {VpsFeedbackUnread? notices}) {
         .observe(
           key: vpsFeedbackUnreadKey(profile.id, profile.url),
           unread: member.feedbackUnread,
+          replies: member.feedbackReplies,
           isCurrent: () =>
               ref.mounted &&
               ref.read(currentProfileProvider)?.id == profile.id &&

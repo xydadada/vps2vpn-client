@@ -87,7 +87,7 @@ class _ExternalProvidersSliverState
             return ItemPositionProvider(
               position: position,
               child: ProviderItem(
-                key: ValueKey(provider.name),
+                key: ValueKey(provider.updatingKey),
                 provider: provider,
               ),
             );

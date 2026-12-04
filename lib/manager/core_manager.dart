@@ -252,11 +252,21 @@ class _CoreContainerState extends ConsumerState<CoreManager>
 
   @override
   Future<void> onLoaded(String providerName) async {
-    final provider = await _core.getExternalProvider(providerName);
-    if (!mounted) {
-      return;
+    // Mihomo names the provider but not its kind, and both kinds may share it.
+    final listed = ref
+        .read(providersProvider)
+        .where((item) => item.name == providerName)
+        .toList();
+    for (final item in listed.isEmpty ? <ExternalProvider?>[null] : listed) {
+      final provider = await _core.getExternalProvider(
+        providerName,
+        type: item?.type,
+      );
+      if (!mounted) {
+        return;
+      }
+      ref.read(providersProvider.notifier).setProvider(provider);
     }
-    ref.read(providersProvider.notifier).setProvider(provider);
     debouncer.call(FunctionTag.loadedProvider, () async {
       if (!mounted) {
         return;

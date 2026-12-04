@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -247,8 +248,10 @@ func TestExternalProvidersSkipsInlineProviders(t *testing.T) {
 
 	providers := externalProviders()
 
-	if _, exist := providers["inline"]; exist {
-		t.Error("a compatible provider was reported as externally updatable")
+	for _, p := range providers {
+		if p.Name() == "inline" {
+			t.Error("a compatible provider was reported as externally updatable")
+		}
 	}
 	if len(providers) != 2 {
 		t.Errorf("externalProviders() = %d entries, want subscription and ruleset", len(providers))
@@ -261,7 +264,7 @@ func TestLookupExternalProviderFollowsAConfigReplacement(t *testing.T) {
 	})
 	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
 
-	if _, exist := lookupExternalProvider("first"); !exist {
+	if _, err := lookupExternalProvider("first", ""); err != nil {
 		t.Fatal("the installed provider was not found")
 	}
 
@@ -269,10 +272,10 @@ func TestLookupExternalProviderFollowsAConfigReplacement(t *testing.T) {
 		"second": &fakeProxyProvider{name: "second", vehicle: cp.HTTP},
 	})
 
-	if _, exist := lookupExternalProvider("first"); exist {
+	if _, err := lookupExternalProvider("first", ""); err == nil {
 		t.Error("a provider the tunnel no longer holds is still reachable, so updating it writes to disk for nothing")
 	}
-	if _, exist := lookupExternalProvider("second"); !exist {
+	if _, err := lookupExternalProvider("second", ""); err != nil {
 		t.Error("the replacement provider is not reachable")
 	}
 }
@@ -285,32 +288,42 @@ func TestLookupExternalProviderRejectsInlineAndUnknownNames(t *testing.T) {
 		nil,
 	)
 
-	if _, exist := lookupExternalProvider("inline"); exist {
+	if _, err := lookupExternalProvider("inline", ""); err == nil {
 		t.Error("an inline provider is not externally updatable but was handed out")
 	}
-	if _, exist := lookupExternalProvider("missing"); exist {
+	if _, err := lookupExternalProvider("missing", ""); err == nil {
 		t.Error("an unknown name resolved to a provider")
 	}
 }
 
-// externalProviders writes rule providers last, so one shadows a proxy provider
-// sharing its name. The lookup has to agree with the list the host was given.
-func TestLookupExternalProviderMatchesTheListedPrecedence(t *testing.T) {
+// Proxy and rule providers have separate namespaces in mihomo, so one name can
+// stand for two providers; both are listed and each is reached by its type (#314).
+func TestSameNamedProxyAndRuleProvidersStayApart(t *testing.T) {
 	const shared = "same-name"
+	proxyProvider := &fakeProxyProvider{name: shared, vehicle: cp.HTTP}
 	ruleProvider := &fakeRuleProvider{name: shared, vehicle: cp.HTTP}
 	withTunnelProviders(t,
-		map[string]cp.ProxyProvider{shared: &fakeProxyProvider{name: shared, vehicle: cp.HTTP}},
+		map[string]cp.ProxyProvider{shared: proxyProvider},
 		map[string]cp.RuleProvider{shared: ruleProvider},
 	)
 
-	found, exist := lookupExternalProvider(shared)
-	if !exist {
-		t.Fatal("the shared name resolved to nothing")
+	if got := len(externalProviders()); got != 2 {
+		t.Fatalf("externalProviders() = %d entries, want both providers", got)
 	}
-	if found != externalProviders()[shared] {
-		t.Error("lookupExternalProvider disagrees with the list externalProviders builds")
+	if found, err := lookupExternalProvider(shared, "Proxy"); err != nil || found != cp.Provider(proxyProvider) {
+		t.Errorf("the Proxy lookup = %v, %v; want the proxy provider", found, err)
 	}
-	if found != cp.Provider(ruleProvider) {
-		t.Error("the proxy provider shadowed the rule provider, reversing the listed precedence")
+	if found, err := lookupExternalProvider(shared, "Rule"); err != nil || found != cp.Provider(ruleProvider) {
+		t.Errorf("the Rule lookup = %v, %v; want the rule provider", found, err)
+	}
+	if _, err := lookupExternalProvider(shared, ""); !errors.Is(err, errProviderAmbiguous) {
+		t.Errorf("a name-only lookup = %v, want it refused as ambiguous rather than picking one", err)
+	}
+	methodError := asMethodError(handleUpdateExternalProvider(ProviderParams{Name: shared}))
+	if methodError == nil || methodError.Code != "provider_ambiguous" {
+		t.Errorf("a name-only update = %v, want provider_ambiguous", methodError)
+	}
+	if err := handleUpdateExternalProvider(ProviderParams{Name: shared, Type: "Proxy"}); err != nil {
+		t.Errorf("updating the proxy provider by type failed: %v", err)
 	}
 }
