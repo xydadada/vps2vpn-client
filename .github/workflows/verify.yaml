@@ -145,10 +145,31 @@ jobs:
           cache-dependency-path: core/go.sum
           cache: ${{ runner.environment == 'github-hosted' }}   # the laptop keeps its own module cache
       - uses: subosito/flutter-action@v2
+        if: runner.environment == 'github-hosted'
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: ${{ runner.environment == 'github-hosted' }}   # the laptop keeps the SDK in its tool cache
+          cache: true
+      # The laptop keeps its own Flutter SDK (a git checkout) in C:\actions-runner\tools\flutter: downloading
+      # it there takes many minutes. A different pinned version is checked out in place the first time it is
+      # needed. safe.directory: the SDK may belong to another account than the runner's.
+      - name: Use the laptop's Flutter SDK
+        if: runner.environment == 'self-hosted'
+        run: |
+          {
+            echo GIT_CONFIG_COUNT=1
+            echo GIT_CONFIG_KEY_0=safe.directory
+            echo GIT_CONFIG_VALUE_0='*'
+          } >> "$GITHUB_ENV"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
+          sdk=$(cygpath -u 'C:\actions-runner\tools\flutter')
+          version() { "$sdk/bin/flutter" --version --machine | sed -n 's/.*"frameworkVersion": *"\([^"]*\)".*/\1/p'; }
+          if [[ "$(version)" != "$FLUTTER_VERSION" ]]; then
+            git -C "$sdk" fetch origin tag "$FLUTTER_VERSION"
+            git -C "$sdk" checkout --force "$FLUTTER_VERSION"
+          fi
+          [[ "$(version)" == "$FLUTTER_VERSION" ]] || { echo "::error::laptop Flutter is not $FLUTTER_VERSION"; exit 1; }
+          cygpath -w "$sdk/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-java@v4    # Test Lab's exit address check compiles Java; GitHub's Linux image has it
         if: runner.environment == 'self-hosted'
         with:
