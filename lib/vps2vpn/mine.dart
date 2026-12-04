@@ -14,8 +14,7 @@ import 'package:fl_clash/vps2vpn/devices.dart';
 import 'package:fl_clash/vps2vpn/feedback.dart';
 import 'package:fl_clash/vps2vpn/flags.dart';
 import 'package:fl_clash/vps2vpn/kit.dart';
-import 'package:fl_clash/vps2vpn/panel.dart'
-    show vpsMemberNowProvider, vpsMemberProvider;
+import 'package:fl_clash/vps2vpn/panel.dart' show vpsMemberNowProvider;
 import 'package:fl_clash/vps2vpn/profile_health.dart';
 import 'package:fl_clash/vps2vpn/qr_view.dart';
 import 'package:fl_clash/vps2vpn/shell.dart';
