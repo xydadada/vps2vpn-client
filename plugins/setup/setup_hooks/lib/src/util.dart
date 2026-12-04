@@ -62,6 +62,7 @@ ProcessResult runCommand(
   String? workingDirectory,
   Map<String, String>? environment,
   bool includeParentEnvironment = true,
+  Encoding stdoutEncoding = systemEncoding,
 }) {
   _log.finer('Running: $executable ${arguments.join(' ')}');
   if (environment != null && environment.isNotEmpty) {
@@ -73,7 +74,7 @@ ProcessResult runCommand(
     workingDirectory: workingDirectory,
     environment: _withToolSearchPath(environment),
     includeParentEnvironment: includeParentEnvironment,
-    stdoutEncoding: systemEncoding,
+    stdoutEncoding: stdoutEncoding,
     stderrEncoding: systemEncoding,
   );
   final out = (result.stdout as String).trim();
