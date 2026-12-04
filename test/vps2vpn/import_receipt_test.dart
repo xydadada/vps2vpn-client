@@ -5,6 +5,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/vps2vpn/clipboard_import.dart';
 import 'package:fl_clash/vps2vpn/kit.dart';
+import 'package:fl_clash/vps2vpn/panel.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -33,6 +34,16 @@ class _Imports extends ProfilesAction {
     final profile = await receipt.future;
     if (profile != null) ref.read(profilesProvider.notifier).put(profile);
     return profile;
+  }
+
+  final sources = <Profile>[];
+
+  @override
+  Future<void> changeProfileSource(
+    Profile profile, {
+    bool showLoading = false,
+  }) async {
+    sources.add(profile);
   }
 }
 
@@ -154,6 +165,34 @@ void main() {
     imports.receipt.complete(_profile(1, second));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(VpsButton, 'Import'), findsNothing);
+  });
+
+  testWidgets('a new link for a dead one replaces it instead of adding', (
+    tester,
+  ) async {
+    const dead = 'https://panel.example/s/AbCdEf0123456789xyzQ';
+    const fresh = 'https://panel.example/s/ZyXwVu9876543210abcD';
+    final current = _profile(7, dead);
+    container.dispose();
+    container = ProviderContainer(
+      overrides: [
+        profilesProvider.overrideWith(() => TestProfiles([current])),
+        profilesActionProvider.overrideWith(() => imports),
+        currentProfileProvider.overrideWithValue(current),
+        vpsMemberProvider.overrideWith(
+          (ref) async => const VpsMemberResult(linkChanged: true),
+        ),
+      ],
+    );
+    globalState.container = container;
+    await container.read(vpsMemberProvider.future);
+    clipboard = fresh;
+    await pump(tester, const VpsClipboardOffer());
+    await tester.tap(find.widgetWithText(VpsButton, 'Replace'));
+    await tester.pumpAndSettle();
+    expect(imports.links, isEmpty);
+    expect(imports.sources.single.id, 7);
+    expect(imports.sources.single.url, fresh);
   });
 
   testWidgets('an ordinary replacement clipboard clears the stale offer', (

@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
+import 'package:fl_clash/vps2vpn/profile_health.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -62,6 +64,43 @@ Future<VpsImportResult> vpsImportLink(WidgetRef ref, String link) async {
   } catch (_) {
     return VpsImportResult.failed;
   }
+}
+
+/// Points [profile] at [link] and downloads it; the old link stays when the
+/// new one fails. Answers why it failed, or null.
+Future<String?> vpsReplaceProfileLink(
+  ProviderContainer container,
+  Profile profile,
+  String link,
+) async {
+  try {
+    await container
+        .read(profilesActionProvider.notifier)
+        .changeProfileSource(profile.copyWith(url: link), showLoading: true);
+    return null;
+  } catch (e) {
+    final latest = container.read(profilesProvider).getProfile(profile.id);
+    if (latest != null && latest.url == link) {
+      container
+          .read(profilesProvider.notifier)
+          .put(latest.copyWith(url: profile.url));
+    }
+    return vpsUpdateErrorText(e);
+  }
+}
+
+/// The current subscription when the panel no longer knows its link and
+/// [link] is a new link from the same panel: that one is replaced, not
+/// imported beside it.
+Profile? vpsLinkReplaces(WidgetRef ref, String link) {
+  final current = ref.read(currentProfileProvider);
+  if (current == null ||
+      ref.read(vpsMemberProvider).value?.linkChanged != true ||
+      vpsApiBase(link) == null ||
+      vpsLinkSource(link) != vpsLinkSource(current.url)) {
+    return null;
+  }
+  return current;
 }
 
 String? vpsImportNote(
@@ -145,12 +184,23 @@ class _VpsClipboardOfferState extends ConsumerState<VpsClipboardOffer> {
       });
       return;
     }
-    final result = await vpsImportLink(ref, link);
+    final stale = vpsLinkReplaces(ref, link);
+    final String? failure;
+    if (stale != null) {
+      failure = await vpsReplaceProfileLink(
+        ProviderScope.containerOf(context, listen: false),
+        stale,
+        link,
+      );
+    } else {
+      final result = await vpsImportLink(ref, link);
+      failure = mounted ? vpsImportNote(context, result) : null;
+    }
     if (!mounted) return;
     setState(() {
       _busy = false;
-      _note = vpsImportNote(context, result);
-      if (result == VpsImportResult.added) {
+      _note = failure;
+      if (failure == null) {
         _seen.add(link.hashCode);
         _link = null;
       }
@@ -159,9 +209,12 @@ class _VpsClipboardOfferState extends ConsumerState<VpsClipboardOffer> {
 
   @override
   Widget build(BuildContext context) {
-    if (_link == null) return const SizedBox.shrink();
+    final link = _link;
+    if (link == null) return const SizedBox.shrink();
     final p = VpsPalette.of(context);
     final first = ref.watch(profilesProvider.select((s) => s.isEmpty));
+    ref.watch(vpsMemberProvider.select((s) => s.value?.linkChanged));
+    final replaces = vpsLinkReplaces(ref, link) != null;
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: VpsCard(
@@ -180,7 +233,13 @@ class _VpsClipboardOfferState extends ConsumerState<VpsClipboardOffer> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        first
+                        replaces
+                            ? tr(
+                                context,
+                                '剪贴板里有新的订阅链接，可替换已失效的那条',
+                                'A new link on your clipboard can replace the one that stopped working',
+                              )
+                            : first
                             ? tr(
                                 context,
                                 '剪贴板里有一个订阅链接',
@@ -220,6 +279,8 @@ class _VpsClipboardOfferState extends ConsumerState<VpsClipboardOffer> {
                 VpsButton(
                   label: _busy
                       ? tr(context, '导入中…', 'Importing…')
+                      : replaces
+                      ? tr(context, '替换', 'Replace')
                       : tr(context, '导入', 'Import'),
                   filled: true,
                   onTap: _busy ? null : _import,
