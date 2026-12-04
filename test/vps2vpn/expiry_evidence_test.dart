@@ -151,6 +151,14 @@ void main() {
                 : label,
             findsOneWidget,
           );
+          if (home) {
+            // The panel's date is the value; the tile does not repeat it.
+            final date = vpsDateText(context, member.expireDay!.date!);
+            expect(
+              find.text(locale == 'en' ? 'Until $date' : '$date到期'),
+              locale == 'en' ? findsNothing : findsOneWidget,
+            );
+          }
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox.shrink());
         },
