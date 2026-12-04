@@ -87,6 +87,7 @@ func handleHostNetworkChanged() {
 // cannot reach is left before the traffic piles onto it.
 func handleNetworkReset() {
 	handleResetNetwork()
+	udpCheckNetworkChanged()
 	checkSmartGroups()
 }
 
