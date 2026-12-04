@@ -66,13 +66,13 @@ void main() {
     expect(report, isNot(contains('No IPv6')));
   });
 
-  testWidgets('one successful IPv6 direction does not prove no leak', (
+  testWidgets('a routed IPv6 answer alone does not prove no leak', (
     tester,
   ) async {
     final context = await _context(tester);
     for (final facts in const [
       VpsExitFacts(ipv6Exit: _routed, dns: _dns),
-      VpsExitFacts(ipv6Local: _local, dns: _dns),
+      VpsExitFacts(ipv6Exit: _routed, dns: _dns, hasGlobalIpv6: true),
     ]) {
       final rows = _findings(context, facts);
       expect(
@@ -82,6 +82,45 @@ void main() {
       expect(vpsExitHeading(context, rows), 'Checks incomplete');
       expect(vpsExitVerdict(context, rows), contains('1 check incomplete'));
     }
+  });
+
+  testWidgets('IPv6 that opens only directly does not go out directly', (
+    tester,
+  ) async {
+    final context = await _context(tester);
+    final rows = _findings(
+      context,
+      const VpsExitFacts(ipv6Local: _local, dns: _dns),
+    );
+    final ipv6 = rows.singleWhere((row) => row.title == 'IPv6 exit');
+    expect(ipv6.level, VpsFindingLevel.none);
+    expect(ipv6.incomplete, isFalse);
+    expect(ipv6.value, contains('none go out directly'));
+    expect(vpsExitHeading(context, rows), 'All good');
+  });
+
+  testWidgets('a device without IPv6 completes the IPv6 check', (
+    tester,
+  ) async {
+    final context = await _context(tester);
+    for (final facts in const [
+      VpsExitFacts(dns: _dns, hasGlobalIpv6: false),
+      VpsExitFacts(ipv6Exit: _routed, dns: _dns, hasGlobalIpv6: false),
+    ]) {
+      final rows = _findings(context, facts);
+      final ipv6 = rows.singleWhere((row) => row.title == 'IPv6 exit');
+      expect(ipv6.incomplete, isFalse);
+      expect(ipv6.level, VpsFindingLevel.good);
+      expect(vpsExitHeading(context, rows), 'All good');
+    }
+    final none = _findings(
+      context,
+      const VpsExitFacts(dns: _dns, hasGlobalIpv6: false),
+    );
+    expect(
+      none.singleWhere((row) => row.title == 'IPv6 exit').value,
+      'This device has no IPv6',
+    );
   });
 
   testWidgets('a DNS failure remains visible after a complete IPv6 check', (

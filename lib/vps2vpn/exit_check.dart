@@ -63,12 +63,42 @@ IpInfo? parseIpv6Answer(OutboundIpResult result) {
 }
 
 class VpsExitFacts {
-  const VpsExitFacts({this.ipv6Exit, this.ipv6Local, this.dns});
+  const VpsExitFacts({
+    this.ipv6Exit,
+    this.ipv6Local,
+    this.dns,
+    this.hasGlobalIpv6,
+  });
 
   /// IPv6 as the rules send it, and straight out of this computer.
   final IpInfo? ipv6Exit;
   final IpInfo? ipv6Local;
   final ({String ip, String geo})? dns;
+
+  /// Whether any adapter here holds a global IPv6 address; null when that
+  /// could not be read. Without one, IPv6 has no way out but the node.
+  final bool? hasGlobalIpv6;
+}
+
+/// Whether this device has a global unicast IPv6 address (2000::/3) on any
+/// adapter; null when the adapters cannot be listed. The Core's own adapter
+/// uses a unique-local address (fdfe:dcba:9876::1), so it does not count.
+Future<bool?> vpsHasGlobalIpv6() async {
+  try {
+    final adapters = await NetworkInterface.list(
+      type: InternetAddressType.IPv6,
+    );
+    return adapters.any(
+      (adapter) => adapter.addresses.any(
+        (a) =>
+            a.type == InternetAddressType.IPv6 &&
+            a.rawAddress.length == 16 &&
+            a.rawAddress[0] & 0xE0 == 0x20,
+      ),
+    );
+  } catch (_) {
+    return null;
+  }
 }
 
 Future<OutboundIpResult?> vpsAskCore(
@@ -122,6 +152,7 @@ final vpsExitFactsProvider = FutureProvider.autoDispose<VpsExitFacts>((
     12,
     (_) => 'abcdefghijklmnopqrstuvwxyz0123456789'[Random.secure().nextInt(36)],
   ).join();
+  final globalIpv6 = vpsHasGlobalIpv6();
   final answers = await Future.wait([
     vpsAskCore(core, routedOutbound, ipv6),
     vpsAskCore(core, directOutbound, ipv6),
@@ -132,6 +163,7 @@ final vpsExitFactsProvider = FutureProvider.autoDispose<VpsExitFacts>((
     ipv6Exit: answers[0] == null ? null : parseIpv6Answer(answers[0]!),
     ipv6Local: answers[1] == null ? null : parseIpv6Answer(answers[1]!),
     dns: dns == null || dns.error != null ? null : parseEdnsAnswer(dns.body),
+    hasGlobalIpv6: await globalIpv6,
   );
 });
 
@@ -311,7 +343,14 @@ List<VpsFinding> vpsExitFindings(
   if (facts != null) {
     final v6 = facts.ipv6Exit;
     final local = facts.ipv6Local;
-    final incomplete = v6 == null || local == null;
+    // No global address here: IPv6 cannot go out directly. An IPv4-only
+    // network would otherwise read "incomplete" on every check.
+    final noLocalIpv6 = local == null && facts.hasGlobalIpv6 == false;
+    // IPv6 opens straight from here but not the way the rules send it: it
+    // does not go out directly (the node has no IPv6, say).
+    final notRouted = v6 == null && local != null;
+    final incomplete =
+        !noLocalIpv6 && !notRouted && (v6 == null || local == null);
     final leaks = v6 != null && local != null && vpsSameIp(v6.ip, local.ip);
     final elsewhere =
         !leaks &&
@@ -329,12 +368,20 @@ List<VpsFinding> vpsExitFindings(
               )
             : v6 != null
             ? countryName(context, v6.countryCode)
+            : notRouted
+            ? tr(
+                context,
+                '经节点打不开 IPv6 网站，没有直连',
+                'IPv6 sites do not open through the node; none go out directly',
+              )
+            : noLocalIpv6
+            ? tr(context, '本机没有 IPv6', 'This device has no IPv6')
             : tr(context, '未能确认', 'Could not confirm'),
         leaks
             ? VpsFindingLevel.bad
             : elsewhere
             ? VpsFindingLevel.warn
-            : incomplete
+            : incomplete || notRouted
             ? VpsFindingLevel.none
             : VpsFindingLevel.good,
         incomplete: incomplete,

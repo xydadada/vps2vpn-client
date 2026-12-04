@@ -132,8 +132,33 @@ Future<VpsProfileSnapshot> Function(int profileId) vpsReadSnapshot =
       }
     };
 
+/// [bytes] less the comment lines and blank lines it starts with (and a
+/// BOM). Our panel stamps the first line with the minute it built the file
+/// ("# vps2vpn <name> - 2026-12-04 08:15"), so a digest of the whole file
+/// changes on every fetch and every update would look like a change.
+List<int> vpsSnapshotContent(List<int> bytes) {
+  var i =
+      bytes.length >= 3 &&
+          bytes[0] == 0xEF &&
+          bytes[1] == 0xBB &&
+          bytes[2] == 0xBF
+      ? 3
+      : 0;
+  while (i < bytes.length) {
+    var j = i;
+    while (j < bytes.length && (bytes[j] == 0x20 || bytes[j] == 0x09)) {
+      j++;
+    }
+    final blank = j >= bytes.length || bytes[j] == 0x0A || bytes[j] == 0x0D;
+    if (!blank && bytes[j] != 0x23) break;
+    final newline = bytes.indexOf(0x0A, j);
+    i = newline < 0 ? bytes.length : newline + 1;
+  }
+  return i == 0 ? bytes : bytes.sublist(i);
+}
+
 VpsProfileSnapshot vpsSnapshotOf(List<int> bytes) {
-  final digest = sha1.convert(bytes).toString();
+  final digest = sha1.convert(vpsSnapshotContent(bytes)).toString();
   try {
     final doc = loadPlainYaml(utf8.decode(bytes, allowMalformed: true));
     final proxies = doc is Map ? doc['proxies'] : null;

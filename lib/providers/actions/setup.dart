@@ -38,6 +38,9 @@ class SetupAction extends _$SetupAction {
 
   Timer? _runtimeTimer;
   final _setupScheduler = SerialTaskScheduler();
+
+  bool get _advancedMode =>
+      ref.read(appSettingProvider).advancedMode || vps2vpnUpstreamUi;
   final _listenerScheduler = SerialTaskScheduler();
   _RunRequest? _latestRunRequest;
   DateTime? _startTime;
@@ -463,7 +466,11 @@ class SetupAction extends _$SetupAction {
     );
   }
 
+  /// Simple mode offers smart routing and proxy-all only. A direct-mode
+  /// hotkey set up in advanced mode would otherwise leave it "connected"
+  /// while routing nothing, with the tray ticking "Rule mode".
   void changeMode(Mode mode) {
+    if (!visibleModes(_advancedMode).contains(mode)) mode = Mode.rule;
     ref
         .read(patchClashConfigProvider.notifier)
         .update((state) => state.copyWith(mode: mode));

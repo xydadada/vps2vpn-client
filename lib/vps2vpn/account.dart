@@ -174,9 +174,9 @@ String vpsAccountBlockHint(BuildContext context, VpsAccountBlock block) =>
     switch (block) {
       VpsAccountBlock.linkChanged => tr(
         context,
-        '请向管理员获取新链接，复制后在「设置」中点击「从剪贴板粘贴」。',
+        '请向管理员获取新链接，复制后在「设置」的订阅卡片上点击「替换链接」。',
         'Ask the admin for the new link, copy it and ${vpsClick()} '
-            '"Paste from clipboard" in Settings.',
+            '"Replace link" on the subscription in Settings.',
       ),
       VpsAccountBlock.devices => tr(
         context,
@@ -346,9 +346,10 @@ class VpsAccountCard extends ConsumerWidget {
         lines: [
           tr(
             context,
-            '服务器已不再接受这个链接。请向管理员获取新链接，复制后点击「从剪贴板粘贴」。',
+            '服务器已不再接受这个链接。请向管理员获取新链接，复制后点击下方订阅上的「替换链接」。',
             'The server no longer accepts this link. Ask the admin for the '
-                'new one, copy it and ${vpsClick()} "Paste from clipboard".',
+                'new one, copy it and ${vpsClick()} "Replace link" on the '
+                'subscription below.',
           ),
         ],
         action: refresh,

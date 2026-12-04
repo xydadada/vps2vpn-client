@@ -101,6 +101,37 @@ void main() {
     expect(c.read(vpsProfileHealthProvider).containsKey(7), isFalse);
   });
 
+  test('the time stamp in the leading comment is no change', () {
+    VpsProfileSnapshot fetched(String at) => vpsSnapshotOf(
+      utf8.encode(
+        '# vps2vpn Alice - $at\r\n\n'
+        '{"proxies": [{"name": "A", "type": "ss"}]}',
+      ),
+    );
+    final first = fetched('2026-12-04 08:15');
+    expect(first.nodes, ['A']);
+    expect(fetched('2026-12-04 09:40').digest, first.digest);
+    expect(
+      vpsSnapshotOf(
+        utf8.encode(
+          '# vps2vpn Alice - 2026-12-04 09:40\n'
+          '{"proxies": [{"name": "B", "type": "ss"}]}',
+        ),
+      ).digest,
+      isNot(first.digest),
+    );
+    // A comment inside the content still counts: only the head is skipped.
+    expect(
+      vpsSnapshotContent(utf8.encode('# a\nkey: 1\n# b\n')),
+      utf8.encode('key: 1\n# b\n'),
+    );
+    expect(vpsSnapshotContent(utf8.encode('key: 1')), utf8.encode('key: 1'));
+    expect(
+      vpsSnapshotContent(utf8.encode('\uFEFF# a\n  \nkey: 1')),
+      utf8.encode('key: 1'),
+    );
+  });
+
   test('reads node names from YAML and from our JSON profile', () {
     final yaml = vpsSnapshotOf(
       utf8.encode(
