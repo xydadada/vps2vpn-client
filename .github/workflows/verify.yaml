@@ -98,10 +98,16 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Remove git locks a cancelled run left in the laptop's checkout
-        if: runner.environment == 'self-hosted'   # one job at a time there, so no git is running now
+      # The laptop reuses one checkout for every job. A cancelled run can leave git locks (one job at a time
+      # there, so no git is running now), and actions/checkout cleans only the top repository: the Go core
+      # patches an earlier job applied in core/Clash.Meta would stay and make the next `git apply` refuse.
+      - name: Reset the laptop's checkout
+        if: runner.environment == 'self-hosted'
         shell: bash
-        run: find "$GITHUB_WORKSPACE/.git" -name '*.lock' -type f -delete 2>/dev/null || true
+        run: |
+          [[ -d "$GITHUB_WORKSPACE/.git" ]] || exit 0
+          find "$GITHUB_WORKSPACE/.git" -name '*.lock' -type f -delete || true
+          git -C "$GITHUB_WORKSPACE" submodule foreach --recursive --quiet 'git reset --hard --quiet && git clean -ffdxq' || true
       - uses: actions/checkout@v4
         with:
           submodules: recursive
@@ -126,10 +132,16 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Remove git locks a cancelled run left in the laptop's checkout
-        if: runner.environment == 'self-hosted'   # one job at a time there, so no git is running now
+      # The laptop reuses one checkout for every job. A cancelled run can leave git locks (one job at a time
+      # there, so no git is running now), and actions/checkout cleans only the top repository: the Go core
+      # patches an earlier job applied in core/Clash.Meta would stay and make the next `git apply` refuse.
+      - name: Reset the laptop's checkout
+        if: runner.environment == 'self-hosted'
         shell: bash
-        run: find "$GITHUB_WORKSPACE/.git" -name '*.lock' -type f -delete 2>/dev/null || true
+        run: |
+          [[ -d "$GITHUB_WORKSPACE/.git" ]] || exit 0
+          find "$GITHUB_WORKSPACE/.git" -name '*.lock' -type f -delete || true
+          git -C "$GITHUB_WORKSPACE" submodule foreach --recursive --quiet 'git reset --hard --quiet && git clean -ffdxq' || true
       - uses: actions/checkout@v4
         with:
           submodules: recursive
@@ -234,10 +246,16 @@ jobs:
     runs-on: ${{ matrix.laptop && needs.where.outputs.laptop == 'true' && fromJSON('["self-hosted","vps2vpn-laptop"]') || matrix.os }}
     timeout-minutes: 30
     steps:
-      - name: Remove git locks a cancelled run left in the laptop's checkout
-        if: runner.environment == 'self-hosted'   # one job at a time there, so no git is running now
+      # The laptop reuses one checkout for every job. A cancelled run can leave git locks (one job at a time
+      # there, so no git is running now), and actions/checkout cleans only the top repository: the Go core
+      # patches an earlier job applied in core/Clash.Meta would stay and make the next `git apply` refuse.
+      - name: Reset the laptop's checkout
+        if: runner.environment == 'self-hosted'
         shell: bash
-        run: find "$GITHUB_WORKSPACE/.git" -name '*.lock' -type f -delete 2>/dev/null || true
+        run: |
+          [[ -d "$GITHUB_WORKSPACE/.git" ]] || exit 0
+          find "$GITHUB_WORKSPACE/.git" -name '*.lock' -type f -delete || true
+          git -C "$GITHUB_WORKSPACE" submodule foreach --recursive --quiet 'git reset --hard --quiet && git clean -ffdxq' || true
       - uses: actions/checkout@v4
       - name: Keep the Cargo build outside the checkout on the laptop, and use its PowerShell 7
         if: runner.environment == 'self-hosted'
