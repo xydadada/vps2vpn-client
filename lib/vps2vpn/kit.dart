@@ -2,10 +2,8 @@
 // buttons, switches, segmented control, logo and line icons.
 // Everything simple mode draws comes from here, so the look stays one system.
 
-import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:fl_clash/ui/fonts.dart';
 import 'package:prism_ui/prism_ui.dart'
@@ -1978,7 +1976,6 @@ class VpsBackdrop extends StatelessWidget {
                       size: 720,
                     ),
                   ),
-                Positioned.fill(child: _Grain(dy: lift)),
                 if (child != null) Positioned.fill(child: child),
               ],
             );
@@ -1989,97 +1986,6 @@ class VpsBackdrop extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Premultiplied: a colour above its alpha is read as light added, which
-/// turned the grain into full-strength static.
-@visibleForTesting
-Uint8List vpsGrainPixels(int side) {
-  final random = math.Random(7);
-  final pixels = Uint8List(side * side * 4);
-  for (var i = 0; i < pixels.length; i += 4) {
-    final alpha = random.nextInt(9);
-    final light = random.nextBool() ? alpha : 0;
-    pixels
-      ..[i] = light
-      ..[i + 1] = light
-      ..[i + 2] = light
-      ..[i + 3] = alpha;
-  }
-  return pixels;
-}
-
-/// A faint film grain over the glows, so their gradients do not band.
-class _Grain extends StatefulWidget {
-  const _Grain({this.dy = 0});
-
-  final double dy;
-
-  @override
-  State<_Grain> createState() => _GrainState();
-}
-
-class _GrainState extends State<_Grain> {
-  static Future<ui.Image>? _tile;
-
-  static Future<ui.Image> _make() {
-    const side = 128;
-    final pixels = vpsGrainPixels(side);
-    final done = Completer<ui.Image>();
-    ui.decodeImageFromPixels(
-      pixels,
-      side,
-      side,
-      ui.PixelFormat.rgba8888,
-      done.complete,
-    );
-    return done.future;
-  }
-
-  ui.Image? _image;
-
-  @override
-  void initState() {
-    super.initState();
-    (_tile ??= _make()).then((image) {
-      if (mounted) setState(() => _image = image);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final image = _image;
-    if (image == null) return const SizedBox.shrink();
-    return IgnorePointer(
-      child: RepaintBoundary(
-        child: CustomPaint(painter: _GrainPainter(image, widget.dy)),
-      ),
-    );
-  }
-}
-
-class _GrainPainter extends CustomPainter {
-  _GrainPainter(this.image, this.dy);
-
-  final ui.Image image;
-  final double dy;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()
-        ..shader = ImageShader(
-          image,
-          TileMode.repeated,
-          TileMode.repeated,
-          Matrix4.translationValues(0, dy, 0).storage,
-        ),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_GrainPainter old) => old.image != image || old.dy != dy;
 }
 
 class _Glow extends StatelessWidget {

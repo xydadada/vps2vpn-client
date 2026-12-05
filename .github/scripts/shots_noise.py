@@ -1,8 +1,8 @@
 """Fails when the page background outside the cards is noisy.
 
-The background is a smooth glow under a grain of a few percent. A strip of
+The background is a smooth glow with no texture. A strip of
 the left and right margins, away from the cards, should differ little from
-one pixel to the next; static (a broken grain tile, a dithering bug) shows
+one pixel to the next; static (a texture or a dithering bug) shows
 as a large mean difference between neighbours.
 """
 import sys
