@@ -56,6 +56,22 @@ bool vpsLooksLikeSubscription(String copied, String link) {
       );
 }
 
+/// The profile that already holds [link]'s subscription: the same link or,
+/// for a vps2vpn panel, the same account however the link is written
+/// (http or https, with or without `?format=clash`). Null when none does.
+Profile? vpsProfileWithLink(Iterable<Profile> profiles, String link) {
+  final wanted = link.trim();
+  final base = vpsApiBase(wanted);
+  for (final profile in profiles) {
+    final url = profile.url.trim();
+    if (url.isEmpty) continue;
+    if (url == wanted || (base != null && vpsApiBase(url) == base)) {
+      return profile;
+    }
+  }
+  return null;
+}
+
 Future<VpsImportResult> vpsImportLink(WidgetRef ref, String link) async {
   final action = ref.read(profilesActionProvider.notifier);
   try {
@@ -160,7 +176,7 @@ class _VpsClipboardOfferState extends ConsumerState<VpsClipboardOffer> {
   bool _eligible(String? link) =>
       link != null &&
       !_seen.contains(link.hashCode) &&
-      !ref.read(profilesProvider).any((p) => p.url == link);
+      vpsProfileWithLink(ref.read(profilesProvider), link) == null;
 
   void _dismiss() {
     _lookGeneration++;
