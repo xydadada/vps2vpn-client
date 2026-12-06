@@ -15,10 +15,12 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch or PR cancels the older run.
+# A newer push to the same branch or PR cancels the older run, except on vps2vpn: with many merges a minute
+# apart every run there was cancelled, so the branch never finished a check. There the running one completes
+# and only the newest push waits behind it.
 concurrency:
   group: verify-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'source' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/vps2vpn' }}
 
 # Runner slots are shared by every branch of both repositories, and a run spends far longer waiting for one
 # than running. A PR from a branch of this repository already has the push run on the same commit, whose
