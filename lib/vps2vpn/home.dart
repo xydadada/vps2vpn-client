@@ -25,6 +25,7 @@ import 'package:fl_clash/vps2vpn/node_status.dart';
 import 'package:fl_clash/vps2vpn/notice.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
 import 'package:fl_clash/vps2vpn/screenshots.dart';
+import 'package:fl_clash/vps2vpn/server_switch.dart';
 import 'package:fl_clash/vps2vpn/servers.dart';
 import 'package:fl_clash/vps2vpn/shell.dart';
 import 'package:fl_clash/vps2vpn/stale_refresh.dart';
@@ -518,6 +519,7 @@ class VpsHomePage extends ConsumerWidget {
         const VpsDeviceRemovedNotice(),
         const VpsFeedbackNotice(),
         const VpsSubscriptionNotice(),
+        const VpsServerSwitchNotice(),
         // Android would announce every read of the clipboard.
         if (!Platform.isAndroid) const VpsClipboardOffer(),
         const _Hero(),

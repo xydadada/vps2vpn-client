@@ -15,6 +15,7 @@ import 'package:fl_clash/vps2vpn/crash_restart.dart';
 import 'package:fl_clash/vps2vpn/devices.dart';
 import 'package:fl_clash/vps2vpn/feedback.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
+import 'package:fl_clash/vps2vpn/server_switch.dart';
 import 'package:fl_clash/vps2vpn/stale_refresh.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -58,6 +59,7 @@ class _CoreContainerState extends ConsumerState<CoreManager>
     ref.watch(vpsDeviceSyncProvider);
     ref.watch(vpsDeviceFeatureOffProvider);
     ref.watch(vpsKickResumeProvider);
+    ref.watch(vpsServerSwitchProvider);
     return widget.child;
   }
 
