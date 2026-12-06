@@ -713,7 +713,8 @@ class _HeroState extends ConsumerState<_Hero> {
     final mode = ref.watch(patchClashConfigProvider.select((s) => s.mode));
     // What the panel says about the account outranks what the Core says:
     // connected to a server that refuses you is not connected.
-    final block = vpsAccountBlock(ref.watch(vpsMemberNowProvider).value);
+    final memberNow = ref.watch(vpsMemberNowProvider).value;
+    final block = vpsAccountBlock(memberNow);
     final delay = group == null || !on
         ? null
         : ref.watch(
@@ -846,7 +847,7 @@ class _HeroState extends ConsumerState<_Hero> {
                 '${vpsClick()} "Import"',
           )
         : block != null
-        ? vpsAccountBlockHint(context, block)
+        ? vpsAccountBlockHint(context, block, member: memberNow?.member)
         : removed
         ? tr(context, '处理方法见上方提示。', 'The note above says what to do.')
         : failure ??

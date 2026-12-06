@@ -352,6 +352,7 @@ class VpsMember {
     this.feedbackUnread = 0,
     this.feedbackReplies,
     this.devices = false,
+    this.requests = false,
     this.configVersion,
     this.ai,
     this.client,
@@ -393,6 +394,10 @@ class VpsMember {
   /// The unread replies as "id:answered_at"; null on panels without it.
   final List<String>? feedbackReplies;
   final bool devices;
+
+  /// The member may ask for more data on the member centre (server 0.2.57+
+  /// `features.requests`); false on older and other panels.
+  final bool requests;
 
   /// Changes whenever this account's subscription would; null on other panels.
   final String? configVersion;
@@ -476,6 +481,10 @@ class VpsMember {
       },
       devices: switch (json['features']) {
         final Map features => features['devices'] == true,
+        _ => false,
+      },
+      requests: switch (json['features']) {
+        final Map features => features['requests'] == true,
         _ => false,
       },
       configVersion: switch (json['config_version']) {
