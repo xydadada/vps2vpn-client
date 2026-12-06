@@ -1,0 +1,109 @@
+import 'dart:convert';
+
+import 'package:fl_clash/common/service_probe.dart';
+import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/providers/outbound_ip.dart';
+import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/providers/routed_probe.dart';
+import 'package:fl_clash/providers/service_status.dart';
+import 'package:fl_clash/state.dart';
+import 'package:fl_clash/vps2vpn/devices.dart';
+import 'package:fl_clash/vps2vpn/home.dart';
+import 'package:fl_clash/vps2vpn/panel.dart';
+import 'package:fl_clash/vps2vpn/tun_ready.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/test_app.dart';
+import '../helpers/test_profiles.dart';
+
+const _profile = Profile(id: 1, autoUpdateDuration: Duration.zero);
+
+class _Ips extends OutboundIpProbe {
+  @override
+  RoutedProbeState<String, IpInfo> build() => const RoutedProbeState();
+  @override
+  void watch(String target) {}
+  @override
+  void unwatch(String target) {}
+}
+
+class _Services extends ServiceStatus {
+  @override
+  RoutedProbeState<ServiceTarget, ServiceCheck> build() =>
+      const RoutedProbeState();
+  @override
+  void watch(ServiceTarget target) {}
+  @override
+  void unwatch(ServiceTarget target) {}
+}
+
+class _Removed extends VpsRemoved {
+  @override
+  Set<int> build() => const {};
+}
+
+void main() {
+  testWidgets('the uptime tick rebuilds the uptime chip, not the hero', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1100, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final container = ProviderContainer(
+      overrides: [
+        profilesProvider.overrideWith(() => TestProfiles([_profile])),
+        currentProfileProvider.overrideWithValue(_profile),
+        currentGroupsStateProvider.overrideWithValue(
+          const GroupsState(value: []),
+        ),
+        isStartProvider.overrideWithValue(true),
+        outboundIpProbeProvider.overrideWith(_Ips.new),
+        serviceStatusProvider.overrideWith(_Services.new),
+        vpsRemovedProvider.overrideWith(_Removed.new),
+        vpsTunReadyProvider.overrideWith(
+          (ref) => Stream.value(VpsTunReadiness.ready),
+        ),
+        vpsMemberProvider.overrideWith(
+          (ref) async => VpsMemberResult(
+            member: VpsMember.fromJson(
+              jsonDecode(
+                    '{"name":"A","enabled":true,"used_up":1024,'
+                    '"quota_gb":10,"quota_eff":10}',
+                  )
+                  as Map<String, Object?>,
+            ),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    globalState.container = container;
+    await container.read(vpsMemberProvider.future);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const TestApp(
+          includeNavigatorKey: false,
+          locale: Locale('en'),
+          child: VpsHomePage(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    final rebuilt = <String>[];
+    debugOnRebuildDirtyWidget = (e, _) =>
+        rebuilt.add(e.widget.runtimeType.toString());
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    container.read(runTimeProvider.notifier).value = 61000;
+    await tester.pump(const Duration(milliseconds: 16));
+    debugOnRebuildDirtyWidget = null;
+    expect(find.text('Up 00:01:01'), findsOneWidget);
+    expect(rebuilt, contains('_UpTimeChip'));
+    expect(rebuilt, isNot(contains('_Hero')));
+    expect(rebuilt.length, lessThan(12));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}

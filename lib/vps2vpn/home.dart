@@ -678,7 +678,6 @@ class _HeroState extends ConsumerState<_Hero> {
     final suspended = isStart && ref.watch(suspendProvider);
     final on = isStart && !suspended;
     final hasProfile = ref.watch(profilesProvider.select((s) => s.isNotEmpty));
-    final runTime = ref.watch(runTimeProvider);
     final info = _exit.steady(
       ref
           .watch(
@@ -1057,15 +1056,7 @@ class _HeroState extends ConsumerState<_Hero> {
                 ?latencyChip,
                 if (on && info != null && line != null)
                   VpsChip(label: line, color: p.soft),
-                if (on)
-                  VpsChip(
-                    label: tr(
-                      context,
-                      '时长 ${getTimeText(runTime)}',
-                      'Up ${getTimeText(runTime)}',
-                    ),
-                    color: p.soft,
-                  ),
+                if (on) const _UpTimeChip(),
               ],
             ),
           ),
@@ -1146,6 +1137,24 @@ class _HeroState extends ConsumerState<_Hero> {
           ),
         );
       },
+    );
+  }
+}
+
+/// Ticks every second, so the hero around it does not rebuild with it.
+class _UpTimeChip extends ConsumerWidget {
+  const _UpTimeChip();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final runTime = ref.watch(runTimeProvider);
+    return VpsChip(
+      label: tr(
+        context,
+        '时长 ${getTimeText(runTime)}',
+        'Up ${getTimeText(runTime)}',
+      ),
+      color: VpsPalette.of(context).soft,
     );
   }
 }
