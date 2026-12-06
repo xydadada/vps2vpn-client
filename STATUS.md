@@ -48,7 +48,7 @@
 | `wip-110-text-cap` | 维护者 | #110 | 写好，没进 CI |
 | `claude/project-thread-6pn32z` | 维护者 | #345 #346 | 业务逻辑审查第二轮：托盘线路名、到期卡重复日期（第一轮 #338–#342 已由 #343 合入）；PR 合入后可以删 |
 | `claude/project-thread-32c8qp` | 维护者 | #329 | 线路监视复用核心测速记录、闲置时不测；PR 合入后可以删 |
-| `claude/project-thread-urc2p4` | 维护者 | 补齐测试和自动构建 | verify 加格式、覆盖率下限、脚本 lint；dependabot；PR 合入后可以删 |
+| `claude/project-thread-urc2p4` | 维护者 | 补齐测试和自动构建 | verify 加覆盖率下限、脚本 lint；dependabot；PR 合入后可以删 |
 | 2026-11-28 新出现的约 50 个 `fix/*`、`ci/*`、`test/*`、`security/*`、`ui/*`、`docs/*` 分支 | 外部 AI | 见 PR #276 | 2026-11-30 PR #276（`b1a9db01`）审过并合进了一批；还没合的先按下面「分拣全文」的优先级核对。合了的可以删 |
 
 ### 接下来（按顺序）
@@ -114,7 +114,7 @@
 ## 2. 构建、签名、发布流程（Windows）
 
 1. **改版本号**：`pubspec.yaml` 里 `version: 1.0.N+YYYYMMDDNN`，单独一个提交 `chore: version 1.0.N`。
-2. **推送前**：`git fetch private`，确认 `private/vps2vpn` 没有别人新推的提交，再推。每次推送都会触发 `verify.yaml`（源码检查：Dart 格式、analyze、全部测试和覆盖率下限、lint 测试，Linux 和 Windows 上的 Rust 测试，脚本的 shellcheck、ruff 和钩子测试）。**同一分支再推会取消正在跑的那次**，所以发布用的那次源码检查跑完之前不要往 `vps2vpn` 推。`vps2vpn.yaml`、`android.yaml`、`e2e.yaml`、`coexist.yaml` 都只能手动触发，推送不会取消它们。
+2. **推送前**：`git fetch private`，确认 `private/vps2vpn` 没有别人新推的提交，再推。每次推送都会触发 `verify.yaml`（源码检查：analyze、全部测试和覆盖率下限、lint 测试，Linux 和 Windows 上的 Rust 测试，脚本的 shellcheck、ruff 和钩子测试）。**同一分支再推会取消正在跑的那次**，所以发布用的那次源码检查跑完之前不要往 `vps2vpn` 推。`vps2vpn.yaml`、`android.yaml`、`e2e.yaml`、`coexist.yaml` 都只能手动触发，推送不会取消它们。
 3. **构建并发预发布**：
    ```
    gh workflow run vps2vpn.yaml --ref vps2vpn -f publish=true

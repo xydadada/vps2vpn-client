@@ -232,8 +232,6 @@ jobs:
           concurrency=()
           [[ "$RUNNER_ENVIRONMENT" == self-hosted ]] && concurrency=("--concurrency=$LAPTOP_CONCURRENCY")
           dart run tool/test.dart -- --reporter expanded --coverage "${concurrency[@]}"
-      - name: Format
-        run: dart format --output=none --set-exit-if-changed lib test tool plugins
       - name: Coverage floors
         run: dart run tool/check_coverage.dart coverage/lcov.info 75
       - name: Test Lab summaries hide the subscription

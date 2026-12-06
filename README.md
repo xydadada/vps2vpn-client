@@ -87,7 +87,7 @@ make core-check   # Go 核心的 gofmt 和 go vet
 make help         # 全部命令
 ```
 
-每次推送，GitHub 上的 `Source verification`（`.github/workflows/verify.yaml`）会跑：Go 核心测试、Dart 格式检查、analyze、全部测试和各目录覆盖率下限、Linux 与 Windows 上的 Rust 测试、脚本的 shellcheck 和 ruff 检查。Windows 安装包和安卓 APK 由 `vps2vpn.yaml`、`android.yaml` 手动触发构建，构建前先跑同一套源码检查。
+每次推送，GitHub 上的 `Source verification`（`.github/workflows/verify.yaml`）会跑：Go 核心测试、analyze、全部测试和各目录覆盖率下限、Linux 与 Windows 上的 Rust 测试、脚本的 shellcheck 和 ruff 检查。Windows 安装包和安卓 APK 由 `vps2vpn.yaml`、`android.yaml` 手动触发构建，构建前先跑同一套源码检查。
 
 ## 参与和反馈
 
