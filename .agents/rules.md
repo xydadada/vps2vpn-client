@@ -741,7 +741,7 @@ The project has no design library: `material_ui`, `cupertino_ui` and the SDK's
 neither package. Widgets come from `package:flutter/widgets.dart` and components, the
 `ThemeData` and the `ColorScheme` from `prism_ui`.
 
-Strings live in `arb/intl_{en,zh}.arb` — flat JSON. This fork supports English and Chinese only (see `HANDOFF.md`).
+Strings live in `arb/intl_{en,zh}.arb` — flat JSON. This fork supports English and Chinese only (see `STATUS.md`).
 Add a key to both current ARB files, then regenerate with
 `flutter gen-l10n`. A key missing from a locale is generated with its English text and reported as untranslated, so add
 the translation rather than leaving it out. The only metadata is in `intl_en.arb`: a message with more than one
