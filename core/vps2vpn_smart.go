@@ -556,10 +556,17 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 		if server == "" {
 			server = "\x00" + name
 		}
-		order, exists := servers[server]
+		// One entry address can forward to several exits (a relay port next
+		// to the machine's own lines): names that differ once the protocol
+		// is off are different servers.
+		key := server
+		if stem := vpsLineStem(name); stem != name {
+			key = server + "\x00" + stem
+		}
+		order, exists := servers[key]
 		if !exists {
 			order = len(servers)
-			servers[server] = order
+			servers[key] = order
 		}
 		lines = append(lines, line{name: name, addr: server, server: order, rank: rank})
 	}

@@ -822,3 +822,58 @@ func TestVpsAIProbeStatusTellsRefusalApart(t *testing.T) {
 		}
 	}
 }
+
+// The old panel's "移动优化" entry is a relay port on SG2's address that exits by SG.
+func TestVps2vpnSmartKeepsARelayEntryApartFromItsHost(t *testing.T) {
+	vpsOn(t)
+	raw := config.DefaultRawConfig()
+	sg, sg2, relay := "🇸🇬 新加坡 · 2.0x", "🇸🇬 新加坡2 · 5.0x", "🇸🇬 新加坡(移动优化) · 2.0x"
+	raw.Proxy = []map[string]any{
+		vpsReality(sg+" · Reality", "192.0.2.1"), vpsHy2(sg+" · Hysteria2", "192.0.2.1"),
+		vpsReality(sg+" · Reality-IPv6", "2001:db8::1"), vpsHy2(sg+" · HY2-IPv6", "2001:db8::1"),
+		vpsReality(sg2+" · Reality", "192.0.2.2"), vpsHy2(sg2+" · Hysteria2", "192.0.2.2"),
+		vpsReality(relay+" · Reality", "192.0.2.2"), vpsHy2(relay+" · Hysteria2", "192.0.2.2"),
+	}
+	var labels []any
+	for _, label := range []string{sg, sg2, relay} {
+		labels = append(labels, label)
+	}
+	raw.ProxyGroup = []map[string]any{{"name": "节点选择", "type": "select", "proxies": labels}}
+	for _, label := range []string{sg, sg2, relay} {
+		var members []any
+		for _, p := range raw.Proxy {
+			if strings.HasPrefix(vpsName(p), label+" · ") {
+				members = append(members, vpsName(p))
+			}
+		}
+		raw.ProxyGroup = append(raw.ProxyGroup, map[string]any{"name": label, "type": "fallback", "proxies": members,
+			"url": vpsProbeURL, "hidden": true})
+	}
+	raw.Rule = []string{"MATCH,节点选择"}
+	vps2vpnEnhance(raw, -1)
+
+	for _, g := range raw.ProxyGroup {
+		name := vpsName(g)
+		if !strings.HasPrefix(name, "⚡ 🇸🇬") {
+			continue
+		}
+		var members []string
+		switch m := g["proxies"].(type) {
+		case []string:
+			members = m
+		}
+		stems := map[string]bool{}
+		for _, m := range members {
+			stems[vpsLineStem(m)] = true
+		}
+		if len(stems) != 1 {
+			t.Fatalf("%s joins lines of different servers: %v", name, members)
+		}
+	}
+	if g := vpsGroup(raw, "⚡ "+sg); g == nil || len(g["proxies"].([]string)) != 4 {
+		t.Fatalf("SG = %v, want its IPv4 and IPv6 lines together", g)
+	}
+	if _, err := vpsParse(t, raw); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+}
