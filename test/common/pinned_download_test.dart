@@ -84,9 +84,8 @@ void main() {
     final other = sha256.convert(utf8.encode('other')).toString();
     await expectLater(
       _localSocket(
-        () => Request().getSubscriptionResponse(
-          pinnedLink(link('/s/a'), other)!,
-        ),
+        () =>
+            Request().getSubscriptionResponse(pinnedLink(link('/s/a'), other)!),
       ),
       throwsA(isA<DioException>()),
     );
@@ -127,8 +126,9 @@ void main() {
 
   test('downloadTarget never sends the fragment', () {
     expect(
-      downloadTarget('https://203.0.113.7:1/s/a?x=1#vps2vpn-pin=ab').uri
-          .toString(),
+      downloadTarget(
+        'https://203.0.113.7:1/s/a?x=1#vps2vpn-pin=ab',
+      ).uri.toString(),
       'https://203.0.113.7:1/s/a?x=1',
     );
   });

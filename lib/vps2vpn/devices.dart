@@ -564,11 +564,9 @@ Future<VpsKickResult?> vpsRunKick({
 
     VpsKickResult result;
     if (pending.newUrl case final link?) {
-      if (vpsKickLink(
-            vpsApiBase(pending.oldUrl)!,
-            {'sub_url': link},
-            from: pending.oldUrl,
-          ) !=
+      if (vpsKickLink(vpsApiBase(pending.oldUrl)!, {
+            'sub_url': link,
+          }, from: pending.oldUrl) !=
           link) {
         return (
           outcome: VpsDeviceOutcome.rejected,

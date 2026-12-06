@@ -7,9 +7,11 @@ const _plain = 'http://203.0.113.7:43470/s/AbCdEf0123456789xyzQ?format=clash';
 const _secure = 'https://203.0.113.7:43470/s/AbCdEf0123456789xyzQ?format=clash';
 const _pinned = '$_secure#vps2vpn-pin=$_pin';
 
-String _installConfig(Map<String, String> query) =>
-    Uri(scheme: 'vps2vpn', host: 'install-config', queryParameters: query)
-        .toString();
+String _installConfig(Map<String, String> query) => Uri(
+  scheme: 'vps2vpn',
+  host: 'install-config',
+  queryParameters: query,
+).toString();
 
 void main() {
   group('installConfigLink', () {
@@ -98,7 +100,10 @@ void main() {
         'https://203.0.113.7:43470/s/ZyXwVu9876543210abcD?format=clash';
 
     test('a new link from a pinned panel keeps HTTPS and the pin', () {
-      expect(carryLinkPin(_pinned, rotated), '$rotatedSecure#vps2vpn-pin=$_pin');
+      expect(
+        carryLinkPin(_pinned, rotated),
+        '$rotatedSecure#vps2vpn-pin=$_pin',
+      );
       expect(
         carryLinkPin(_pinned, rotatedSecure),
         '$rotatedSecure#vps2vpn-pin=$_pin',
@@ -108,7 +113,8 @@ void main() {
     test('leaves the link alone otherwise', () {
       expect(carryLinkPin(_plain, rotated), rotated);
       expect(carryLinkPin('', rotated), rotated);
-      const own = '$rotatedSecure#vps2vpn-pin=cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd';
+      const own =
+          '$rotatedSecure#vps2vpn-pin=cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd';
       expect(carryLinkPin(_pinned, own), own);
       expect(
         carryLinkPin(_pinned, 'http://203.0.113.7/s/x'),

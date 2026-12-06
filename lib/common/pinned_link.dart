@@ -53,7 +53,10 @@ String carryLinkPin(String from, String link) {
   if (pin == null || uri == null || linkPin(link) != null) return link;
   if (uri.isScheme('http') && !uri.hasPort) return link;
   return pinnedLink(
-        uri.replace(scheme: 'https', port: uri.port).removeFragment().toString(),
+        uri
+            .replace(scheme: 'https', port: uri.port)
+            .removeFragment()
+            .toString(),
         pin,
       ) ??
       link;

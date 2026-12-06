@@ -81,7 +81,11 @@ class Request {
 
   /// A CA-trusted certificate still passes: the panel may move to one. No
   /// redirect, which could lead to plain HTTP.
-  static Dio _pinnedDio(Uri target, String pin, String Function(Uri) findProxy) {
+  static Dio _pinnedDio(
+    Uri target,
+    String pin,
+    String Function(Uri) findProxy,
+  ) {
     return Dio(BaseOptions(followRedirects: false))
       ..httpClientAdapter = IOHttpClientAdapter(
         createHttpClient: () {
@@ -119,16 +123,12 @@ class Request {
     final pin = linkPin(url);
     final pinned = pin == null
         ? null
-        : _pinnedDio(
-            target.uri,
-            pin,
-            direct ? (_) => 'DIRECT' : _findProxy,
-          );
+        : _pinnedDio(target.uri, pin, direct ? (_) => 'DIRECT' : _findProxy);
 
     Future<Response<Uint8List>> receive() async {
       try {
-        final response = await (pinned ?? (direct ? directDio : clashDio))
-            .getUri<ResponseBody>(
+        final dio = pinned ?? (direct ? directDio : clashDio);
+        final response = await dio.getUri<ResponseBody>(
           target.uri,
           options: Options(
             responseType: ResponseType.stream,
