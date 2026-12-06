@@ -69,7 +69,9 @@ Map<String, String> innoVariables(
       'exe',
       'ChineseSimplified.isl',
     ),
-    'ARCH': context.arch == ReleaseArch.arm64 ? 'arm64' : 'x64',
+    // x64compatible also takes Windows 11 on Arm, which runs the x64 build
+    // emulated; the Core's wintun.dll carries the arm64 driver for it.
+    'ARCH': context.arch == ReleaseArch.arm64 ? 'arm64' : 'x64compatible',
   };
 }
 

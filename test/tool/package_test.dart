@@ -246,6 +246,15 @@ hooks:
       );
 
       expect(variables['ARCH'], 'arm64');
+      expect(
+        innoVariables(
+          _context(ReleaseOs.windows, arch: ReleaseArch.amd64),
+          config,
+          sourceDir: 'stage',
+          outputBaseName: 'out',
+        )['ARCH'],
+        'x64compatible',
+      );
       expect(variables['APP_VERSION'], '0.9.4+2026111612');
       expect(
         RegExp(r'\{\{([A-Z_]+)\}\}')
