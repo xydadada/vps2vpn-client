@@ -13,6 +13,8 @@ SolidCompression=yes
 SetupIconFile={{SETUP_ICON_FILE}}
 WizardStyle=modern
 PrivilegesRequired=admin
+; The Go Core and the Flutter engine both need Windows 10.
+MinVersion=10.0
 ArchitecturesAllowed={{ARCH}}
 ArchitecturesInstallIn64BitMode={{ARCH}}
 
