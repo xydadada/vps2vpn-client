@@ -214,6 +214,9 @@ String? vpsGuessCountry(String name) {
   for (final (word, code) in _countryWords) {
     if (name.contains(word)) return code;
   }
+  if (_englishPlace.firstMatch(name)?.group(0) case final place?) {
+    return _englishPlaces[place.toLowerCase().replaceAll(RegExp(r'\s+'), ' ')];
+  }
   for (final x in RegExp(
     r'(?<![A-Za-z])[A-Za-z]{2}(?![A-Za-z])',
   ).allMatches(name)) {
@@ -264,6 +267,83 @@ final _countryWords = [
   for (final e in _countryMore.entries)
     for (final word in e.value) (word, e.key),
 ]..sort((a, b) => b.$1.length.compareTo(a.$1.length));
+
+// Country and city names in English, as a panel without flags writes them
+// ("Singapore", "Tokyo 2", "Los Angeles ×2"); "LA" is how airports write Los
+// Angeles.
+const _englishPlaces = {
+  'singapore': 'SG',
+  'united states': 'US',
+  'los angeles': 'US',
+  'la': 'US',
+  'san jose': 'US',
+  'silicon valley': 'US',
+  'seattle': 'US',
+  'san francisco': 'US',
+  'new york': 'US',
+  'chicago': 'US',
+  'dallas': 'US',
+  'miami': 'US',
+  'ashburn': 'US',
+  'virginia': 'US',
+  'ohio': 'US',
+  'oregon': 'US',
+  'california': 'US',
+  'phoenix': 'US',
+  'japan': 'JP',
+  'tokyo': 'JP',
+  'osaka': 'JP',
+  'hong kong': 'HK',
+  'hongkong': 'HK',
+  'taiwan': 'TW',
+  'taipei': 'TW',
+  'korea': 'KR',
+  'south korea': 'KR',
+  'seoul': 'KR',
+  'chuncheon': 'KR',
+  'germany': 'DE',
+  'frankfurt': 'DE',
+  'united kingdom': 'GB',
+  'uk': 'GB',
+  'britain': 'GB',
+  'london': 'GB',
+  'france': 'FR',
+  'paris': 'FR',
+  'netherlands': 'NL',
+  'amsterdam': 'NL',
+  'australia': 'AU',
+  'sydney': 'AU',
+  'melbourne': 'AU',
+  'canada': 'CA',
+  'toronto': 'CA',
+  'vancouver': 'CA',
+  'india': 'IN',
+  'mumbai': 'IN',
+  'malaysia': 'MY',
+  'kuala lumpur': 'MY',
+  'thailand': 'TH',
+  'bangkok': 'TH',
+  'vietnam': 'VN',
+  'hanoi': 'VN',
+  'ho chi minh': 'VN',
+  'philippines': 'PH',
+  'manila': 'PH',
+  'indonesia': 'ID',
+  'jakarta': 'ID',
+  'russia': 'RU',
+  'moscow': 'RU',
+  'macau': 'MO',
+  'macao': 'MO',
+  'turkey': 'TR',
+  'türkiye': 'TR',
+  'istanbul': 'TR',
+};
+
+/// A whole English place name, longest first, not inside a longer word.
+final _englishPlace = RegExp(
+  '(?<![A-Za-z])(?:${(_englishPlaces.keys.toList()..sort((a, b) => b.length.compareTo(a.length))).map((k) => RegExp.escape(k).replaceAll(' ', r'\s+')).join('|')})(?![A-Za-z])',
+  caseSensitive: false,
+);
 
 final _codeHead = RegExp(r'^([A-Za-z]{2})(?:[\s_|·-]+|(?=[^\x00-\x7F]))');
 
