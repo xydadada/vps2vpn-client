@@ -207,4 +207,83 @@ void main() {
     expect(vpsNodeColumns(819), 2);
     expect(vpsNodeColumns(820), 3);
   });
+
+  group("a server's lines fold into its group", () {
+    Proxy line(String name) => Proxy(name: name, type: 'Hysteria2');
+    Group server(String name) => Group(
+      name: name,
+      type: GroupType.URLTest,
+      all: [line('$name Hysteria2'), line('$name Reality')],
+    );
+    final sg = server('SG ×2');
+    final la = server('LA');
+    final main = Group(
+      name: 'Proxy',
+      type: GroupType.Selector,
+      all: [
+        const Proxy(name: vpsSmartGroupName, type: 'Fallback'),
+        const Proxy(name: 'Auto', type: 'URLTest'),
+        const Proxy(name: 'SG ×2', type: 'URLTest'),
+        const Proxy(name: 'LA', type: 'URLTest'),
+        ...sg.all,
+        ...la.all,
+      ],
+    );
+    final auto = Group(
+      name: 'Auto',
+      type: GroupType.URLTest,
+      all: [...sg.all, ...la.all],
+    );
+
+    test('as our panel lists them', () {
+      final fold = vpsFoldedLines([main, auto, sg, la], main);
+      expect(fold.servers, {'SG ×2', 'LA'});
+      expect(fold.folded, {
+        ...sg.all.map((p) => p.name),
+        ...la.all.map((p) => p.name),
+      });
+    });
+
+    test('but the line in use stays', () {
+      final fold = vpsFoldedLines(
+        [main, auto, sg, la],
+        main,
+        selected: 'LA Reality',
+      );
+      expect(fold.folded, isNot(contains('LA Reality')));
+      expect(fold.folded, contains('LA Hysteria2'));
+    });
+
+    test('not into one group over every line, nor one server alone', () {
+      final one = Group(
+        name: 'Proxy',
+        type: GroupType.Selector,
+        all: [
+          const Proxy(name: 'Auto', type: 'URLTest'),
+          ...auto.all,
+        ],
+      );
+      expect(vpsFoldedLines([one, auto], one).folded, isEmpty);
+      final single = Group(
+        name: 'Proxy',
+        type: GroupType.Selector,
+        all: [
+          const Proxy(name: 'SG ×2', type: 'URLTest'),
+          ...sg.all,
+        ],
+      );
+      expect(vpsFoldedLines([single, sg], single).folded, isEmpty);
+    });
+
+    testWidgets('the page shows servers, not every line', (tester) async {
+      tester.view.physicalSize = const Size(1100, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _pumpPage(tester, groups: [main, auto, sg, la]);
+      expect(find.textContaining('Hysteria2'), findsNothing);
+      expect(find.textContaining('Reality'), findsNothing);
+      expect(find.textContaining('LA'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }

@@ -38,18 +38,25 @@ Uri? vpsApiBase(String subUrl) {
     return null;
   }
   final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
-  if (segs.length != 2 || segs[0] != 's' || !_token.hasMatch(segs[1])) {
-    return null;
+  String? token;
+  if (segs.length == 2 && segs[0] == 's') {
+    token = segs[1];
+  } else if (segs.length == 2 && segs[0] == 'sub') {
+    token = _legacyClash.firstMatch(segs[1])?.group(1);
   }
+  if (token == null || !_token.hasMatch(token)) return null;
   // The member API is served over HTTPS only, on the same host and port,
   // even when the subscription itself is a plain-HTTP link.
   return Uri(
     scheme: 'https',
     host: uri.host,
     port: uri.hasPort ? uri.port : null,
-    pathSegments: ['s', segs[1], 'api', ''],
+    pathSegments: ['s', token, 'api', ''],
   );
 }
+
+// An imported old panel's Clash links, served under the same token.
+final _legacyClash = RegExp(r'^(.+?)(?:\.ipv4)?\.yaml$');
 
 /// The member centre for a vps2vpn subscription link, else null: the panel
 /// serves it at `<sub>/` over HTTPS (asking for more data, inviting a

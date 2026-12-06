@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -235,7 +236,22 @@ func isTCPLine(p constant.Proxy) bool {
 	return true
 }
 
-func urlTestFixed(group *outboundgroup.URLTest) string {
+type udpGroup interface {
+	watchedGroup
+	ForceSet(name string)
+}
+
+func asUDPGroup(proxy constant.Proxy) (group udpGroup, fallback bool) {
+	if g, ok := adapterAs[*outboundgroup.URLTest](proxy); ok {
+		return g, false
+	}
+	if g, ok := adapterAs[*outboundgroup.Fallback](proxy); ok {
+		return g, true
+	}
+	return nil, false
+}
+
+func groupFixed(group watchedGroup) string {
 	data, err := group.MarshalJSON()
 	if err != nil {
 		return ""
@@ -249,9 +265,17 @@ func urlTestFixed(group *outboundgroup.URLTest) string {
 	return view.Fixed
 }
 
-// currentUDPGroups: url-test groups whose members are lines (not groups) and
-// include a QUIC line and a TCP line, as the smart line's per-server groups.
-func currentUDPGroups() ([]udpGroupView, map[string]*outboundgroup.URLTest) {
+func lineHost(p constant.Proxy) string {
+	host, _, err := net.SplitHostPort(p.Addr())
+	if err != nil {
+		host = p.Addr()
+	}
+	return strings.TrimRight(strings.ToLower(strings.TrimSpace(host)), ".")
+}
+
+// currentUDPGroups: url-tests and fallbacks (Hysteria 2 first, held only on
+// a TCP line of the same server) over a QUIC line and a TCP line.
+func currentUDPGroups() ([]udpGroupView, map[string]udpGroup) {
 	proxies := tunnel.AllProxies()
 	bytes := map[string]int64{}
 	statistic.DefaultManager.Range(func(t statistic.Tracker) bool {
@@ -267,15 +291,21 @@ func currentUDPGroups() ([]udpGroupView, map[string]*outboundgroup.URLTest) {
 	}
 	sort.Strings(names)
 	var views []udpGroupView
-	groups := map[string]*outboundgroup.URLTest{}
+	groups := map[string]udpGroup{}
 	for _, name := range names {
-		group, ok := adapterAs[*outboundgroup.URLTest](proxies[name])
-		if !ok {
+		group, fallback := asUDPGroup(proxies[name])
+		if group == nil {
 			continue
 		}
 		url := groupTestURL(group)
 		hasUDP, now := false, group.Now()
-		view := udpGroupView{name: name, id: group, now: now, fixed: urlTestFixed(group), bytes: bytes[name]}
+		view := udpGroupView{name: name, id: group, now: now, fixed: groupFixed(group), bytes: bytes[name]}
+		nowHost := ""
+		if fallback {
+			if line := lineIn(group, now); line != nil {
+				nowHost = lineHost(line)
+			}
+		}
 		bestDelay := uint16(0)
 		for _, p := range group.Proxies() {
 			switch {
@@ -285,7 +315,7 @@ func currentUDPGroups() ([]udpGroupView, map[string]*outboundgroup.URLTest) {
 					view.udpNow = true
 				}
 			case isTCPLine(p):
-				if !p.AliveForTestUrl(url) {
+				if !p.AliveForTestUrl(url) || fallback && !vpsMayShareServer(nowHost, lineHost(p)) {
 					continue
 				}
 				if d := p.LastDelayForTestUrl(url); view.bestTCP == "" || d < bestDelay {
@@ -361,7 +391,7 @@ func goodput(ctx context.Context, line constant.Proxy) (float64, error) {
 	return float64(got) / elapsed, nil
 }
 
-func lineIn(group *outboundgroup.URLTest, name string) constant.Proxy {
+func lineIn(group watchedGroup, name string) constant.Proxy {
 	for _, p := range group.Proxies() {
 		if p.Name() == name {
 			return p
@@ -396,8 +426,7 @@ func runUDPCheck(c *udpCheck) {
 		log.Infoln("[vps2vpn] %s: %s %.1f Mbit/s (%v), %s %.1f Mbit/s (%v)", cand.group,
 			cand.udpLine, udp*8/1e6, udpErr, cand.tcpLine, tcp*8/1e6, tcpErr)
 		hold, release := c.record(cand, group, verdict)
-		current, ok := adapterAs[*outboundgroup.URLTest](tunnel.AllProxies()[cand.group])
-		if !ok || current != group {
+		if current, _ := asUDPGroup(tunnel.AllProxies()[cand.group]); current == nil || current != group {
 			return
 		}
 		switch {
@@ -422,8 +451,7 @@ func udpCheckNetworkChanged() {
 	}
 	proxies := tunnel.AllProxies()
 	for name, line := range held {
-		group, ok := adapterAs[*outboundgroup.URLTest](proxies[name])
-		if ok && urlTestFixed(group) == line {
+		if group, _ := asUDPGroup(proxies[name]); group != nil && groupFixed(group) == line {
 			group.ForceSet("")
 		}
 	}

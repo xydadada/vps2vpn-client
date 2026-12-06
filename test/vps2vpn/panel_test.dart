@@ -45,6 +45,21 @@ void main() {
       );
     });
 
+    test("the old panel's Clash links an imported account keeps", () {
+      expect(
+        vpsApiBase('https://192.0.2.1:8443/sub/$_tok.yaml').toString(),
+        'https://192.0.2.1:8443/s/$_tok/api/',
+      );
+      expect(
+        vpsApiBase('http://192.0.2.1:8443/sub/$_tok.ipv4.yaml').toString(),
+        'https://192.0.2.1:8443/s/$_tok/api/',
+      );
+      expect(vpsApiBase('https://192.0.2.1:8443/sub/$_tok.conf'), isNull);
+      expect(vpsApiBase('https://192.0.2.1:8443/sub/$_tok'), isNull);
+      expect(vpsApiBase('https://192.0.2.1:8443/sub/short.yaml'), isNull);
+      expect(vpsApiBase('https://192.0.2.1:8443/x/sub/$_tok.yaml'), isNull);
+    });
+
     test('ignores links that are not vps2vpn subscriptions', () {
       expect(vpsApiBase(''), isNull);
       expect(vpsApiBase('https://example.com/sub?token=$_tok'), isNull);
