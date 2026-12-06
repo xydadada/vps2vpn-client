@@ -92,8 +92,8 @@ void main() {
               ),
             ],
           );
-          final active = locale == 'en' ? 'In use · auto' : '使用中 · 自动选最快';
-          final idle = locale == 'en' ? 'Picks the fastest' : '推荐 · 自动选最快';
+          final active = locale == 'en' ? 'In use · auto' : '使用中 · 自动选择';
+          final idle = locale == 'en' ? 'Picks for you' : '推荐 · 自动选择';
           expect(
             find.text(
               selected == vpsSmartGroupName ? active : idle,

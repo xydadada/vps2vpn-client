@@ -86,7 +86,8 @@ var vpsAIDomains = []string{
 	"anthropic.com", "claude.ai", "claude.com", "claudeusercontent.com", "clau.de",
 	"openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com", "sora.com",
 	"gemini.google.com", "notebooklm.google.com", "generativelanguage.googleapis.com", "aistudio.google.com",
-	"perplexity.ai", "x.ai", "grok.com",
+	"alkalimakersuite-pa.clients6.google.com", "proactivebackend-pa.googleapis.com", "ai.google.dev",
+	"deepmind.google", "perplexity.ai", "x.ai", "grok.com",
 }
 
 var vpsNonAISets = map[string]bool{
@@ -660,40 +661,17 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 		var tiers []string
 		for tier := vpsTierFirst; tier <= vpsTierDown; tier++ {
 			if len(members[tier]) > 0 {
-				tiers = append(tiers, vpsFastestOf(raw, names[tier], members[tier]))
+				tiers = append(tiers, vpsServersInOrder(raw, names[tier], members[tier]))
 			}
 		}
-		raw.ProxyGroup = append(raw.ProxyGroup, map[string]any{
-			"name":             vpsSmartGroup,
-			"type":             "fallback",
-			"proxies":          tiers,
-			"url":              vpsProbeURL,
-			"interval":         120,
-			"timeout":          2500,
-			"max-failed-times": 2,
-			"lazy":             true,
-		})
+		raw.ProxyGroup = append(raw.ProxyGroup, vpsServerFailover(vpsSmartGroup, tiers))
 	} else {
-		// Several servers: the fastest server, and in each server its fastest
-		// line (one server, one exit IP). The tolerance keeps it on the
-		// server it is on until another is clearly faster or it goes down,
-		// so the exit IP does not hop on every small change in delay, and it
-		// does not hop back the moment the first one recovers.
+		// Between servers only failover: another server is another exit IP (R-13).
 		members := make([]string, 0, len(perServer))
 		for _, names := range perServer {
 			members = append(members, vpsServerGroup(raw, names))
 		}
-		raw.ProxyGroup = append(raw.ProxyGroup, map[string]any{
-			"name":             vpsSmartGroup,
-			"type":             "url-test",
-			"proxies":          members,
-			"url":              vpsProbeURL,
-			"interval":         120,
-			"tolerance":        vpsSmartTolerance,
-			"timeout":          2500,
-			"max-failed-times": 2,
-			"lazy":             true,
-		})
+		raw.ProxyGroup = append(raw.ProxyGroup, vpsServerFailover(vpsSmartGroup, members))
 	}
 	result.addedGroups++
 	// Offer it first in the main selector.
@@ -802,10 +780,6 @@ func vpsNameHasToken(name string, tokens ...string) bool {
 // every line every minute. After an idle spell a line that died meanwhile
 // fails max-failed-times dials, which starts a check at once.
 
-// How much faster (ms) another server has to answer before the smart line
-// moves to it while the one it is on still works.
-const vpsSmartTolerance = 150
-
 var vpsStemSplit = regexp.MustCompile(`^(.*?\S)(?:\s*[·|｜]\s*|\s+[-–—/]\s+)([^·|｜]+)$`)
 
 var vpsProtocolWords = []string{
@@ -813,13 +787,21 @@ var vpsProtocolWords = []string{
 	"shadowsocks", "wireguard", "ipv4", "ipv6",
 }
 
-// vpsMayShareServer is false only for two different addresses of one family.
+// vpsMayShareServer is false for two different addresses of one family and
+// for two different host names: nothing says two names lead to one machine,
+// and a server group that joined two would move its exit IP between them
+// (#296). A name and an address may be one server, as our panel lists a
+// server's IPv6 lines by address and its others by name.
 func vpsMayShareServer(a, b string) bool {
 	if a == b {
 		return true
 	}
 	x, errA := netip.ParseAddr(strings.Trim(a, "[]"))
 	y, errB := netip.ParseAddr(strings.Trim(b, "[]"))
+	if errA != nil && errB != nil {
+		// A line whose address is unknown has the name's placeholder.
+		return strings.HasPrefix(a, "\x00") || strings.HasPrefix(b, "\x00")
+	}
 	if errA != nil || errB != nil {
 		return true
 	}
@@ -922,26 +904,30 @@ func vpsInServerGroup(name string, lines []string, hidden bool) map[string]any {
 	return g
 }
 
-func vpsFastestOf(raw *config.RawConfig, name string, members []string) string {
-	if len(members) == 1 {
-		return members[0]
+func vpsServerFailover(name string, servers []string) map[string]any {
+	return map[string]any{
+		"name":             name,
+		"type":             "fallback",
+		"proxies":          servers,
+		"url":              vpsProbeURL,
+		"interval":         120,
+		"timeout":          2500,
+		"max-failed-times": 2,
+		"lazy":             true,
+	}
+}
+
+func vpsServersInOrder(raw *config.RawConfig, name string, servers []string) string {
+	if len(servers) == 1 {
+		return servers[0]
 	}
 	stem := name
 	for i := 2; vpsNameTaken(raw, name); i++ {
 		name = fmt.Sprintf("%s (%d)", stem, i)
 	}
-	raw.ProxyGroup = append(raw.ProxyGroup, map[string]any{
-		"name":             name,
-		"type":             "url-test",
-		"proxies":          members,
-		"url":              vpsProbeURL,
-		"interval":         120,
-		"tolerance":        vpsSmartTolerance,
-		"timeout":          2500,
-		"max-failed-times": 2,
-		"lazy":             true,
-		"hidden":           true,
-	})
+	g := vpsServerFailover(name, servers)
+	g["hidden"] = true
+	raw.ProxyGroup = append(raw.ProxyGroup, g)
 	return name
 }
 
