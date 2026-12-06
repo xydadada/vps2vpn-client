@@ -933,7 +933,19 @@ class _ProxyCard extends ConsumerWidget {
         : vpsNodeTitle(context, proxy.name);
     final rate = shown.rate;
     final using = selected && !pinned;
-    final protocol = vpsNameSaysProtocol(proxy.name, proxy.type)
+    final lines = _isGroupType(proxy.type)
+        ? ref.watch(
+            currentGroupsStateProvider.select((s) {
+              final all = s.value.getGroup(proxy.name)?.all;
+              return all == null || all.any((x) => _isGroupType(x.type))
+                  ? null
+                  : all.length;
+            }),
+          )
+        : null;
+    final protocol = lines != null
+        ? tr(context, '$lines 个节点自动切换', 'Switches among $lines nodes')
+        : vpsNameSaysProtocol(proxy.name, proxy.type)
         ? null
         : protocolLabel(context, proxy.type);
     final (delayText, delayColor) = switch (delay) {

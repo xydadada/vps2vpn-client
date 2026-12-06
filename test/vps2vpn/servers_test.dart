@@ -283,6 +283,10 @@ void main() {
       expect(find.textContaining('Hysteria2'), findsNothing);
       expect(find.textContaining('Reality'), findsNothing);
       expect(find.textContaining('LA'), findsWidgets);
+      expect(
+        find.textContaining('Switches among 2 nodes', findRichText: true),
+        findsNWidgets(2),
+      );
       expect(tester.takeException(), isNull);
     });
   });
