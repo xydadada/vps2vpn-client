@@ -1,4 +1,4 @@
-// Self-signed panels: HTTPS link, pin in the fragment (docs/phase2-api.md).
+// Self-signed panels: HTTPS link, pin in fragment (server docs/phase2-api.md).
 const _pinKey = 'vps2vpn-pin';
 final _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
 

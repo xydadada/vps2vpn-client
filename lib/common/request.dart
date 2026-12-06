@@ -79,13 +79,15 @@ class Request {
       );
   }
 
-  /// Redirects stay off: one could lead to plain HTTP.
+  /// Only the pinned certificate, even past a trusted CA, and no redirect,
+  /// which could lead to plain HTTP.
   static Dio _pinnedDio(Uri target, String pin, String Function(Uri) findProxy) {
     return Dio(BaseOptions(followRedirects: false))
       ..httpClientAdapter = IOHttpClientAdapter(
         createHttpClient: () {
-          final client = HttpClient()
-            ..badCertificateCallback = (cert, host, port) =>
+          final client =
+              HttpClient(context: SecurityContext(withTrustedRoots: false))
+                ..badCertificateCallback = (cert, host, port) =>
                 host.toLowerCase() == target.host.toLowerCase() &&
                 port == target.port &&
                 certificateMatchesPin(cert.der, pin);
@@ -110,7 +112,7 @@ class Request {
   Future<Response<Uint8List>> _downloadCapped(
     String url,
     int maxBytes, {
-    Dio? via,
+    bool direct = false,
   }) {
     final target = downloadTarget(url);
     final cancelToken = CancelToken();
@@ -121,12 +123,12 @@ class Request {
         : _pinnedDio(
             target.uri,
             pin,
-            identical(via, directDio) ? (_) => 'DIRECT' : _findProxy,
+            direct ? (_) => 'DIRECT' : _findProxy,
           );
 
     Future<Response<Uint8List>> receive() async {
       try {
-        final response = await (pinned ?? via ?? clashDio)
+        final response = await (pinned ?? (direct ? directDio : clashDio))
             .getUri<ResponseBody>(
           target.uri,
           options: Options(
@@ -235,7 +237,7 @@ class Request {
       );
     }
     try {
-      return await _downloadCapped(url, maxBytes, via: directDio);
+      return await _downloadCapped(url, maxBytes, direct: true);
     } catch (error) {
       commonPrint.log(
         'getSubscriptionResponse direct retry error ${compactError(error)}',

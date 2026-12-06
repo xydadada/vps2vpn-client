@@ -106,7 +106,8 @@ String vpsSubscriptionLink(String link) {
       _token.hasMatch(segs[1]) &&
       (segs[2].isEmpty || segs[2] == 'index.html');
   if (!page) return link;
-  return uri.replace(pathSegments: segs.take(2)).removeFragment().toString();
+  final sub = uri.replace(pathSegments: segs.take(2));
+  return (linkPin(link) == null ? sub.removeFragment() : sub).toString();
 }
 
 // Dart DateTime supports at most +/- 8,640,000,000,000,000 ms from epoch.
