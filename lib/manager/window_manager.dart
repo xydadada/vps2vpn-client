@@ -103,6 +103,7 @@ class _WindowContainerState extends ConsumerState<WindowManager>
   @override
   void onWindowActivate() {
     super.onWindowActivate();
+    ref.read(appVisibleProvider.notifier).value = true;
     unawaited(windowPort?.show());
   }
 
@@ -188,6 +189,7 @@ class _WindowContainerState extends ConsumerState<WindowManager>
   @override
   void onWindowMinimize() async {
     _invalidateWindowGeometryCapture();
+    ref.read(appVisibleProvider.notifier).value = false;
     ref.read(storeActionProvider.notifier).savePreferencesDebounce();
     super.onWindowMinimize();
   }
@@ -195,6 +197,7 @@ class _WindowContainerState extends ConsumerState<WindowManager>
   @override
   void onWindowRestore() {
     super.onWindowRestore();
+    ref.read(appVisibleProvider.notifier).value = true;
     _scheduleWindowGeometryCapture();
   }
 

@@ -264,18 +264,24 @@ void main() {
     expect(setting.height, 960);
   });
 
-  testWidgets('minimize and restore survive without a visible window', (
-    tester,
-  ) async {
-    final listener = await pumpWindowManager(tester);
+  testWidgets(
+    'minimize and restore update visibility and survive without a visible window',
+    (tester) async {
+      final listener = await pumpWindowManager(tester);
+      expect(container.read(appVisibleProvider), isTrue);
 
-    listener.onWindowMinimize();
-    listener.onWindowRestore();
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pumpAndSettle();
+      listener.onWindowMinimize();
+      expect(container.read(appVisibleProvider), isFalse);
 
-    expect(tester.takeException(), isNull);
-  });
+      listener.onWindowRestore();
+      expect(container.read(appVisibleProvider), isTrue);
+
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('sidebar blur starts off and start-up still asks for no effect', (
     tester,
@@ -345,15 +351,19 @@ void main() {
     });
   });
 
-  testWidgets('an activate request shows the window through the port', (
+  testWidgets('an activate request shows the window and restores visibility', (
     tester,
   ) async {
     final listener = await pumpWindowManager(tester);
+    listener.onWindowMinimize();
+    expect(container.read(appVisibleProvider), isFalse);
 
     listener.onWindowActivate();
     await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
 
     expect(window.shows, 1);
+    expect(container.read(appVisibleProvider), isTrue);
   });
 
   testWidgets('a move that resolves after disposal is dropped', (tester) async {
