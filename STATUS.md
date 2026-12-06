@@ -1,6 +1,6 @@
 # 当前状态（客户端）
 
-更新时间：2026-11-30（最后核对的 commit：`vps2vpn` 头 `b1a9db01`）。仓库：`xydadada/vps2vpn-client`，主分支 `vps2vpn`（上游 FlClash 的 `main` 不用来发布）。
+更新时间：2026-12-06（最后核对的 commit：`vps2vpn` 头 `53233a24`）。仓库：`xydadada/vps2vpn-client`，主分支 `vps2vpn`（上游 FlClash 的 `main` 不用来发布）。
 
 远端在本机的 checkout 里叫 `private`，新克隆的仓库里叫 `origin`。
 
@@ -8,13 +8,15 @@
 
 **接手第一步**：先 `git log origin/vps2vpn` 和 `git ls-remote --heads origin`，和本页写的 commit、分支对一遍。对不上就说明本页过期了，先按仓库实际情况改本页，再干活。
 
-## 1. 当前状态和待办（2026-11-29）
+## 1. 当前状态和待办（2026-12-06 核对）
 
 只读这一节就能接着做。
 
 ### 现在的状态
 
 - **Latest 是 v1.0.37**：tag 指向 `f63606a1`（2026-12-03 发布）。内容是 PR #285 #304 #305 #306 #308 #318 #319 #321（首启导入等 Core 初始化、#307 Windows DNS 与 home 锚定、#195 TUIC、#227 网络重置、反馈已读回执）。检查：构建 46877398196、e2e 47007710966、coexist 47007716445、harsh 47007722059 全绿，只有 users 一项失败；它在 47011617443 复测通过，v1.0.36 的对照 47011620227 也同样失败，判断为 CI 环境偶发。`e2e.yaml`、`coexist.yaml`、`harsh.yaml` 的默认 tag 已改成 v1.0.37。上一版 v1.0.36（`1a74a60a`）。
+- **v1.0.37 之后还没发版的提交**（2026-12-06）：`vps2vpn` 上 v1.0.37 之后有 18 个提交（#320 #323 #325/#326 #327 #328 #331 #333 #329/#332 #335 #173/#336 #334 #337 #343 #344 #347 #348 #349 #351），`pubspec.yaml` 仍是 `1.0.37+2026120201`。下一版按第 2 节走。
+- **开着的 PR**（2026-12-06）：#174（安卓发布签名指纹，外部）、#350（深链接不重复导入）、#352（CI：Dart 格式、覆盖率下限、脚本源码校验，草稿）。
 - **测试服务器**：1.0.35 发版后客户端文件夹有没有用 `clientsync.sync` 同步过，这一页还没核对。下一次动它之前先在用户电脑上确认。
 - 当前优先级（2026-11-29 定，见服务端 `docs/goals.md`）：1.0.35 已发，**回到 1.0.27 外观下的细节打磨**（`DESIGN.md`）。外部审查只接 P1。
 
@@ -37,7 +39,7 @@
 | `1c09dbf` | `cc249bf5` | 备份超过恢复上限（2000 个文件或 256 MB）时不写，提示原因；新增文案 `backupTooLarge` | 替代 #109 |
 | `0923bf1` | `2dcd54bd` | **P0**：点「安装」时在 isolate 里重读安装包和 `.sig`，对同一份字节算 SHA256 和大小再验 Ed25519；链接、文件夹、改过的文件都拒绝并删掉；`.sig` 先写 `.sig.part` 再改名 | 替代 #167；#168 的原生交接部分没做 |
 
-另有 `wip-110-text-cap`（一个提交）：脚本、图标集、模块的文本下载限 32 MiB，超限报 `DownloadTooLargeException`。**没进 CI，没合**，对应 #110。
+#110（脚本、图标集、模块的文本下载限长）已由 `dc928e5d` 用 `ResourceTooLargeException` 做完并关闭；旧的 `wip-110-text-cap` 分支被它取代，不再合，可以删。
 
 ### 进行中的分支（开工先登记，收工更新）
 
@@ -45,18 +47,21 @@
 
 | 分支 | 谁在做 | 对应 | 状态 |
 |---|---|---|---|
-| `wip-110-text-cap` | 维护者 | #110 | 写好，没进 CI |
-| `claude/project-thread-6pn32z` | 维护者 | #345 #346 | 业务逻辑审查第二轮：托盘线路名、到期卡重复日期（第一轮 #338–#342 已由 #343 合入）；PR 合入后可以删 |
-| `claude/project-thread-kd68f1` | 维护者 | 界面文案 | 按 `docs/wording.md` 修正界面文案，加 `test/lint/vps_wording_test.dart`；PR 合入后可以删 |
-| `claude/project-thread-32c8qp` | 维护者 | #329 | 线路监视复用核心测速记录、闲置时不测；PR 合入后可以删 |
-| 2026-11-28 新出现的约 50 个 `fix/*`、`ci/*`、`test/*`、`security/*`、`ui/*`、`docs/*` 分支 | 外部 AI | 见 PR #276 | 2026-11-30 PR #276（`b1a9db01`）审过并合进了一批；还没合的先按下面「分拣全文」的优先级核对。合了的可以删 |
+| `claude/project-thread-z5ha00` | 维护者 | PR #350 | 深链接不重复导入，PR 开着 |
+| `claude/project-thread-urc2p4` | 维护者 | PR #352 | CI 检查补全，草稿 PR |
+| `ci/android-signer-identity-20261128` | 外部 AI | PR #174 | 安卓签名指纹，没审完；安卓 APK 暂停期间不急 |
+| `claude/project-thread-0o52at` | 维护者 | 分支清理 | 2026-12-06 核对分支、更新本页；PR 合入后可以删 |
+| `claude/project-thread-hxuhfr` | 维护者 | PR #353 | Windows 兼容：安装包放行 Windows 11 on Arm、Windows 10 以下拒装；现代待机唤醒后重置网络；PR 合入后可以删 |
+| `claude/project-thread-kd68f1` | 维护者 | PR #354 | 按 `docs/wording.md` 修正界面文案，加 `test/lint/vps_wording_test.dart`；PR 合入后可以删 |
+
+2026-12-06 分支核对（`git cherry` 加 PR 状态）：约 140 个分支内容已经全部在 `vps2vpn` 里（头是祖先、每个提交都有等价补丁、或 squash 合入的 PR 头就是分支头），清单和 SHA 在项目文件 `branch-cleanup/` 里，等维护者执行删除。剩下的约 60 个有 `vps2vpn` 里没有的提交，见第 3 节，不直接删。
 
 ### 接下来（按顺序）
 
 1. 关 PR 和 issue（另一个审 PR 的线程可能已经关了一部分，先看 GitHub）：#172 #157 #105 #108 #135 #90 #133 #109 #167 #101 #137 写明对应的提交后关闭；#168 留着（原生交接边界）。没处理的不要关。
 2. 测试服务器：确认客户端文件夹是 1.0.35（先 backup 再 `clientsync.sync`，命令：`sudo PYTHONPATH=/usr/local/lib/vps2vpn/app /usr/bin/python3 -c "from vps2vpn import clientsync, db; print(clientsync.sync(db.settings()))"`）。只能在用户电脑上做。
 3. 回到界面细节打磨（`DESIGN.md`、`.agents/vps2vpn.md`「怎么改界面」）。
-4. 剩下的待办按优先级见下面的「分拣全文」（P1 → P2 → P3）。P1 里还没做的：#92 + C10-01（崩溃后恢复系统代理快照，同时仍清掉指向本机死端口的残留代理）；B/C 包的心跳 `ok:true`、导入出错释放忙碌状态；#159 发布前源码校验和 `--enforce-lockfile`；#110（见上面的 wip 分支）；#158 分享链接；#91 #164/#174（安卓签名指纹）。2026-11-28 之后新增的 #173（只做调研）和 #175（failover 旧动作）还没看。
+4. 剩下的待办按优先级见下面的「分拣全文」（P1 → P2 → P3）。心跳 `ok:true`（`devices.dart`）和导入出错释放忙碌状态（#171 #214）已做。P1 里还没做的：#92 + C10-01（崩溃后恢复系统代理快照，同时仍清掉指向本机死端口的残留代理）；#159 发布前源码校验和 `--enforce-lockfile`；#158 分享链接；#91 #164/#174（安卓签名指纹）。2026-11-28 之后新增的 #173（只做调研）和 #175（failover 旧动作）还没看。
 5. 服务端审计带来的两项客户端工作，**等服务端那边做完再做**：R-13 的客户端部分（防抖、延迟切回、换服务器时提示），以及「显示的延迟不是 ping」的文案。
 6. #150（私下报告漏洞）是仓库设置，由用户决定。#74、#75 来自外部贡献者，先核实再回复。
 
@@ -151,17 +156,15 @@
 
 ## 3. 旧分支
 
-1.0.34 的页面分支（2026-11-27）。每页截图由 `screenshots.yaml` 生成，审图要求见 `.agents/vps2vpn.md`。新开的分支登记在第 1 节的「进行中的分支」表里。2026-11-29 核对：除 `ui-home` 外，下表分支的头都已经是 `vps2vpn` 的祖先。
+2026-12-06 核对。1.0.34 的页面分支（`ui-*`、`copy-fixes`、`upgrade-legend`、`p1-1035`）、`audit-shots`、`c17-pipe-acl`、`audit7`、`c32-autostart-hidden`，以及合入过的 `claude/*`、`fix/*`、`test/*`、`ui/*`，内容都已经在 `vps2vpn` 里，可以删，清单在项目文件 `branch-cleanup/`。
 
-| 分支 | 内容 | 状态 |
+下面这些分支还有 `vps2vpn` 里没有的提交，不直接删也不直接合：
+
+| 分支 | 情况 | 建议 |
 |---|---|---|
-| `ui-home` | 首页细节、速度曲线 | 已合入（rebase 后合的，分支头不是 `vps2vpn` 的祖先；删前确认没有遗漏的提交） |
-| `ui-dialogs` | 对话框写明按钮的动作；错误提示放在页面标题下面；设备被移除后电源键变灰，提示「复制求助信息」 | 已合入 1.0.34，可以删 |
-| `ui-nodes` | 节点卡片、倍率写法、分组超过两行改成横向滚动、英文节点名 | 已合入 1.0.34，可以删 |
-| `ui-check` | 检测卡标题只写问题数，每个问题各占一行；结果胶囊用完整宽度 | 已合入 1.0.34，可以删 |
-| `ui-settings` | 设置页：版本放到「关于」，二维码放进图标，一行一个图标 | 已合入 1.0.34，可以删 |
-| `copy-fixes` | 剩下的文案：点击、「」引号 | 已合入 1.0.34，可以删 |
-| `upgrade-legend` | `e2e.yaml` 的 gate、legend 升级测试、`test-*` 预发布的替换规则 | 已合入 1.0.34，可以删 |
-| `p1-1035` | 1.0.35 的修复（第 1 节） | 已在 1.0.35 里，可以删 |
-
-`audit-shots`、`design-tokens`，以及 `c17-pipe-acl`、`disclaimer-checkbox-wip`、`audit7`、`c32-autostart-hidden`、`cpr*`、`pr*` 这些旧分支，内容已经并入或者判定不用，可以删。`audit/*` 不要直接合。
+| `wip-110-text-cap` | 被 `dc928e5d`（#110）取代 | 可以删 |
+| `fix/heartbeat-receipt` | 三个提交：#110 的旧版、心跳回执、导入失败释放按钮；心跳 `ok:true` 已在 `devices.dart`，导入部分对应的 #171 #214 已关 | 可以删 |
+| `audit/2026112*-*`（约 35 个）、`audit/2026-11-2*`、`audit/v1.0.3-*`、`audit/v1.0.4-*` 等 | 外部审查 PR，审完后由维护者重写合入或判定不用，PR 都已关闭 | 判定不用，可以删；`audit/*` 不要直接合 |
+| `fix/account-dialog-target-20261128`（#182）、`fix/import-operation-receipts`（#235）、`docs/handoff-baseline-status`（#271）、`ext/2026-11-30-smart-pass-rule`（#286） | PR 关闭没合 | 判定不用，可以删 |
+| `testlab-thirdparty` | 13 个提交：Test Lab 上跑 Hiddify、Karing（服务端 C-5），没有 PR | 安卓暂停期间保留 |
+| `disclaimer-checkbox-wip`、`design-tokens` | 2026-11-29 已判定并入或不用 | 可以删 |
