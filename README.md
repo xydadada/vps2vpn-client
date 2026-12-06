@@ -79,6 +79,16 @@ dart tool/package.dart windows --env stable
 
 安装包输出在 `dist/`。只跑测试：`flutter test test/vps2vpn`。
 
+提交前在本机跑一遍 CI 也会查的项目：
+
+```bash
+make check        # 钩子测试、dart format、flutter analyze、全部测试和覆盖率下限
+make core-check   # Go 核心的 gofmt 和 go vet
+make help         # 全部命令
+```
+
+每次推送，GitHub 上的 `Source verification`（`.github/workflows/verify.yaml`）会跑：Go 核心测试、analyze、全部测试和各目录覆盖率下限、Linux 与 Windows 上的 Rust 测试、脚本的 shellcheck 和 ruff 检查。Windows 安装包和安卓 APK 由 `vps2vpn.yaml`、`android.yaml` 手动触发构建，构建前先跑同一套源码检查。
+
 ## 参与和反馈
 
 - 用法问题、想法和使用经验：到 [Discussions](https://github.com/xydadada/vps2vpn-client/discussions) 聊。

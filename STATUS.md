@@ -48,7 +48,7 @@
 | 分支 | 谁在做 | 对应 | 状态 |
 |---|---|---|---|
 | `claude/project-thread-z5ha00` | 维护者 | PR #350 | 深链接不重复导入，PR 开着 |
-| `claude/project-thread-urc2p4` | 维护者 | PR #352 | CI 检查补全，草稿 PR |
+| `claude/project-thread-urc2p4` | 维护者 | PR #352 | verify 加覆盖率下限、脚本 lint、原生构建缓存；dependabot；PR 合入后可以删 |
 | `ci/android-signer-identity-20261128` | 外部 AI | PR #174 | 安卓签名指纹，没审完；安卓 APK 暂停期间不急 |
 | `claude/project-thread-0o52at` | 维护者 | 分支清理 | 2026-12-06 核对分支、更新本页；PR 合入后可以删 |
 | `claude/project-thread-hxuhfr` | 维护者 | PR #353 | Windows 兼容：安装包放行 Windows 11 on Arm、Windows 10 以下拒装；现代待机唤醒后重置网络；PR 合入后可以删 |
@@ -118,7 +118,7 @@
 ## 2. 构建、签名、发布流程（Windows）
 
 1. **改版本号**：`pubspec.yaml` 里 `version: 1.0.N+YYYYMMDDNN`，单独一个提交 `chore: version 1.0.N`。
-2. **推送前**：`git fetch private`，确认 `private/vps2vpn` 没有别人新推的提交，再推。每次推送都会触发 `verify.yaml`（源码检查：analyze、全部测试、lint 测试，Linux 和 Windows 上的 Rust 测试）。**同一分支再推会取消正在跑的那次**，所以发布用的那次源码检查跑完之前不要往 `vps2vpn` 推。`vps2vpn.yaml`、`android.yaml`、`e2e.yaml`、`coexist.yaml` 都只能手动触发，推送不会取消它们。
+2. **推送前**：`git fetch private`，确认 `private/vps2vpn` 没有别人新推的提交，再推。每次推送都会触发 `verify.yaml`（源码检查：analyze、全部测试和覆盖率下限、lint 测试，Linux 和 Windows 上的 Rust 测试，脚本的 shellcheck、ruff 和钩子测试）。**同一分支再推会取消正在跑的那次**，所以发布用的那次源码检查跑完之前不要往 `vps2vpn` 推。`vps2vpn.yaml`、`android.yaml`、`e2e.yaml`、`coexist.yaml` 都只能手动触发，推送不会取消它们。
 3. **构建并发预发布**：
    ```
    gh workflow run vps2vpn.yaml --ref vps2vpn -f publish=true
