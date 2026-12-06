@@ -43,49 +43,66 @@ class _TickProbeState extends State<_TickProbe>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('AppStateManager pauses TickerMode and animations when hidden', (
-    tester,
-  ) async {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
+  testWidgets(
+    'AppStateManager pauses TickerMode on hidden and paused lifecycle states',
+    (tester) async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      addTearDown(
+        () => tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        ),
+      );
 
-    var ticks = 0;
-    bool? tickerEnabled;
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: Directionality(
-          textDirection: TextDirection.ltr,
-          child: AppStateManager(
-            child: Builder(
-              builder: (context) {
-                tickerEnabled = TickerMode.valuesOf(context).enabled;
-                return _TickProbe(onTick: () => ticks++);
-              },
+      var ticks = 0;
+      bool? tickerEnabled;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: AppStateManager(
+              child: Builder(
+                builder: (context) {
+                  tickerEnabled = TickerMode.valuesOf(context).enabled;
+                  return _TickProbe(onTick: () => ticks++);
+                },
+              ),
             ),
           ),
         ),
-      ),
-    );
-    await tester.pump();
-    expect(tickerEnabled, isTrue);
+      );
+      await tester.pump();
+      expect(container.read(appVisibleProvider), isTrue);
+      expect(tickerEnabled, isTrue);
 
-    await tester.pump(const Duration(milliseconds: 50));
-    expect(ticks, greaterThan(0));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(ticks, greaterThan(0));
 
-    container.read(appVisibleProvider.notifier).value = false;
-    await tester.pump();
-    expect(tickerEnabled, isFalse);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pump();
+      expect(container.read(appVisibleProvider), isFalse);
+      expect(tickerEnabled, isFalse);
 
-    final ticksWhileHidden = ticks;
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(ticks, ticksWhileHidden);
+      final ticksWhileHidden = ticks;
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(ticks, ticksWhileHidden);
 
-    container.read(appVisibleProvider.notifier).value = true;
-    await tester.pump();
-    expect(tickerEnabled, isTrue);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      expect(container.read(appVisibleProvider), isFalse);
+      expect(tickerEnabled, isFalse);
 
-    await tester.pump(const Duration(milliseconds: 50));
-    expect(ticks, greaterThan(ticksWhileHidden));
-  });
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(ticks, ticksWhileHidden);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(container.read(appVisibleProvider), isTrue);
+      expect(tickerEnabled, isTrue);
+
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(ticks, greaterThan(ticksWhileHidden));
+    },
+  );
 }
