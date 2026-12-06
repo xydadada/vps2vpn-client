@@ -1,8 +1,12 @@
 package core
 
 import (
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/metacubex/mihomo/config"
+	"github.com/metacubex/mihomo/tunnel"
 )
 
 func TestUDPJudge(t *testing.T) {
@@ -113,5 +117,47 @@ func TestUDPCheckLeavesHandPicksAndResets(t *testing.T) {
 	// A config load makes a new group object: no stale verdict carries over.
 	if hold, _ := c.record(&udpCandidate{group: "g"}, new(int), udpThrottled); hold {
 		t.Fatal("verdict for a replaced group must be ignored")
+	}
+}
+
+// A subscription's own server group is a fallback with Hysteria 2 first; it
+// is checked too, and only ever held on a TCP line of that same server.
+func TestUDPCheckCoversOneServersFallback(t *testing.T) {
+	raw := config.DefaultRawConfig()
+	raw.Proxy = []map[string]any{
+		vpsHy2("SG Hysteria2", "192.0.2.1"),
+		vpsReality("US Reality", "192.0.2.9"),
+		vpsReality("SG Reality", "192.0.2.1"),
+		vpsReality("US only", "192.0.2.9"),
+	}
+	raw.ProxyGroup = []map[string]any{
+		{"name": "SG", "type": "fallback", "proxies": []any{"SG Hysteria2", "US Reality", "SG Reality"},
+			"url": vpsProbeURL, "interval": 300, "lazy": true},
+		{"name": "US", "type": "fallback", "proxies": []any{"US Reality", "US only"},
+			"url": vpsProbeURL, "interval": 300, "lazy": true},
+	}
+	raw.Rule = []string{"MATCH,SG"}
+	cfg, err := vpsParse(t, raw)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	tunnel.UpdateProxies(cfg.Proxies, cfg.Providers)
+	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+
+	views, groups := currentUDPGroups()
+	var names []string
+	for _, v := range views {
+		names = append(names, v.name)
+	}
+	if !slices.Equal(names, []string{"SG"}) {
+		t.Fatalf("groups = %v, want only SG (US has no QUIC line)", names)
+	}
+	v := views[0]
+	if !v.udpNow || v.now != "SG Hysteria2" || v.bestTCP != "SG Reality" {
+		t.Fatalf("SG view = %+v, want held on SG Reality, never US Reality", v)
+	}
+	groups["SG"].ForceSet("SG Reality")
+	if got := groupFixed(groups["SG"]); got != "SG Reality" {
+		t.Fatalf("fixed = %q", got)
 	}
 }

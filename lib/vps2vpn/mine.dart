@@ -306,9 +306,10 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
                 title: tr(context, '智能线路', 'Smart line'),
                 subtitle: tr(
                   context,
-                  '自动使用最快的节点，出口 IP 保持稳定；AI 服务使用固定出口',
-                  'Uses the fastest node and keeps the exit IP steady; AI '
-                      'services use a fixed exit',
+                  '在一台服务器内自动用最快的节点，整台不通才换服务器，出口 IP 保持稳定；AI 服务使用固定出口',
+                  'Uses the fastest node of a server and changes server only '
+                      'when it stops answering, so the exit IP stays steady; '
+                      'AI services use a fixed exit',
                 ),
                 trailing: VpsSwitch(
                   value: smart,
@@ -334,10 +335,11 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
                   ),
                   subtitle: tr(
                     context,
-                    '默认只从 1 倍及以下的节点中选择，都无法连接时才使用高倍率节点；打开后优先使用最快的节点，可能消耗更多流量',
+                    '默认只从 1 倍及以下的节点中选择，都无法连接时才使用高倍率节点；打开后高倍率节点也按顺序使用，可能消耗更多流量',
                     'Off: picks only nodes billed at 1× or less, and '
-                        'higher-rate ones only when none answers. On: the '
-                        'fastest node wins, which may use more data',
+                        'higher-rate ones only when none answers. On: '
+                        'higher-rate nodes take their turn too, which may use '
+                        'more data',
                   ),
                   trailing: VpsSwitch(
                     value: ref.watch(

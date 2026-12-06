@@ -12,8 +12,8 @@ anything else:
 - [STATUS.md](STATUS.md): current version, work in progress, the branch register, the to-do list and the release
   procedure.
 - Goals and decisions shared with the server: `docs/goals.md` in `xydadada/vps2vpn`. The current priority
-  (2026-11-29): ship the merged fixes as 1.0.35 first, then go back to polishing details in the look of 1.0.27;
-  outside review findings are taken only at P1.
+  (2026-12-04): no new client features unless the user asks; fix bugs, stay compatible with the server and with
+  subscriptions from the user's migrated old system, and ship releases.
 - [.agents/vps2vpn.md](.agents/vps2vpn.md): the client's own baseline: the 1.0.27 look, how to change the UI, and
   which features depend on the vps2vpn server.
 - User-facing wording: `docs/wording.md` in `xydadada/vps2vpn`, the one shared word list.
@@ -26,7 +26,25 @@ rules still apply, but upstream CI they mention (the `desktop` job, the release 
 tags) does not exist here; the workflows in `STATUS.md` section 2 do.
 
 Before acting on `STATUS.md`, compare it with `git log origin/vps2vpn` and the remote branches; if they disagree, fix
-`STATUS.md` first. Register a new branch in its branch table before working on it.
+`STATUS.md` first. The to-do list is the GitHub issues, not `STATUS.md`.
+
+### Several AIs at once (2026-12-06: the user wants them to work as one, everything shared)
+
+More than one AI (different claude.ai projects, threads or outside agents) works in these repositories at the same
+time and none can see another's chat, project files or memory. Therefore:
+
+- Only two places are shared: GitHub (code, issues, PRs; public) and `C:\actions-runner\shared\` on the user's
+  computer (what must stay private: test and production server notes, migration runbooks, release-note drafts,
+  hand-over notes; never passwords or keys). Anything kept only in one project's files or memory is invisible to the
+  others; write what others need into one of these two places.
+- Every to-do is an issue. Claim it with a comment (name the project or thread) before starting, open a draft PR
+  with `Refs #N`, and keep progress, the next step and blockers in the issue so anyone can take over at any time.
+- Every branch has a PR from its first push; there is no hand-written branch table. A branch with no PR and no
+  change for 3 days is abandoned.
+- Check for a claim or a related open PR first; a claim with no progress for a day may be taken over with a comment.
+- Merge a PR once its CI is green and it is reviewed (or turn on auto-merge); leave only the step that truly waits
+  for the user or the user's computer in the issue, labelled `needs-user` or `needs-pc`.
+- User decisions go to the server's `docs/goals.md` with a date, rules to this file, current state to `STATUS.md`.
 
 Rules, in one line each:
 
