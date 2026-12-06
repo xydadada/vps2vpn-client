@@ -128,8 +128,16 @@ if (Test-Path `$prefs) {
   `$d.'flutter.config' = (`$c | ConvertTo-Json -Depth 50 -Compress)
   `$d | ConvertTo-Json -Depth 50 -Compress | Set-Content `$prefs -Encoding utf8
   `$app = Start-Process '$($script:exe)' -PassThru
-  Start-Sleep 45
 }
+# A slow runner can take more than a minute to connect: wait for this
+# account's own Core to listen, not a fixed time.
+`$session = (Get-Process -Id `$PID).SessionId
+`$waited = [Diagnostics.Stopwatch]::StartNew()
+do {
+  Start-Sleep 3
+  `$core = Get-Process vps2vpnCore -ErrorAction SilentlyContinue | Where-Object { `$_.SessionId -eq `$session -and `$_.Id -ne $adminCore } | Select-Object -First 1
+  `$listening = `$core -and @(Get-NetTCPConnection -State Listen -OwningProcess `$core.Id -ErrorAction SilentlyContinue).Count -gt 0
+} while (-not `$listening -and `$waited.Elapsed.TotalSeconds -lt 150)
 `$r = [ordered]@{
   running = -not `$app.HasExited
   exitCode = if (`$app.HasExited) { `$app.ExitCode } else { `$null }
@@ -137,19 +145,27 @@ if (Test-Path `$prefs) {
   files = @(Get-ChildItem `$home_ -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { `$_.FullName.Substring(`$home_.Length) })
   profiles = @(Get-ChildItem (Join-Path `$home_ 'profiles') -File -ErrorAction SilentlyContinue).Count
   prefs = Test-Path (Join-Path `$home_ 'shared_preferences.json')
+  waited = [int]`$waited.Elapsed.TotalSeconds
+  mixedPort = @(Select-String -Path (Join-Path `$home_ 'config.yaml') -Pattern '^mixed-port:' -ErrorAction SilentlyContinue | ForEach-Object Line)
+  log = @(foreach (`$d in @(`$home_, (Join-Path `$env:LOCALAPPDATA 'vps2vpn'))) {
+    Get-ChildItem `$d -Recurse -File -Include '*.log' -ErrorAction SilentlyContinue | ForEach-Object {
+      Select-String `$_.FullName -Pattern 'bind|listen|port|start|connect|error' -ErrorAction SilentlyContinue | Select-Object -Last 15 | ForEach-Object Line
+    }
+  })
 }
 # The same request from inside the account, through its own Core's ports.
-`$core = Get-Process vps2vpnCore -ErrorAction SilentlyContinue | Where-Object { `$_.SessionId -eq (Get-Process -Id `$PID).SessionId } | Select-Object -First 1
 `$r.own = @(foreach (`$port in @(Get-NetTCPConnection -State Listen -OwningProcess `$core.Id -ErrorAction SilentlyContinue | ForEach-Object LocalPort | Sort-Object -Unique)) {
   "`$port " + ((& curl.exe -sS -o NUL -w '%{http_code}' --max-time 15 -x "http://127.0.0.1:`$port" '$($script:probeUrl)' 2>&1) -join ' ')
 })
 `$r | ConvertTo-Json | Set-Content `$result -Encoding utf8
 "@
-  $app = Invoke-AsUser $credential $run 'run' 180
+  $app = Invoke-AsUser $credential $run 'run' 300
   Check ($app -and $app.running) 'second account: vps2vpn starts and keeps running'
   if ($app) {
     "second account home: $($app.home), exit code: $($app.exitCode)"
     "second account files: $($app.files -join ', ')"
+    "second account: its Core listened after $($app.waited) s; config $($app.mixedPort -join ' ')"
+    $app.log | ForEach-Object { 'second account log: ' + ($_ -replace '\d{1,3}(\.\d{1,3}){3}', 'x.x.x.x') }
     Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-3) } -ErrorAction SilentlyContinue |
       Where-Object { $_.Message -match 'vps2vpn' } | Select-Object -First 5 | ForEach-Object { "event $($_.Id) $($_.ProviderName): $($_.Message -replace '\s+', ' ')" }
     Check ($app.home -match [regex]::Escape($userName)) 'second account: its data lives under the path with Chinese and a space'
