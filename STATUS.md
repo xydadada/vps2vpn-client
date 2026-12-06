@@ -53,7 +53,7 @@
 | `claude/project-thread-0o52at` | 维护者 | 分支清理 | 2026-12-06 核对分支、更新本页；PR 合入后可以删 |
 | `claude/project-thread-hxuhfr` | 维护者 | PR #353 | Windows 兼容：安装包放行 Windows 11 on Arm、Windows 10 以下拒装；现代待机唤醒后重置网络；PR 合入后可以删 |
 | `claude/project-thread-kd68f1` | 维护者 | 界面流程 | PR #354（文案）已合入；第二轮：本地文件导入的忙碌状态和跳转、有订阅但没节点时的提示；PR 合入后可以删 |
-| `claude/project-thread-cfbn4v` | 维护者 | PR #356 | #302 #303 #296 R-13：配置重载后旧连接的线路清理、不同域名不并成一台服务器、服务器之间只做故障转移、补齐 AI 域名；PR 合入后可以删 |
+| `claude/project-thread-cfbn4v` | 维护者 | R-13 | PR #356 已合入；第二轮：智能线路换到别的服务器后停在那里，不再自动切回；PR 合入后可以删 |
 
 2026-12-06 分支核对（`git cherry` 加 PR 状态）：约 140 个分支内容已经全部在 `vps2vpn` 里（头是祖先、每个提交都有等价补丁、或 squash 合入的 PR 头就是分支头），清单和 SHA 在项目文件 `branch-cleanup/` 里，等维护者执行删除。剩下的约 60 个有 `vps2vpn` 里没有的提交，见第 3 节，不直接删。
 
