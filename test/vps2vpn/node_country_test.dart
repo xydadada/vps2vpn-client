@@ -27,6 +27,18 @@ void main() {
     expect(vpsGuessCountry('澳大利亚 悉尼'), 'AU');
   });
 
+  test('a panel without flags names places in English', () {
+    expect(vpsGuessCountry('Singapore'), 'SG');
+    expect(vpsGuessCountry('Singapore2 ×2 Hysteria2'), 'SG');
+    expect(vpsGuessCountry('my line in Tokyo'), 'JP');
+    expect(vpsGuessCountry('Los Angeles ×5 Reality'), 'US');
+    expect(vpsGuessCountry('LA ×5'), 'US');
+    expect(vpsGuessCountry('sydney Hysteria2 IPv6'), 'AU');
+    expect(vpsGuessCountry('Hong  Kong 02'), 'HK');
+    expect(vpsGuessCountry('Atlanta'), isNull);
+    expect(vpsGuessCountry('Sydneyside'), isNull);
+  });
+
   test('English names the place a node name starts with', () {
     expect(vpsPlaceEn('洛杉矶'), 'Los Angeles');
     expect(vpsPlaceEn('日本 Reality'), 'Japan Reality');
@@ -45,7 +57,7 @@ void main() {
     // Home is not an exit.
     expect(vpsGuessCountry('CN relay'), isNull);
     // Everyday words are not codes.
-    expect(vpsGuessCountry('my line in Tokyo'), isNull);
+    expect(vpsGuessCountry('my line in box 3'), isNull);
     expect(vpsGuessCountry('id 3'), isNull);
   });
 
