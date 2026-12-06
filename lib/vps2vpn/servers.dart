@@ -1023,8 +1023,8 @@ extension on _ProxyCard {
     if (proxy.name == vpsSmartGroupName) {
       return TextSpan(
         text: selected
-            ? tr(context, '使用中 · 自动选最快', 'In use · auto')
-            : tr(context, '推荐 · 自动选最快', 'Picks the fastest'),
+            ? tr(context, '使用中 · 自动选择', 'In use · auto')
+            : tr(context, '推荐 · 自动选择', 'Picks for you'),
       );
     }
     if (proxy.name == vpsAIGroupName) {
