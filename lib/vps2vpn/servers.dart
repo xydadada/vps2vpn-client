@@ -320,11 +320,18 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  tr(
-                    context,
-                    '导入订阅后，节点会显示在这里',
-                    'Import a subscription and its nodes show up here',
-                  ),
+                  hasProfile
+                      ? tr(
+                          context,
+                          '订阅里暂时没有可选的节点。可以到「设置」更新订阅；仍然没有时，请向管理员确认。',
+                          'The subscription has no nodes to choose yet. Update '
+                              'it in Settings; if none appear, check with the admin.',
+                        )
+                      : tr(
+                          context,
+                          '导入订阅后，节点会显示在这里',
+                          'Import a subscription and its nodes show up here',
+                        ),
                   textAlign: TextAlign.center,
                   style: vpsText(p, size: 13.5, color: p.soft),
                 ),
