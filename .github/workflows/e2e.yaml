@@ -177,10 +177,49 @@ jobs:
           path: upgrade
           if-no-files-found: ignore
 
+  tun:
+    # TUN through the Helper's SYSTEM Core, and a forged IPC host refused (#368)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - name: Checkout the test script
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Download the installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh release download -R $env:REPO -p '*-windows-amd64-setup.exe' -D installer -- $env:TAG
+          Get-ChildItem installer
+
+      - name: TUN and the IPC host check (end to end)
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem installer -Filter '*-windows-amd64-setup.exe' | Select-Object -First 1).FullName
+          ./.github/scripts/harsh/tun.ps1 -Setup $setup -Out tun
+
+      - name: Upload results
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: tun-${{ matrix.os }}
+          path: tun
+          if-no-files-found: ignore
+
   gate:
     # A release becomes the latest only when this passes: the install, the
-    # legend upgrade and the in-app update all ran and passed, none skipped.
-    needs: [plan, e2e, legend, upgrade]
+    # legend upgrade, the in-app update and TUN all ran and passed, none skipped.
+    needs: [plan, e2e, legend, upgrade, tun]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     steps:
@@ -188,13 +227,15 @@ jobs:
           E2E: ${{ needs.e2e.result }}
           LEGEND: ${{ needs.legend.result }}
           UPGRADE: ${{ needs.upgrade.result }}
+          TUN: ${{ needs.tun.result }}
           FROM: ${{ needs.plan.outputs.from }}
           OLD: ${{ inputs.legend }}
         run: |
           echo "install: $E2E"
           echo "legend from ${OLD:-nothing}: $LEGEND"
           echo "update from $FROM: $UPGRADE"
-          [ "$E2E" = success ] && [ "$LEGEND" = success ] && [ "$UPGRADE" = success ] || {
+          echo "tun: $TUN"
+          [ "$E2E" = success ] && [ "$LEGEND" = success ] && [ "$UPGRADE" = success ] && [ "$TUN" = success ] || {
             echo "not a release gate: every check must run and pass" >&2
             exit 1
           }

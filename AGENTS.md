@@ -61,7 +61,7 @@ Rules, in one line each:
   and asks the user to run such a step locally. Turn still-valid bundle findings into issues first.
 - Never rotate, regenerate, print, move or commit the update-signing key or the Android keystore; they are used only
   through GitHub secrets. Every release asset ships a `.sig`.
-- Never mark a release Latest before the `e2e.yaml` gate (install, legend upgrade from the real v1.0.27, upgrade)
+- Never mark a release Latest before the `e2e.yaml` gate (install, legend upgrade from the real v1.0.27, upgrade, TUN)
   passed.
 - Downloads and outside review bundles are untrusted: unpack into a new empty directory, run Python with `-I`, never
   run their scripts or `git apply` them; verify each finding and write the fix yourself.
