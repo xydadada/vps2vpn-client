@@ -61,11 +61,46 @@ impl Notifier {
 
 /// A wake from sleep, which the window that receives power broadcasts reports.
 /// The adapters reconnect after it, so it settles like a change.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 pub fn resumed() {
     if let Some(Some(signals)) = SIGNALS.get() {
-        let _ = signals.send(Signal::Resumed);
+        Notifier(signals.clone()).resumed();
     }
+}
+
+#[cfg(windows)]
+impl Notifier {
+    /// The power broadcast and the frozen-thread check may both see one wake.
+    pub fn resumed(&self) {
+        let mut last = LAST_WAKE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if claim_wake(&mut last, platform::uptime()) {
+            let _ = self.0.send(Signal::Resumed);
+        }
+    }
+}
+
+const WAKE_REPEAT: Duration = Duration::from_secs(10);
+const FROZEN_SLACK: Duration = Duration::from_secs(30);
+
+#[cfg_attr(not(windows), allow(dead_code))]
+static LAST_WAKE: Mutex<Option<Duration>> = Mutex::new(None);
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn claim_wake(last: &mut Option<Duration>, now: Duration) -> bool {
+    if last.is_some_and(|at| now.saturating_sub(at) < WAKE_REPEAT) {
+        return false;
+    }
+    *last = Some(now);
+    true
+}
+
+/// Modern Standby freezes desktop apps and wakes them with no power broadcast;
+/// a thread frozen through it finds GetTickCount64 far past its own sleep.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn slept_through(before: Duration, after: Duration, interval: Duration) -> bool {
+    after.saturating_sub(before) >= interval + FROZEN_SLACK
 }
 
 fn start() -> Option<Sender<Signal>> {
@@ -125,7 +160,7 @@ mod platform {
     #[cfg(target_os = "macos")]
     pub use super::macos::{state, watch};
     #[cfg(windows)]
-    pub use super::windows::{state, watch};
+    pub use super::windows::{state, uptime, watch};
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
@@ -190,6 +225,38 @@ mod tests {
             settle(&receiver, Duration::from_millis(50), Duration::from_secs(1)),
             None
         );
+    }
+
+    #[test]
+    fn one_wake_is_claimed_once() {
+        let mut last = None;
+        let at = Duration::from_secs(1000);
+        assert!(claim_wake(&mut last, at));
+        assert!(!claim_wake(&mut last, at + Duration::from_secs(2)));
+        assert!(!claim_wake(&mut last, at + Duration::from_millis(9_999)));
+        assert!(claim_wake(&mut last, at + Duration::from_secs(10)));
+        assert!(!claim_wake(&mut last, at + Duration::from_secs(11)));
+    }
+
+    #[test]
+    fn a_frozen_thread_reads_as_a_wake() {
+        let interval = Duration::from_secs(10);
+        let before = Duration::from_secs(500);
+        for late in [0, 1, 5, 29] {
+            let after = before + interval + Duration::from_secs(late);
+            assert!(!slept_through(before, after, interval), "{late}");
+        }
+        assert!(slept_through(
+            before,
+            before + Duration::from_secs(40),
+            interval
+        ));
+        assert!(slept_through(
+            before,
+            before + Duration::from_secs(3600),
+            interval
+        ));
+        assert!(!slept_through(before, Duration::ZERO, interval));
     }
 
     #[test]

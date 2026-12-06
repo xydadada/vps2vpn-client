@@ -197,12 +197,12 @@ class _VpsTakeoverNoticeState extends ConsumerState<VpsTakeoverNotice> {
         if (r.spared.isNotEmpty) {
           warn = true;
           zh.add(
-            '${r.spared.join('、')} 也在运行，可能和 vps2vpn 冲突。它没有占用系统代理或我们的端口，'
+            '${r.spared.join('、')} 也在运行，可能和 vps2vpn 冲突。它没有占用系统代理或 vps2vpn 的端口，'
             '可能是别的程序或你自己在用，所以没有关闭',
           );
           en.add(
             '${r.spared.join(', ')} is running too and may clash with '
-            'vps2vpn. It holds neither the system proxy nor our port and may '
+            'vps2vpn. It holds neither the system proxy nor the port of vps2vpn and may '
             'belong to something else, so it was left running',
           );
         }

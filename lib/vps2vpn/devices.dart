@@ -619,10 +619,10 @@ final _shownKickRecovery = <String>{};
 
 String vpsKickExpiredText(BuildContext context) => tr(
   context,
-  '上次「让其他设备下线」没有收到结果，订阅链接可能已经换了。如果现在连不上，请在会员页查看新链接，或向账号所有者要新链接。',
+  '上次「让其他设备下线」没有收到结果，订阅链接可能已经换了。如果现在无法连接，请在会员中心查看新链接，或向账号所有者要新链接。',
   'The earlier "sign out other devices" got no answer, and the subscription '
       'link may have changed. If you cannot connect now, find the new link '
-      'on the member page or ask the account owner for it.',
+      'in the member center or ask the account owner for it.',
 );
 
 final vpsKickResumeProvider = Provider.autoDispose<void>((ref) {
@@ -921,13 +921,13 @@ String _outcomeText(
   ),
   VpsDeviceOutcome.unreachable => tr(
     context,
-    '现在连不上服务器，稍后再试',
+    '现在无法连接服务器，请稍后再试',
     'The server is out of reach; try again later',
   ),
   VpsDeviceOutcome.maybeDone => tr(
     context,
-    '可能已经生效，请到会员页查看新链接',
-    'It may have gone through; look for the new link on the member page',
+    '可能已经生效，请到会员中心查看新链接',
+    'It may have gone through; look for the new link in the member center',
   ),
 };
 
@@ -959,7 +959,7 @@ Future<void> _copyRestoreNote(BuildContext context) async {
     tr(
       context,
       '已复制，请发给账号所有者恢复此设备',
-      'Copied; send it to the owner to restore this device',
+      'Copied; send it to the account owner to restore this device',
     ),
   );
 }

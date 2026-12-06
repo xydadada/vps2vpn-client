@@ -493,7 +493,7 @@ class VpsHomePage extends ConsumerWidget {
                       VpsIconView(VpsIcon.shield, size: 17, color: p.soft),
                       const SizedBox(width: 10),
                       Text(
-                        tr(context, '接管方式', 'Takeover'),
+                        tr(context, '接管方式', 'Takeover method'),
                         style: vpsText(p, size: 14.5, weight: FontWeight.w600),
                       ),
                       const SizedBox(width: 8),
@@ -766,15 +766,15 @@ class _HeroState extends ConsumerState<_Hero> {
         : removed
         ? (tr(context, '此设备已被移除', 'Device removed'), p.bad)
         : failure != null
-        ? (tr(context, '没连上', 'Not connected'), p.bad)
+        ? (tr(context, '连接失败', 'Connection failed'), p.bad)
         : connecting
         ? (tr(context, '连接中…', 'Connecting…'), p.muted)
         : suspended
         ? (tr(context, '已暂停', 'Paused'), p.warn)
         : netOff
-        ? (tr(context, '本机没有联网', 'This computer is offline'), p.warn)
+        ? (tr(context, '本机没有联网', 'This device is offline'), p.warn)
         : portal
-        ? (tr(context, '网络需要先登录', 'This network wants a login'), p.warn)
+        ? (tr(context, '网络需要先登录', 'This network needs sign-in'), p.warn)
         : netChecking
         ? (tr(context, '已连接 · 正在查原因', 'Connected · finding out why'), p.warn)
         : lineDown
@@ -793,7 +793,7 @@ class _HeroState extends ConsumerState<_Hero> {
         : !isStart && (block != null || removed)
         ? tr(context, '暂时不能连接', "Can't connect for now")
         : failure != null
-        ? tr(context, '这次没连上', 'That did not connect')
+        ? tr(context, '这次没能连接', 'That did not connect')
         : connecting
         ? tr(context, '正在接入你的线路', 'Reaching your line')
         : on && info != null
@@ -867,16 +867,16 @@ class _HeroState extends ConsumerState<_Hero> {
                   ? tr(
                       context,
                       '本机没有联网，请检查网线或 Wi‑Fi。联网后线路会自己恢复。',
-                      'This computer is offline: check the cable or Wi-Fi. The '
+                      'This device is offline: check the cable or Wi-Fi. The '
                           'line comes back by itself once it is online.',
                     )
                   : portal
                   ? tr(
                       context,
-                      '当前网络需要先登录（酒店、机场、公司常见）。点下方按钮会先断开，再打开登录页；登录后再连接。',
-                      'This network wants a login first (hotels, airports, '
+                      '当前网络需要先登录（酒店、机场、公司常见）。点击下方按钮会先断开，再打开登录页；登录后再连接。',
+                      'This network needs sign-in first (hotels, airports, '
                           'offices). The button below disconnects and opens '
-                          'the login page; connect again once logged in.',
+                          'the sign-in page; connect again once signed in.',
                     )
                   : pickedDown != null
                   ? vpsMaintenanceText(context, picked!, pickedDown)
@@ -885,7 +885,7 @@ class _HeroState extends ConsumerState<_Hero> {
                       context,
                       '线路没有响应，正在看是本机网络还是线路的问题…',
                       'The line is not answering; checking whether it is this '
-                          "computer's network or the line…",
+                          "device's network or the line…",
                     )
                   : lineDown && netFine
                   ? tr(
@@ -903,12 +903,12 @@ class _HeroState extends ConsumerState<_Hero> {
                   : tunStuck && otherTuns.isNotEmpty
                   ? tr(
                       context,
-                      '线路能连上，但本机的网页还打不开。这台电脑上还开着别的 VPN 或代理的虚拟网卡（${otherTuns.join('、')}），两个同时接管会互相抢路由：先关掉它再试，或把下方的「接管方式」改成系统代理。',
+                      '线路能连上，但本机的网页还打不开。本机还开着别的 VPN 或代理的虚拟网卡（${otherTuns.join('、')}），两个同时接管会互相抢路由：先关掉它再试，或把下方的「接管方式」改成系统代理。',
                       'The line answers but pages do not load yet. Another '
                           "VPN or proxy's virtual adapter is up on this "
-                          'computer (${otherTuns.join(', ')}); two takeovers '
+                          'device (${otherTuns.join(', ')}); two takeovers '
                           'fight over routes. Turn it off and try again, or '
-                          'set Takeover below to System proxy.',
+                          'set "Takeover method" below to "System proxy".',
                     )
                   : tunStuck
                   ? tr(
@@ -917,19 +917,19 @@ class _HeroState extends ConsumerState<_Hero> {
                       'The line answers but pages do not load yet (the virtual '
                           "adapter's routes or DNS are not working). See Check, "
                           'or pick another node in Nodes; if that fails, set '
-                          'Takeover below to System proxy.',
+                          '"Takeover method" below to "System proxy".',
                     )
                   : tunUnsure
                   ? tr(
                       context,
-                      '线路能连上，还没确认本机的网页能打开。打不开的话到「检测」看原因。',
+                      '线路能连上，还没确认本机的网页能打开。如果打不开，到「检测」看原因。',
                       'The line answers; pages loading here is not confirmed '
                           'yet. If they do not, see Check.',
                     )
                   : dearRate != null
                   ? tr(
                       context,
-                      '当前用的是 ${vpsRateText(dearRate)} 计费线路（低倍率线路都连不上），流量按 ${_rateText(dearRate)} 倍扣',
+                      '当前用的是 ${vpsRateText(dearRate)} 计费线路（低倍率线路都无法连接），流量按 ${_rateText(dearRate)} 倍扣',
                       'On a line billed at ${vpsRateText(dearRate)} (none of the '
                           'cheaper lines answers); traffic counts '
                           '${_rateText(dearRate)} times',
@@ -1035,7 +1035,7 @@ class _HeroState extends ConsumerState<_Hero> {
             if (portal) ...[
               const SizedBox(height: 12),
               VpsButton(
-                label: tr(context, '断开并打开登录页', 'Disconnect and log in'),
+                label: tr(context, '断开并打开登录页', 'Disconnect and sign in'),
                 filled: true,
                 onTap: _openLogin,
               ),

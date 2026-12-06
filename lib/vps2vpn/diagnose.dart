@@ -34,8 +34,8 @@ String vpsLegAdvice(
 }) => switch (leg) {
   VpsLeg.network => tr(
     context,
-    '这台电脑本身上不了网：检查 Wi-Fi 或网线，或者重启路由器。',
-    'This computer is offline: check Wi-Fi or the cable, or restart the router.',
+    '本机无法上网：请检查 Wi-Fi 或网线，或者重启路由器。',
+    'This device is offline: check Wi-Fi or the cable, or restart the router.',
   ),
   VpsLeg.dns => tr(
     context,
@@ -47,13 +47,13 @@ String vpsLegAdvice(
         ? tr(
             context,
             '本机网络正常，但节点和订阅链接都无法连接，问题在服务器一侧（服务器已停止或更换了地址），不是本机断网。请联系管理员获取新链接，然后在「设置」的订阅卡片上点击「替换链接」。',
-            'Your network is fine, but neither the node nor the subscription link answers: the problem is on the server\'s side (it stopped or moved), not this device. Ask the owner for a new link, then ${vpsClick()} "Replace link" on the subscription card in Settings.',
+            'Your network is fine, but neither the node nor the subscription link answers: the problem is on the server\'s side (it stopped or moved), not this device. Ask the admin for a new link, then ${vpsClick()} "Replace link" on the subscription card in Settings.',
           )
         : on
         ? tr(
             context,
             '本机网络正常，但节点无法连接：请在「节点」中更换节点；都无法连接时，请联系管理员检查服务器。',
-            'Your network is fine but the node does not answer: pick another in Nodes; if none answers, ask the owner to check the server.',
+            'Your network is fine but the node does not answer: pick another in Nodes; if none answers, ask the admin to check the server.',
           )
         : tr(
             context,
