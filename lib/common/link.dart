@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:rust_api/link.dart';
 
 import 'constant.dart';
+import 'pinned_link.dart';
 import 'print.dart';
 import 'protocol.dart';
 import 'string.dart';
@@ -36,8 +37,9 @@ String? _installConfigUrl(Uri uri) {
     return null;
   }
   try {
-    final url = uri.queryParameters['url']?.trim();
-    return url == null || url.isEmpty ? null : url;
+    final query = uri.queryParameters;
+    final url = query['url']?.trim();
+    return url == null || url.isEmpty ? null : installConfigLink(url, query);
   } on FormatException {
     // Invalid percent-encoded UTF-8 in an untrusted deep link must not
     // terminate the listener or leak the received URL into diagnostics.

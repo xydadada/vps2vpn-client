@@ -1,5 +1,7 @@
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Profile _sub(int id, String url) =>
@@ -34,5 +36,28 @@ void main() {
     );
     final otherPort = api('https://panel-a.example:9443/s/$tokenA');
     expect(vpsPanelSourceProfile([a, b], otherPort), isNull);
+  });
+
+  test('the pin the import link carried is the one trusted', () async {
+    final pin = 'ab' * 32;
+    final pinned = _sub(
+      4,
+      'https://203.0.113.7:43470/s/$tokenA?format=clash#vps2vpn-pin=$pin',
+    );
+    final container = ProviderContainer(
+      overrides: [currentProfileProvider.overrideWithValue(pinned)],
+    );
+    addTearDown(container.dispose);
+
+    expect(await container.read(vpsPanelPinsProvider.future), {pin});
+  });
+
+  test('a link without a pin falls back to the subscription', () async {
+    final container = ProviderContainer(
+      overrides: [currentProfileProvider.overrideWithValue(a)],
+    );
+    addTearDown(container.dispose);
+
+    expect(await container.read(vpsPanelPinsProvider.future), isEmpty);
   });
 }

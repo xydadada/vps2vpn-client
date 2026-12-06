@@ -95,9 +95,15 @@ void main() {
         vpsSubscriptionLink('https://1.2.3.4:43470/s/$_tok#invites'),
         'https://1.2.3.4:43470/s/$_tok',
       );
+      final pin = 'ab' * 32;
+      expect(
+        vpsSubscriptionLink('https://1.2.3.4:43470/s/$_tok/#vps2vpn-pin=$pin'),
+        'https://1.2.3.4:43470/s/$_tok#vps2vpn-pin=$pin',
+      );
       // Everything else is left alone.
       for (final other in [
         'https://1.2.3.4:43470/s/$_tok',
+        'https://1.2.3.4:43470/s/$_tok?format=clash#vps2vpn-pin=${'ab' * 32}',
         'https://1.2.3.4:43470/s/$_tok/api/',
         'https://example.com/sub/',
         'clash://install-config?url=x',

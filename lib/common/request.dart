@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:fl_clash/common/common.dart';
@@ -78,6 +79,30 @@ class Request {
       );
   }
 
+  /// A CA-trusted certificate still passes: the panel may move to one. No
+  /// redirect, which could lead to plain HTTP.
+  static Dio _pinnedDio(
+    Uri target,
+    String pin,
+    String Function(Uri) findProxy,
+  ) {
+    return Dio(BaseOptions(followRedirects: false))
+      ..httpClientAdapter = IOHttpClientAdapter(
+        createHttpClient: () {
+          final client = HttpClient()
+            ..badCertificateCallback = (cert, host, port) =>
+                host.toLowerCase() == target.host.toLowerCase() &&
+                port == target.port &&
+                certificateMatchesPin(cert.der, pin);
+          client.findProxy = (Uri uri) {
+            client.userAgent = globalState.ua;
+            return findProxy(uri);
+          };
+          return client;
+        },
+      );
+  }
+
   String _findProxy(Uri uri) {
     final read = _read;
     if (read == null) {
@@ -90,15 +115,20 @@ class Request {
   Future<Response<Uint8List>> _downloadCapped(
     String url,
     int maxBytes, {
-    Dio? via,
+    bool direct = false,
   }) {
     final target = downloadTarget(url);
     final cancelToken = CancelToken();
     StreamSubscription<Uint8List>? body;
+    final pin = linkPin(url);
+    final pinned = pin == null
+        ? null
+        : _pinnedDio(target.uri, pin, direct ? (_) => 'DIRECT' : _findProxy);
 
     Future<Response<Uint8List>> receive() async {
       try {
-        final response = await (via ?? clashDio).getUri<ResponseBody>(
+        final dio = pinned ?? (direct ? directDio : clashDio);
+        final response = await dio.getUri<ResponseBody>(
           target.uri,
           options: Options(
             responseType: ResponseType.stream,
@@ -150,17 +180,19 @@ class Request {
       }
     }
 
-    return receive().timeout(
-      downloadTimeoutDuration,
-      onTimeout: () {
-        cancelToken.cancel();
-        unawaited(body?.cancel());
-        throw DioException.receiveTimeout(
-          timeout: downloadTimeoutDuration,
-          requestOptions: RequestOptions(path: url),
-        );
-      },
-    );
+    return receive()
+        .timeout(
+          downloadTimeoutDuration,
+          onTimeout: () {
+            cancelToken.cancel();
+            unawaited(body?.cancel());
+            throw DioException.receiveTimeout(
+              timeout: downloadTimeoutDuration,
+              requestOptions: RequestOptions(path: url),
+            );
+          },
+        )
+        .whenComplete(() => pinned?.close(force: true));
   }
 
   /// Bounded like a subscription: what it fetches (a custom config, a MITM
@@ -204,7 +236,7 @@ class Request {
       );
     }
     try {
-      return await _downloadCapped(url, maxBytes, via: directDio);
+      return await _downloadCapped(url, maxBytes, direct: true);
     } catch (error) {
       commonPrint.log(
         'getSubscriptionResponse direct retry error ${compactError(error)}',
@@ -430,10 +462,14 @@ bool isRouteFailure(Object error) {
   };
 }
 
+@visibleForTesting
+bool certificateMatchesPin(List<int> der, String pin) =>
+    sha256.convert(der).toString() == pin;
+
 /// dart:io turns [Uri.userInfo] into Basic credentials still percent-encoded.
 @visibleForTesting
 ({Uri uri, Map<String, Object> headers}) downloadTarget(String url) {
-  final uri = url.webUri ?? Uri.parse(url);
+  final uri = (url.webUri ?? Uri.parse(url)).removeFragment();
   if (uri.userInfo.isEmpty) {
     return (uri: uri, headers: const {});
   }
