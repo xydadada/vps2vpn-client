@@ -393,7 +393,7 @@ class ProfileItem extends ConsumerWidget {
   }
 
   Future<void> _handleCopyLink(BuildContext context) async {
-    await Clipboard.setData(ClipboardData(text: profile.url));
+    await Clipboard.setData(ClipboardData(text: shareableLink(profile.url)));
     if (context.mounted) {
       dialogs.showBanner(
         context.appLocalizations.copySuccess,
@@ -505,7 +505,7 @@ class ProfileItem extends ConsumerWidget {
                 onPressed: () {
                   dialogs.showQrCode(
                     title: profile.realLabel,
-                    data: profile.url,
+                    data: shareableLink(profile.url),
                     message: appLocalizations.shareQrcodeTip,
                   );
                 },

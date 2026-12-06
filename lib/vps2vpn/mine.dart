@@ -1067,7 +1067,7 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
           ],
           if (profile.url.isNotEmpty && _qr) ...[
             const SizedBox(height: 14),
-            VpsQrPanel(link: profile.url),
+            VpsQrPanel(link: shareableLink(profile.url)),
           ],
         ],
       ),

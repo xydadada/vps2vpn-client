@@ -289,20 +289,20 @@ Future<VpsDeviceOutcome> vpsSetDeviceRemoved(
 
 /// The new link the panel handed out, on [base]'s own host: `sub_url` when it
 /// is one, else built from `base` (`/s/<token>/`).
-String? vpsKickLink(Uri base, Map<String, Object?> json) {
+String? vpsKickLink(Uri base, Map<String, Object?> json, {String from = ''}) {
   bool ours(String url) {
     final api = vpsApiBase(url);
     return api != null && api.host == base.host && api.port == base.port;
   }
 
   final sub = json['sub_url'];
-  if (sub is String && ours(sub)) return sub.trim();
+  if (sub is String && ours(sub)) return carryLinkPin(from, sub.trim());
   final path = json['base'];
   if (path is! String) return null;
   final segs = path.split('/').where((s) => s.isNotEmpty).toList();
   if (segs.length != 2 || segs[0] != 's') return null;
   final built = base.replace(pathSegments: ['s', segs[1], '']).toString();
-  return ours(built) ? built : null;
+  return ours(built) ? carryLinkPin(from, built) : null;
 }
 
 typedef VpsKickResult = ({
@@ -384,6 +384,7 @@ Future<VpsKickResult> vpsKickOthers({
   required String requestId,
   required FutureOr<void> Function(String link) adopt,
   required Future<void> Function() refetch,
+  String from = '',
   bool resumed = false,
   List<Duration> backoff = const [
     Duration(seconds: 2),
@@ -411,7 +412,7 @@ Future<VpsKickResult> vpsKickOthers({
   if (outcome != VpsDeviceOutcome.ok) {
     return (outcome: outcome, link: null, switched: false);
   }
-  final link = vpsKickLink(base, json);
+  final link = vpsKickLink(base, json, from: from);
   if (link == null) {
     return (outcome: VpsDeviceOutcome.rejected, link: null, switched: false);
   }
@@ -459,7 +460,7 @@ Future<void> vpsShowKickRecovery({bool allowForget = false}) async {
   final base = vpsApiBase(pending.oldUrl);
   final link = base == null
       ? null
-      : vpsKickLink(base, {'sub_url': pending.newUrl});
+      : vpsKickLink(base, {'sub_url': pending.newUrl}, from: pending.oldUrl);
   if (link != null) {
     await dialogs.showQrCode(
       title: tr(
@@ -467,7 +468,7 @@ Future<void> vpsShowKickRecovery({bool allowForget = false}) async {
         '上次设备下线操作的新链接',
         'New link from the earlier device sign-out',
       ),
-      data: link,
+      data: shareableLink(link),
       message: tr(
         context,
         '这是上次设备下线操作返回的链接。订阅被删除或改过时不会自动覆盖；可复制并手动导入。',
@@ -563,7 +564,12 @@ Future<VpsKickResult?> vpsRunKick({
 
     VpsKickResult result;
     if (pending.newUrl case final link?) {
-      if (vpsKickLink(vpsApiBase(pending.oldUrl)!, {'sub_url': link}) != link) {
+      if (vpsKickLink(
+            vpsApiBase(pending.oldUrl)!,
+            {'sub_url': link},
+            from: pending.oldUrl,
+          ) !=
+          link) {
         return (
           outcome: VpsDeviceOutcome.rejected,
           link: null,
@@ -595,6 +601,7 @@ Future<VpsKickResult?> vpsRunKick({
       result = await vpsKickOthers(
         call: call,
         base: vpsApiBase(pending.oldUrl)!,
+        from: pending.oldUrl,
         ownId: ownId,
         requestId: pending.requestId,
         resumed: kept != null,
@@ -683,7 +690,7 @@ final vpsKickResumeProvider = Provider.autoDispose<void>((ref) {
           '上次设备下线操作的新链接',
           'New link from the earlier device sign-out',
         ),
-        data: link,
+        data: shareableLink(link),
         message: tr(
           context,
           '这是上次操作返回的新链接，请妥善保存。订阅被删除或改过时不会自动覆盖，可手动导入。',
@@ -1398,7 +1405,7 @@ class _DevicesDialogState extends ConsumerState<_DevicesDialog> {
   });
 
   Widget _kickedView(VpsPalette p, VpsKickResult kicked) {
-    final link = kicked.link!;
+    final link = shareableLink(kicked.link!);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,

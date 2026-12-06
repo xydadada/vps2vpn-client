@@ -15,6 +15,7 @@ import 'package:crypto/crypto.dart';
 import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/common/http.dart';
 import 'package:fl_clash/common/path.dart';
+import 'package:fl_clash/common/pinned_link.dart';
 import 'package:fl_clash/common/yaml.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -95,7 +96,8 @@ String vpsSubscriptionLink(String link) {
   if (segs.length == 2 &&
       segs[0] == 's' &&
       _token.hasMatch(segs[1]) &&
-      uri.hasFragment) {
+      uri.hasFragment &&
+      linkPin(link) == null) {
     return uri.removeFragment().toString();
   }
   final page =
@@ -734,12 +736,16 @@ Future<Set<String>> _pinnedFromCore(Ref ref, String host) async {
   return pins;
 }
 
+/// The import link's pin wins: the subscription text came over the channel
+/// its own pins would vouch for.
 Future<Set<String>> _pinnedSha256ForProfile(
   Ref ref,
   int? profileId,
   DateTime? updatedAt,
+  String url,
   String host,
 ) async {
+  if (linkPin(url) case final pin?) return {pin};
   final pins = await _pinnedFromProfileFile(profileId, updatedAt, host);
   if (pins.isNotEmpty || !ref.mounted) return pins;
   return _pinnedFromCore(ref, host);
@@ -1196,8 +1202,11 @@ Future<({Set<String> pins, int? port, String? auth})> vpsPanelRoute(
   // one picked now: a queued note for panel A must not borrow B's pins (or
   // lose A's own) because B is selected (#217).
   final profile = vpsPanelSourceProfile(ref.read(profilesProvider), base);
+  final linked = profile == null ? null : linkPin(profile.url);
   final pins = profile == null
       ? const <String>{}
+      : linked != null
+      ? {linked}
       : await _pinnedFromProfileFile(
           profile.id,
           profile.lastUpdateDate,
@@ -1347,6 +1356,7 @@ final vpsMemberProvider = FutureProvider.autoDispose<VpsMemberResult?>((
     ref,
     profileId,
     updatedAt,
+    url,
     base.host,
   );
   if (!ref.mounted || scope.closed) return null;
@@ -1555,7 +1565,7 @@ final vpsPanelPinsProvider = FutureProvider.autoDispose<Set<String>>((
   );
   final base = vpsApiBase(url);
   if (base == null) return const {};
-  return _pinnedSha256ForProfile(ref, profileId, updatedAt, base.host);
+  return _pinnedSha256ForProfile(ref, profileId, updatedAt, url, base.host);
 });
 
 final _releaseFileName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$');
