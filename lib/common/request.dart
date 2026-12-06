@@ -79,15 +79,14 @@ class Request {
       );
   }
 
-  /// Only the pinned certificate, even past a trusted CA, and no redirect,
-  /// which could lead to plain HTTP.
+  /// A CA-trusted certificate still passes: the panel may move to one. No
+  /// redirect, which could lead to plain HTTP.
   static Dio _pinnedDio(Uri target, String pin, String Function(Uri) findProxy) {
     return Dio(BaseOptions(followRedirects: false))
       ..httpClientAdapter = IOHttpClientAdapter(
         createHttpClient: () {
-          final client =
-              HttpClient(context: SecurityContext(withTrustedRoots: false))
-                ..badCertificateCallback = (cert, host, port) =>
+          final client = HttpClient()
+            ..badCertificateCallback = (cert, host, port) =>
                 host.toLowerCase() == target.host.toLowerCase() &&
                 port == target.port &&
                 certificateMatchesPin(cert.der, pin);
