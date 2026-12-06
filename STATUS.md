@@ -47,6 +47,7 @@
 |---|---|---|---|
 | `wip-110-text-cap` | 维护者 | #110 | 写好，没进 CI |
 | `claude/project-thread-6pn32z` | 维护者 | #345 #346 | 业务逻辑审查第二轮：托盘线路名、到期卡重复日期（第一轮 #338–#342 已由 #343 合入）；PR 合入后可以删 |
+| `claude/project-thread-kd68f1` | 维护者 | 界面文案 | 按 `docs/wording.md` 修正界面文案，加 `test/lint/vps_wording_test.dart`；PR 合入后可以删 |
 | `claude/project-thread-32c8qp` | 维护者 | #329 | 线路监视复用核心测速记录、闲置时不测；PR 合入后可以删 |
 | 2026-11-28 新出现的约 50 个 `fix/*`、`ci/*`、`test/*`、`security/*`、`ui/*`、`docs/*` 分支 | 外部 AI | 见 PR #276 | 2026-11-30 PR #276（`b1a9db01`）审过并合进了一批；还没合的先按下面「分拣全文」的优先级核对。合了的可以删 |
 

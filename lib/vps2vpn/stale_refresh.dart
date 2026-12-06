@@ -292,7 +292,7 @@ String vpsMaintenanceText(
   final note = status.note.isEmpty ? '' : '：${status.note}';
   return tr(
     context,
-    '$name 在维护$note${back.isEmpty ? '' : '（预计 $back 恢复）'}。照样可以连，连不上就到「节点」换一条或改用智能线路。',
+    '$name 在维护$note${back.isEmpty ? '' : '（预计 $back 恢复）'}。照样可以连接；无法连接时到「节点」换一个节点或改用智能线路。',
     '$name is down for maintenance'
         '${status.note.isEmpty ? '' : ': ${status.note}'}'
         '${back.isEmpty ? '' : ' (back about $back)'}. You can still use it; '

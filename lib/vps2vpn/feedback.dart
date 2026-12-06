@@ -480,7 +480,7 @@ void vpsSynchronizeFeedback(Ref ref, {VpsFeedbackUnread? notices}) {
               )
             : tr(
                 context,
-                '之前保存的反馈发送失败（${_why(context, answer)}），点这里打开反馈，写的内容还在',
+                '之前保存的反馈发送失败（${_why(context, answer)}），点击这里打开反馈，写的内容还在',
                 'The feedback you saved could not be sent '
                     '(${_why(context, answer)}); ${vpsClick(start: false)} '
                     'to open Feedback, what you wrote is still there',
@@ -740,14 +740,14 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
           () => _error = full
               ? tr(
                   context,
-                  '现在连不上服务器，本机等待发送的反馈也已经存满了。写的内容还在这里，可以先复制下来，稍后再点发送',
+                  '现在无法连接服务器，本机等待发送的反馈也已经存满了。写的内容还在这里，可以先复制下来，稍后再点击「发送」',
                   'The server is out of reach and too many notes already '
                       'wait to be sent. What you wrote is kept here; copy it '
                       'or send again later',
                 )
               : tr(
                   context,
-                  '现在连不上服务器，也没能存到本机。写的内容还在这里，稍后再点发送',
+                  '现在无法连接服务器，也没能存到本机。写的内容还在这里，稍后再点击「发送」',
                   'The server is out of reach and the note could not be saved '
                       'here. What you wrote is kept; send again later',
                 ),
@@ -757,7 +757,7 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
         dialogs.showBanner(
           tr(
             context,
-            '现在连不上服务器，反馈已保存，网络恢复后自动发送',
+            '现在无法连接服务器，反馈已保存，网络恢复后自动发送',
             'The server is out of reach; your note is saved and goes out '
                 'once the network is back',
           ),
@@ -776,16 +776,16 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
           _off = true;
           _error = tr(
             context,
-            '服务器没有开反馈，可以复制诊断信息发给服务提供者',
-            'Feedback is off on the server; copy the details for your provider',
+            '服务器没有开反馈，可以复制诊断信息发给管理员',
+            'Feedback is off on the server; copy the details for the admin',
           );
         });
       case VpsFeedbackOutcome.tooLarge:
         setState(
           () => _error = tr(
             context,
-            '内容太大，关掉"附带最近日志"再发',
-            'Too large; turn off the log and send again',
+            '内容太大，关掉「附带最近日志」再发',
+            'Too large; turn off "Include the latest log" and send again',
           ),
         );
       case VpsFeedbackOutcome.linkWrong:
@@ -793,9 +793,9 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
           _off = true;
           _error = tr(
             context,
-            '订阅链接已失效，发不出去；可以复制诊断信息发给服务提供者',
+            '订阅链接已失效，发不出去；可以复制诊断信息发给管理员',
             'The subscription link no longer works; copy the details for '
-                'your provider',
+                'the admin',
           );
         });
       case VpsFeedbackOutcome.rejected:
@@ -815,8 +815,8 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
     dialogs.showBanner(
       tr(
         context,
-        '诊断信息已复制（已打码），发给你的服务提供者',
-        'Details copied (masked); send them to your provider',
+        '诊断信息已复制（已打码），发给管理员',
+        'Details copied (masked); send them to the admin',
       ),
     );
   }
@@ -888,9 +888,9 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
                     : _off
                     ? tr(
                         context,
-                        '这个订阅的服务器不收反馈。复制诊断信息（已打码）发给你的服务提供者；只有客户端本身的 bug 才到 GitHub 提。',
+                        '这个订阅的服务器不收反馈。复制诊断信息（已打码）发给管理员；只有客户端本身的 bug 才到 GitHub 提。',
                         "This subscription's server takes no notes. Copy the "
-                            'details (masked) for your provider; only bugs in '
+                            'details (masked) for the admin; only bugs in '
                             'the client itself belong on GitHub.',
                       )
                     : tr(
@@ -912,7 +912,7 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
                 decoration: InputDecoration(
                   hintText: tr(
                     context,
-                    '例如：今晚 9 点后一直连不上，换节点也不行',
+                    '例如：今晚 9 点后一直无法连接，换节点也不行',
                     'E.g. no connection since 9 pm, other nodes too',
                   ),
                   errorText: _error,

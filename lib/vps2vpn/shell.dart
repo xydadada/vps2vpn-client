@@ -344,7 +344,7 @@ class _SideStatus extends ConsumerWidget {
         : localNet == VpsLocalNet.offline
         ? (tr(context, '本机没有联网', 'This computer is offline'), p.warn)
         : localNet == VpsLocalNet.portal
-        ? (tr(context, '网络需要先登录', 'This network wants a login'), p.warn)
+        ? (tr(context, '网络需要先登录', 'This network needs sign-in'), p.warn)
         : lineDown
         ? (tr(context, '线路无响应', 'Line not responding'), p.warn)
         : on

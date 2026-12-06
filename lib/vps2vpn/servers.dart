@@ -315,7 +315,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
                 Text(
                   hasProfile
                       ? tr(context, '暂无可选节点', 'No nodes to choose')
-                      : tr(context, '尚未导入订阅', 'No subscription yet'),
+                      : tr(context, '未导入订阅', 'No subscription yet'),
                   style: vpsText(p, size: 17, weight: FontWeight.w600),
                 ),
                 const SizedBox(height: 6),
@@ -446,7 +446,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
           VpsButton(
             label: _testing
                 ? tr(context, '测速中…', 'Testing…')
-                : tr(context, '测速', 'Test speed'),
+                : tr(context, '测速', 'Test'),
             icon: VpsIcon.bolt,
             onTap: _testing ? null : () => _test(group, tell: true),
           ),
@@ -876,7 +876,7 @@ class _ProxyCard extends ConsumerWidget {
     final (delayText, delayColor) = switch (delay) {
       null => ('—', p.muted),
       0 => ('…', p.soft),
-      < 0 => (tr(context, '超时', 'Timeout'), p.muted),
+      < 0 => (tr(context, '超时', 'Timed out'), p.muted),
       < 200 => ('$delay ms', p.good),
       < 500 => ('$delay ms', p.warn),
       _ => ('$delay ms', p.soft),

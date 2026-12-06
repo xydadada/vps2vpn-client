@@ -165,7 +165,7 @@ String vpsAccountBlockReason(BuildContext context, VpsAccountBlock block) =>
       VpsAccountBlock.manual => tr(
         context,
         '已被管理员停用',
-        'Turned off by the owner',
+        'Turned off by the admin',
       ),
     };
 

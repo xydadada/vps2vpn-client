@@ -14,14 +14,14 @@ String? vpsPlainError(String raw, AppLocalizations l10n) {
     'only one usage of each socket',
   ])) {
     return say(
-      '本机端口被别的软件占着。请关掉别的代理软件，或在「设置」里打开"连接时自动接管"，然后再试。',
+      '本机端口被别的软件占着。请关掉别的代理软件，或在「设置」里打开「连接时自动接管」，然后再试。',
       'A port vps2vpn needs is taken by another app. Quit other proxy apps, or turn on "Take over on Connect" in Settings, then try again.',
     );
   }
   if (has(['wintun', 'tun device', 'create tun', 'configure tun', 'elevat'])) {
     return say(
-      '虚拟网卡没能打开。请在「概览」里改用"系统代理"，或重新安装 vps2vpn 后再试。',
-      'The virtual adapter did not start. Switch to System proxy on the Overview, or reinstall vps2vpn, then try again.',
+      '虚拟网卡没能打开。请在「概览」里把「接管方式」改成「系统代理」，或重新安装 vps2vpn 后再试。',
+      'The virtual adapter did not start. Set "Takeover method" on the Overview to "System proxy", or reinstall vps2vpn, then try again.',
     );
   }
   if (has(['x509', 'certificate has expired', 'certificate is not valid'])) {
