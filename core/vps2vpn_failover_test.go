@@ -585,14 +585,11 @@ func TestLineWatchKeepsAMoveAReloadRacedForTheOldGraphsConnections(t *testing.T)
 	vpsOn(t)
 	running := isRunning.Swap(true)
 	t.Cleanup(func() { isRunning.Store(running) })
-	previous := lineGraphLoaded.Load()
-	t.Cleanup(func() { lineGraphLoaded.Store(previous) })
 	const groupName = "server"
 	const probeURL = "http://example.invalid/generate_204"
-	markLineGraphLoad()
 	members := []constant.Proxy{namedProxy("hy2"), namedProxy("reality")}
 	oldGroup := newLocalFallback(t, groupName, probeURL, outboundgroup.FallbackOption{}, members)
-	tunnel.UpdateProxies(map[string]constant.Proxy{groupName: adapter.NewProxy(oldGroup)}, nil)
+	loadLineGraph(map[string]constant.Proxy{groupName: adapter.NewProxy(oldGroup)})
 	watch, _ := newTestLineWatch()
 	watch.observe(currentLineGroups())
 	dead, cancel := context.WithCancel(context.Background())
@@ -610,11 +607,10 @@ func TestLineWatchKeepsAMoveAReloadRacedForTheOldGraphsConnections(t *testing.T)
 		statistic.DefaultManager.Leave(fresh)
 	})
 	watch.clock = func() time.Time {
-		time.Sleep(time.Millisecond)
-		markLineGraphLoad()
 		replacement := newLocalFallback(t, groupName, probeURL, outboundgroup.FallbackOption{},
 			[]constant.Proxy{namedProxy("hy2"), namedProxy("reality")})
-		tunnel.UpdateProxies(map[string]constant.Proxy{groupName: adapter.NewProxy(replacement)}, nil)
+		time.Sleep(time.Millisecond)
+		loadLineGraph(map[string]constant.Proxy{groupName: adapter.NewProxy(replacement)})
 		time.Sleep(time.Millisecond)
 		fresh.info = statistic.TrackerInfo{Chain: constant.Chain{"hy2", groupName}, Start: time.Now()}
 		statistic.DefaultManager.Join(fresh)
@@ -623,5 +619,31 @@ func TestLineWatchKeepsAMoveAReloadRacedForTheOldGraphsConnections(t *testing.T)
 	checkLineMoves(watch)
 	if !stale.closed || fresh.closed {
 		t.Fatalf("old closed = %v, new closed = %v; want only the old graph's stream closed", stale.closed, fresh.closed)
+	}
+}
+
+func loadLineGraph(proxies map[string]constant.Proxy) {
+	done := beginLineGraphLoad(proxies)
+	tunnel.UpdateProxies(proxies, nil)
+	done()
+}
+
+func TestLineGraphSinceDuringALoad(t *testing.T) {
+	group := newLocalFallback(t, "server", "http://example.invalid/", outboundgroup.FallbackOption{},
+		[]constant.Proxy{namedProxy("hy2")})
+	proxies := map[string]constant.Proxy{"server": adapter.NewProxy(group)}
+	if since := lineGraphSince(group); !since.IsZero() {
+		t.Fatalf("an unregistered group has a load time: %v", since)
+	}
+	done := beginLineGraphLoad(proxies)
+	before := time.Now()
+	if since := lineGraphSince(group); since.Before(before) {
+		t.Fatalf("a group still loading reads %v, before the read at %v", since, before)
+	}
+	done()
+	first := lineGraphSince(group)
+	time.Sleep(time.Millisecond)
+	if again := lineGraphSince(group); !again.Equal(first) || first.IsZero() {
+		t.Fatalf("a loaded group's time moved: %v then %v", first, again)
 	}
 }

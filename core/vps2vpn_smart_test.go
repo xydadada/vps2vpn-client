@@ -371,6 +371,7 @@ func TestVpsMayShareServer(t *testing.T) {
 		{"us.example.com", "2001:db8::1", true},
 		{"us.example.com", "us6.example.com", false},
 		{"reality-a.example.net", "hy2-b.example.org", false},
+		{"\x00US · WG", "us.example.com", true},
 		{"192.0.2.1", "192.0.2.2", false},
 		{"2001:db8::1", "2001:DB8::2", false},
 		{"::ffff:192.0.2.1", "192.0.2.1", true},

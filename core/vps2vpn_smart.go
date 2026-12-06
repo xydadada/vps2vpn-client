@@ -799,7 +799,8 @@ func vpsMayShareServer(a, b string) bool {
 	x, errA := netip.ParseAddr(strings.Trim(a, "[]"))
 	y, errB := netip.ParseAddr(strings.Trim(b, "[]"))
 	if errA != nil && errB != nil {
-		return false
+		// A line whose address is unknown has the name's placeholder.
+		return strings.HasPrefix(a, "\x00") || strings.HasPrefix(b, "\x00")
 	}
 	if errA != nil || errB != nil {
 		return true

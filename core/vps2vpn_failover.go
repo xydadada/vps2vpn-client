@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"sort"
 	"sync"
-	"sync/atomic"
 	"time"
+	"weak"
 
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/constant"
@@ -47,7 +47,7 @@ type lineGroup struct {
 	id    any
 	now   string
 	alive func(line string) bool
-	// No later than the config load that built id; zero when unknown.
+	// When the load that built id finished; zero when unknown.
 	since time.Time
 }
 
@@ -304,8 +304,7 @@ func trackedConns() []lineConn {
 	return conns
 }
 
-// A group the watch follows: a fallback group, or the smart line's url-test,
-// which moves to another server when the one it is on goes down.
+// A group the watch follows: any fallback or url-test group.
 type watchedGroup interface {
 	Now() string
 	Proxies() []constant.Proxy
@@ -337,17 +336,61 @@ func groupTestURL(group watchedGroup) string {
 	return view.TestURL
 }
 
-// Set before a load builds any group, so read first it never postdates them.
-var lineGraphLoaded atomic.Pointer[time.Time]
-
-func markLineGraphLoad() {
-	now := time.Now()
-	lineGraphLoaded.Store(&now)
+type lineGraphLoad struct {
+	groups map[any]bool
+	done   time.Time
 }
 
-func lineGraphSince() time.Time {
-	if at := lineGraphLoaded.Load(); at != nil {
-		return *at
+func lineGraphKey(group any) any {
+	switch g := group.(type) {
+	case *outboundgroup.Fallback:
+		return weak.Make(g)
+	case *outboundgroup.URLTest:
+		return weak.Make(g)
+	}
+	return nil
+}
+
+var (
+	lineGraphMu    sync.Mutex
+	lineGraphLoads []*lineGraphLoad
+)
+
+// mihomo stamps a connection as its dial ends and takes none mid-load: before the end is the old graph.
+func beginLineGraphLoad(proxies map[string]constant.Proxy) func() {
+	load := &lineGraphLoad{groups: map[any]bool{}}
+	for _, proxy := range proxies {
+		if group, ok := asWatchedGroup(proxy); ok {
+			load.groups[lineGraphKey(group)] = true
+		}
+	}
+	lineGraphMu.Lock()
+	lineGraphLoads = append(lineGraphLoads, load)
+	if len(lineGraphLoads) > 3 {
+		lineGraphLoads = lineGraphLoads[len(lineGraphLoads)-3:]
+	}
+	lineGraphMu.Unlock()
+	return func() {
+		lineGraphMu.Lock()
+		load.done = time.Now()
+		lineGraphMu.Unlock()
+	}
+}
+
+func lineGraphSince(id any) time.Time {
+	key := lineGraphKey(id)
+	if key == nil {
+		return time.Time{}
+	}
+	lineGraphMu.Lock()
+	defer lineGraphMu.Unlock()
+	for i := len(lineGraphLoads) - 1; i >= 0; i-- {
+		if load := lineGraphLoads[i]; load.groups[key] {
+			if load.done.IsZero() {
+				return time.Now()
+			}
+			return load.done
+		}
 	}
 	return time.Time{}
 }
@@ -355,7 +398,6 @@ func lineGraphSince() time.Time {
 func currentLineGroups() []lineGroup {
 	selectMu.Lock()
 	defer selectMu.Unlock()
-	since := lineGraphSince()
 	proxies := tunnel.AllProxies()
 	names := make([]string, 0, len(proxies))
 	for name := range proxies {
@@ -372,7 +414,7 @@ func currentLineGroups() []lineGroup {
 			name:  name,
 			id:    group,
 			now:   group.Now(),
-			since: since,
+			since: lineGraphSince(group),
 			alive: func(line string) bool {
 				url := groupTestURL(group)
 				for _, proxy := range group.Proxies() {
@@ -442,19 +484,21 @@ func checkLineMoves(w *lineWatch) {
 
 // A move of a group a load replaced since keeps to the older connections (#302).
 func filterCurrentLineMoves(groups []lineGroup, moves []lineMove) []lineMove {
-	since := lineGraphSince()
 	proxies := tunnel.AllProxies()
 	unchanged := make(map[string]bool, len(groups))
-	loaded := make(map[string]time.Time, len(groups))
+	replaced := make(map[string]time.Time, len(groups))
 	for _, group := range groups {
 		current, ok := asWatchedGroup(proxies[group.name])
 		unchanged[group.name] = ok && current == group.id
-		loaded[group.name] = group.since
+		if ok && !unchanged[group.name] {
+			replaced[group.name] = lineGraphSince(current)
+		}
 	}
 	kept := moves[:0]
 	for _, move := range moves {
 		if !unchanged[move.group] {
-			if !since.After(loaded[move.group]) {
+			since := replaced[move.group]
+			if since.IsZero() {
 				continue
 			}
 			if move.before.IsZero() || since.Before(move.before) {
