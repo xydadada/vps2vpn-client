@@ -13,18 +13,17 @@ import (
 // A fallback goes back to its first server once it answers, moving the exit IP
 // again (R-13): one that moved by itself is set where it went, until that dies.
 
-type serverHold struct {
-	id   any
-	now  string
-	held string
-}
-
 type serverHolds struct {
-	mu     sync.Mutex
-	groups map[string]serverHold
+	mu   sync.Mutex
+	held map[string]string
+	now  map[string]string
 }
 
-var smartServerHolds = &serverHolds{groups: map[string]serverHold{}}
+func newServerHolds() *serverHolds {
+	return &serverHolds{held: map[string]string{}, now: map[string]string{}}
+}
+
+var smartServerHolds = newServerHolds()
 
 var vpsTierGroups = []string{vpsFirstGroup, vpsCheapGroup, vpsBusyGroup, vpsDearGroup, vpsDownGroup}
 
@@ -48,9 +47,9 @@ type holdGroup interface {
 
 type heldGroup struct {
 	name    string
-	id      any
 	group   holdGroup
 	members []string
+	alive   func(member string) bool
 }
 
 func fallbackFixed(group holdGroup) string {
@@ -67,41 +66,54 @@ func fallbackFixed(group holdGroup) string {
 	return view.Fixed
 }
 
-func (h *serverHolds) apply(groups []heldGroup) {
+// A set pick other than the hold is the user's and ends it; otherwise a held
+// server that answers is put back (after a load, or a network that was gone).
+func (h *serverHolds) apply(groups []heldGroup) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	moved := false
 	present := make(map[string]bool, len(groups))
 	for _, g := range groups {
 		present[g.name] = true
 		now := g.group.Now()
 		fixed := fallbackFixed(g.group)
-		last, known := h.groups[g.name]
-		next := serverHold{id: g.id, now: now}
+		held := h.held[g.name]
+		last, seen := h.now[g.name]
 		switch {
-		case !known:
-		case last.id != g.id:
-			if fixed == "" && last.held != "" && last.held != now && slices.Contains(g.members, last.held) {
-				g.group.ForceSet(last.held)
-				next.now = g.group.Now()
-			}
-			if (fixed == "" || fixed == last.held) && slices.Contains(g.members, last.held) {
-				next.held = last.held
-			}
 		case fixed != "":
-			if fixed == last.held {
-				next.held = last.held
+			if fixed != held {
+				held = ""
 			}
-		case now != last.now:
+		case held != "" && slices.Contains(g.members, held) && g.alive(held):
+			if now != held {
+				g.group.ForceSet(held)
+				now = g.group.Now()
+				moved = true
+			}
+		case seen && now != last && g.alive(now):
 			g.group.ForceSet(now)
-			next.held = now
+			held = now
 		}
-		h.groups[g.name] = next
+		h.now[g.name] = now
+		if held == "" {
+			delete(h.held, g.name)
+		} else {
+			h.held[g.name] = held
+		}
 	}
-	for name := range h.groups {
+	for name := range h.now {
 		if !present[name] {
-			delete(h.groups, name)
+			delete(h.now, name)
 		}
 	}
+	return moved
+}
+
+func (h *serverHolds) clear() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	clear(h.held)
+	clear(h.now)
 }
 
 func currentHeldGroups() []heldGroup {
@@ -115,19 +127,43 @@ func currentHeldGroups() []heldGroup {
 		for _, member := range group.Proxies() {
 			members = append(members, member.Name())
 		}
-		if vpsHoldsServers(name, members) {
-			groups = append(groups, heldGroup{name: name, id: group, group: group, members: members})
+		if !vpsHoldsServers(name, members) {
+			continue
 		}
+		groups = append(groups, heldGroup{
+			name:    name,
+			group:   group,
+			members: members,
+			alive: func(member string) bool {
+				url := groupTestURL(group)
+				for _, proxy := range group.Proxies() {
+					if proxy.Name() == member {
+						return proxy.AliveForTestUrl(url)
+					}
+				}
+				return false
+			},
+		})
 	}
 	return groups
 }
 
+// A stop keeps the holds, for the next start to put back.
 func holdSmartServers(h *serverHolds) {
-	if !isRunning.Load() || !vpsSmartEnabled.Load() {
-		h.apply(nil)
+	if !vpsSmartEnabled.Load() {
+		h.clear()
+		return
+	}
+	if !isRunning.Load() {
 		return
 	}
 	selectMu.Lock()
 	defer selectMu.Unlock()
-	h.apply(currentHeldGroups())
+	holdSmartServersLocked(h)
+}
+
+func holdSmartServersLocked(h *serverHolds) {
+	if h.apply(currentHeldGroups()) {
+		refreshRouteLocked(routeUnchanged)
+	}
 }

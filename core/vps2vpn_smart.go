@@ -917,10 +917,9 @@ func vpsServerFailover(name string, servers []string) map[string]any {
 	}
 }
 
+// One server alone still gets its tier's group: the tier is what tells the
+// smart line over tiers from one between servers (vps2vpn_hold.go).
 func vpsServersInOrder(raw *config.RawConfig, name string, servers []string) string {
-	if len(servers) == 1 {
-		return servers[0]
-	}
 	stem := name
 	for i := 2; vpsNameTaken(raw, name); i++ {
 		name = fmt.Sprintf("%s (%d)", stem, i)

@@ -512,8 +512,11 @@ func TestVps2vpnSmartPrefersLinesAtOneX(t *testing.T) {
 	if smart["type"] != "fallback" {
 		t.Fatalf("smart = %v, want a fallback", smart)
 	}
-	if got := smart["proxies"].([]string); !slices.Equal(got, []string{vpsCheapGroup, "TW · 5.0x"}) {
+	if got := smart["proxies"].([]string); !slices.Equal(got, []string{vpsCheapGroup, vpsDearGroup}) {
 		t.Fatalf("smart members = %v", got)
+	}
+	if got := vpsGroup(raw, vpsDearGroup)["proxies"].([]string); !slices.Equal(got, []string{"TW · 5.0x"}) {
+		t.Fatalf("dear members = %v, want its one server", got)
 	}
 	cheap := vpsGroup(raw, vpsCheapGroup)
 	if cheap["type"] != "fallback" || cheap["hidden"] != true {
@@ -585,8 +588,13 @@ func TestVps2vpnSmartPutsLinesUnderMaintenanceLast(t *testing.T) {
 	if smart["type"] != "fallback" {
 		t.Fatalf("smart = %v, want a fallback", smart)
 	}
-	if got := smart["proxies"].([]string); !slices.Equal(got, []string{"Seoul Reality", "Tokyo Reality", "Osaka"}) {
+	if got := smart["proxies"].([]string); !slices.Equal(got, []string{vpsFirstGroup, vpsBusyGroup, vpsDownGroup}) {
 		t.Fatalf("smart members = %v", got)
+	}
+	for tier, want := range map[string]string{vpsFirstGroup: "Seoul Reality", vpsBusyGroup: "Tokyo Reality", vpsDownGroup: "Osaka"} {
+		if got := vpsGroup(raw, tier)["proxies"].([]string); !slices.Equal(got, []string{want}) {
+			t.Fatalf("%s members = %v, want %s", tier, got, want)
+		}
 	}
 	ai := vpsGroup(raw, vpsAIGroup)["proxies"].([]string)
 	if ai[0] != "Seoul Reality" || ai[1] != "Tokyo Reality" || !strings.HasPrefix(ai[len(ai)-1], "Osaka") {
@@ -602,7 +610,7 @@ func TestVps2vpnSmartPutsLinesUnderMaintenanceLast(t *testing.T) {
 	vpsStoreLineStatus(nil, nil)
 	raw = vpsRatedRaw()
 	vps2vpnEnhance(raw, 0)
-	if got := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string); !slices.Equal(got, []string{vpsCheapGroup, "TW · 5.0x"}) {
+	if got := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string); !slices.Equal(got, []string{vpsCheapGroup, vpsDearGroup}) {
 		t.Fatalf("no status: smart members = %v", got)
 	}
 }
@@ -752,8 +760,11 @@ func TestVps2vpnSmartReadsOurPanelsSubscription(t *testing.T) {
 	groups := len(raw.ProxyGroup)
 	vps2vpnEnhance(raw, -1)
 
-	if got := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string); !slices.Equal(got, []string{"⚡ Tokyo", "⚡ SG ×2"}) {
-		t.Fatalf("smart members = %v, want one group per server, 2x last", got)
+	if got := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string); !slices.Equal(got, []string{vpsCheapGroup, vpsDearGroup}) {
+		t.Fatalf("smart members = %v, want the 1x tier, then the 2x one", got)
+	}
+	if got := vpsGroup(raw, vpsDearGroup)["proxies"].([]string); !slices.Equal(got, []string{"⚡ SG ×2"}) {
+		t.Fatalf("dear members = %v, want the 2x server's group", got)
 	}
 	tokyo := vpsGroup(raw, "⚡ Tokyo")
 	if tokyo["type"] != "url-test" || len(tokyo["proxies"].([]string)) != 6 {
@@ -765,8 +776,8 @@ func TestVps2vpnSmartReadsOurPanelsSubscription(t *testing.T) {
 	if vpsGroup(raw, vpsSmartGroup)["lazy"] != true {
 		t.Fatal("the smart line tests lines even while nothing goes through it")
 	}
-	if len(raw.ProxyGroup) != groups+3 {
-		t.Fatalf("added %d groups, want the smart line and one per server", len(raw.ProxyGroup)-groups)
+	if len(raw.ProxyGroup) != groups+5 {
+		t.Fatalf("added %d groups, want the smart line, one per tier and one per server", len(raw.ProxyGroup)-groups)
 	}
 	if _, err := vpsParse(t, raw); err != nil {
 		t.Fatalf("parse: %v", err)

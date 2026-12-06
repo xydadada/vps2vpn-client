@@ -37,14 +37,21 @@ func heldFallback(t *testing.T, name, url string, members []constant.Proxy) held
 	for _, m := range members {
 		names = append(names, m.Name())
 	}
-	return heldGroup{name: name, id: group, group: group, members: names}
+	return heldGroup{name: name, group: group, members: names, alive: func(member string) bool {
+		for _, m := range members {
+			if m.Name() == member {
+				return m.AliveForTestUrl(url)
+			}
+		}
+		return false
+	}}
 }
 
 func TestServerHoldStaysOnTheServerItMovedTo(t *testing.T) {
 	url, up, down := holdProbe(t)
 	servers := []constant.Proxy{namedProxy("Tokyo"), namedProxy("Osaka")}
 	g := heldFallback(t, vpsSmartGroup, url, servers)
-	holds := &serverHolds{groups: map[string]serverHold{}}
+	holds := newServerHolds()
 	holds.apply([]heldGroup{g})
 
 	down(servers[0])
@@ -71,7 +78,7 @@ func TestServerHoldLeavesTheUsersPickAlone(t *testing.T) {
 	url, _, down := holdProbe(t)
 	servers := []constant.Proxy{namedProxy("Tokyo"), namedProxy("Osaka"), namedProxy("Seoul")}
 	g := heldFallback(t, vpsSmartGroup, url, servers)
-	holds := &serverHolds{groups: map[string]serverHold{}}
+	holds := newServerHolds()
 	holds.apply([]heldGroup{g})
 	g.group.ForceSet("Seoul")
 	holds.apply([]heldGroup{g})
@@ -86,7 +93,7 @@ func TestServerHoldSurvivesAReload(t *testing.T) {
 	url, _, down := holdProbe(t)
 	servers := []constant.Proxy{namedProxy("Tokyo"), namedProxy("Osaka")}
 	g := heldFallback(t, vpsSmartGroup, url, servers)
-	holds := &serverHolds{groups: map[string]serverHold{}}
+	holds := newServerHolds()
 	holds.apply([]heldGroup{g})
 	down(servers[0])
 	holds.apply([]heldGroup{g})
@@ -115,5 +122,25 @@ func TestServerHoldOnlyForFallbacksBetweenServers(t *testing.T) {
 		if got := vpsHoldsServers(c.name, c.members); got != c.want {
 			t.Errorf("vpsHoldsServers(%q, %v) = %v, want %v", c.name, c.members, got, c.want)
 		}
+	}
+}
+
+func TestServerHoldOutlastsANetworkOutage(t *testing.T) {
+	url, up, down := holdProbe(t)
+	servers := []constant.Proxy{namedProxy("Tokyo"), namedProxy("Osaka")}
+	g := heldFallback(t, vpsSmartGroup, url, servers)
+	holds := newServerHolds()
+	holds.apply([]heldGroup{g})
+	down(servers[0])
+	holds.apply([]heldGroup{g})
+	down(servers[1])
+	holds.apply([]heldGroup{g})
+	up(servers[0])
+	up(servers[1])
+	if !holds.apply([]heldGroup{g}) {
+		t.Fatal("the group was not put back on Osaka")
+	}
+	if now := g.group.Now(); now != "Osaka" {
+		t.Fatalf("now = %s, want Osaka once the network is back", now)
 	}
 }

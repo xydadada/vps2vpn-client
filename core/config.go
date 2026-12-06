@@ -250,6 +250,7 @@ func applyConfig(params *SetupParams) error {
 	hub.ApplyConfig(cfg)
 	loaded()
 	patchSelectGroup(params.SelectedMap)
+	holdSmartServers(smartServerHolds)
 	startLineWatch()
 	startUDPCheck()
 	updateListeners(cfg)
