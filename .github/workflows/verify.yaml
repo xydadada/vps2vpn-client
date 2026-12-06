@@ -63,6 +63,22 @@ jobs:
           echo "laptop=$laptop" >> "$GITHUB_OUTPUT"
           echo "::notice::laptop: $laptop ($why)"
 
+  scripts:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      # mitm_ca/*.sh are Magisk module scripts with no shebang, run by the module's own shell on the phone.
+      - name: Lint shell scripts
+        run: shellcheck -S warning tool/*.sh tool/hooks/*.sh .github/scripts/*.sh .github/android-probe/build.sh
+      - name: Lint Python scripts
+        run: pipx run ruff==0.16.9 check --output-format github --select F,E9 --target-version py310 tool .github/scripts .github/testlab
+      - name: Git hook tests
+        run: bash tool/hooks/test.sh
+      - name: CMake debug helper install test
+        run: python3 -I tool/check_windows_debug_helper_test.py
+
   go:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
@@ -216,6 +232,10 @@ jobs:
           concurrency=()
           [[ "$RUNNER_ENVIRONMENT" == self-hosted ]] && concurrency=("--concurrency=$LAPTOP_CONCURRENCY")
           dart run tool/test.dart -- --reporter expanded --coverage "${concurrency[@]}"
+      - name: Format
+        run: dart format --output=none --set-exit-if-changed lib test tool plugins
+      - name: Coverage floors
+        run: dart run tool/check_coverage.dart coverage/lcov.info 75
       - name: Test Lab summaries hide the subscription
         run: |
           python=python3; [[ "$RUNNER_OS" == Windows ]] && python=python

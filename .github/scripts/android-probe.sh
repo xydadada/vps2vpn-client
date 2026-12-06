@@ -5,6 +5,7 @@
 # usage: android-probe.sh <probe apk> <mtu> [out dir] [proxy: also set the VPN HTTP proxy]
 set -uo pipefail
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo 'CI only: this drives an emulator' >&2; exit 2; }
+# shellcheck disable=SC2034  # read inside the eval of check()
 APK=$1
 MTU=$2
 OUT=${3:-android-probe}
@@ -37,6 +38,7 @@ check vpn_up "the probe tunnel is up (mtu $MTU)"
 adb shell ip addr show tun0 > "$OUT/tun0.txt" 2>&1
 adb shell ip route show table all > "$OUT/routes.txt" 2>&1
 
+# shellcheck disable=SC2034  # only counts the tries
 for i in 1 2 3 4 5; do
   timeout 10 adb shell "printf 'GET / HTTP/1.0\r\n\r\n' | nc -w 3 1.1.1.1 80" > /dev/null 2>&1
   timeout 10 adb shell ping -c 2 -W 1 8.8.8.8 > /dev/null 2>&1

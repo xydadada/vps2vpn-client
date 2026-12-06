@@ -4,6 +4,7 @@
 # usage: android-e2e.sh <apk> [out dir] [package]
 set -uo pipefail
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo 'CI only: this drives an emulator' >&2; exit 2; }
+# shellcheck disable=SC2034  # read inside the eval of check()
 APK=$1
 OUT=${2:-android-e2e}
 PKG=${3:-com.vps2vpn.client}
@@ -67,6 +68,7 @@ wait_tap() {
 }
 through_vpn() {
   local before reply
+  # shellcheck disable=SC2034  # read inside the eval of check()
   before=$(wc -l < "$log")
   reply=$(adb shell "printf 'GET /generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nConnection: close\r\n\r\n' | nc -w 15 www.gstatic.com 80" 2>&1 | head -1)
   sleep 2
