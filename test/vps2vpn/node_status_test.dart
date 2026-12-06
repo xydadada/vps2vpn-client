@@ -88,7 +88,9 @@ void main() {
     expect(byName['Osaka Reality IPv6']?.state, VpsNodeState.maintenance);
     expect(byName['Osaka Reality'], isNotNull);
     expect(byName['Osaka Reality IPv4'], isNull);
-    expect(byName['Osaka'], isNull);
+    expect(byName['Osak'], isNull);
+    // The server's own group card carries it too, where its lines are folded.
+    expect(byName['Osaka']?.state, VpsNodeState.maintenance);
   });
 
   test('down lines go to the Core last, crowded ones next to last', () {
