@@ -69,7 +69,8 @@ class VpsNodeStatus {
 Map<String, VpsNodeStatus> vpsNodeStatusByName(List<VpsNodeStatus> nodes) => {
   for (final node in nodes)
     if (node.state != VpsNodeState.ok)
-      for (final name in node.names) name: node,
+      for (final name in [...node.names, if (node.group.isNotEmpty) node.group])
+        name: node,
 };
 
 class _NodeStatusOwner extends Notifier<Object> {

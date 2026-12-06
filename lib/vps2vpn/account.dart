@@ -133,19 +133,65 @@ VpsAccountBlock? vpsAccountBlock(VpsMemberResult? result) {
   };
 }
 
-String _slowedHint(BuildContext context, double mbps) {
-  final speed = mbps.toStringAsFixed(mbps % 1 == 0 ? 0 : 1);
-  return mbps > 0
+/// When the data comes back by itself, and what the member can do sooner:
+/// "resets on Dec 1" when the account resets monthly, and the member centre
+/// when the panel lets members ask for more. A self-hosted VPN has no
+/// "renewal" to buy, so neither line says so.
+String _whenDataReturns(BuildContext context, VpsMember? m) {
+  final day = m?.nextResetDay?.date;
+  final ask = m?.requests == true;
+  if (day != null) {
+    final date = vpsDateText(context, day);
+    return ask
+        ? tr(
+            context,
+            '$date重置后自动恢复；着急可以在会员中心申请增加流量。',
+            'It comes back when data resets on $date; to get more sooner, '
+                'ask for it on the member center.',
+          )
+        : tr(
+            context,
+            '$date重置后自动恢复。',
+            'It comes back when data resets on $date.',
+          );
+  }
+  if (ask) {
+    return tr(
+      context,
+      '可以在会员中心申请增加流量，或联系管理员。',
+      'Ask for more on the member center, or contact the admin.',
+    );
+  }
+  // An empty day is the panel saying "no monthly reset"; no day at all is an
+  // older panel that does not say.
+  return m?.nextResetDay != null
       ? tr(
           context,
-          '流量已用完，当前限速 $speed Mbps，重置或续费后恢复',
-          'Data used up: held to $speed Mbps until it resets or you top up',
+          '这个账号不按月重置，请联系管理员加流量。',
+          'This account does not reset monthly: ask the admin for more data.',
         )
       : tr(
           context,
-          '流量已用完，网速受限，重置或续费后恢复',
-          'Data used up: speed is limited until it resets or you top up',
+          '请联系管理员加流量。',
+          'Ask the admin for more data.',
         );
+}
+
+String _slowedHint(BuildContext context, VpsMember m) {
+  final mbps = m.limitMbps;
+  final speed = mbps.toStringAsFixed(mbps % 1 == 0 ? 0 : 1);
+  return (mbps > 0
+          ? tr(
+              context,
+              '流量已用完，当前限速 $speed Mbps。',
+              'Data used up: held to $speed Mbps. ',
+            )
+          : tr(
+              context,
+              '流量已用完，网速受限。',
+              'Data used up: speed is limited. ',
+            )) +
+      _whenDataReturns(context, m);
 }
 
 String vpsAccountBlockReason(BuildContext context, VpsAccountBlock block) =>
@@ -169,9 +215,15 @@ String vpsAccountBlockReason(BuildContext context, VpsAccountBlock block) =>
       ),
     };
 
-/// What the member can do about [block].
-String vpsAccountBlockHint(BuildContext context, VpsAccountBlock block) =>
+/// What the member can do about [block]. [member] (when the panel answered)
+/// lets a quota pause name the reset date and the member centre.
+String vpsAccountBlockHint(
+  BuildContext context,
+  VpsAccountBlock block, {
+  VpsMember? member,
+}) =>
     switch (block) {
+      VpsAccountBlock.quota => _whenDataReturns(context, member),
       VpsAccountBlock.linkChanged => tr(
         context,
         '请向管理员获取新链接，复制后在「设置」的订阅卡片上点击「替换链接」。',
@@ -401,8 +453,8 @@ class VpsAccountCard extends ConsumerWidget {
         usage,
         ?expiry,
         ?reset,
-        if (block != null) vpsAccountBlockHint(context, block),
-        if (slowed) _slowedHint(context, m.limitMbps),
+        if (block != null) vpsAccountBlockHint(context, block, member: m),
+        if (slowed) _slowedHint(context, m),
       ],
       progress: m.unlimited || quota == null
           ? null
