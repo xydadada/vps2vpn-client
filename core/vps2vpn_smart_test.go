@@ -330,6 +330,36 @@ func TestVps2vpnSmartKeepsTwoMachinesApart(t *testing.T) {
 	}
 }
 
+// #296: a name with its IPv6 address, as our panel lists a server, stays one.
+func TestVps2vpnSmartKeepsTwoHostNamesApart(t *testing.T) {
+	vpsOn(t)
+	raw := config.DefaultRawConfig()
+	raw.Proxy = []map[string]any{
+		vpsReality("US · Reality", "reality-a.example.net"),
+		vpsHy2("US · Hysteria2", "hy2-b.example.org"),
+		vpsHy2("US · HY2-IPv6", "2001:db8::1"),
+	}
+	raw.ProxyGroup = []map[string]any{
+		{"name": "Proxy", "type": "select", "proxies": []any{"US · Reality"}},
+	}
+	raw.Rule = []string{"MATCH,Proxy"}
+	vps2vpnEnhance(raw, 0)
+
+	got := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string)
+	if len(got) != 2 {
+		t.Fatalf("smart members = %v, want two servers", got)
+	}
+	if us := vpsGroup(raw, got[0])["proxies"].([]string); !slices.Equal(us, []string{"US · HY2-IPv6", "US · Reality"}) {
+		t.Fatalf("first server = %v, want the first name and the IPv6 line", us)
+	}
+	if got[1] != "US · Hysteria2" {
+		t.Fatalf("second server = %q, want the other host name's line on its own", got[1])
+	}
+	if _, err := vpsParse(t, raw); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+}
+
 func TestVpsMayShareServer(t *testing.T) {
 	for _, c := range []struct {
 		a, b string
@@ -339,7 +369,9 @@ func TestVpsMayShareServer(t *testing.T) {
 		{"192.0.2.1", "2001:db8::1", true},
 		{"192.0.2.1", "[2001:db8::1]", true},
 		{"us.example.com", "192.0.2.1", true},
-		{"us.example.com", "us6.example.com", true},
+		{"us.example.com", "2001:db8::1", true},
+		{"us.example.com", "us6.example.com", false},
+		{"reality-a.example.net", "hy2-b.example.org", false},
 		{"192.0.2.1", "192.0.2.2", false},
 		{"2001:db8::1", "2001:DB8::2", false},
 		{"::ffff:192.0.2.1", "192.0.2.1", true},

@@ -246,6 +246,7 @@ func applyConfig(params *SetupParams) error {
 	applyOptions(params.Options)
 	currentConfig = cfg
 	setProxyDefinitionCache(runningConfigPath(), raw)
+	markLineGraphLoad()
 	hub.ApplyConfig(cfg)
 	patchSelectGroup(params.SelectedMap)
 	startLineWatch()

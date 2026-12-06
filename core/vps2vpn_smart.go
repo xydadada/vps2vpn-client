@@ -813,13 +813,20 @@ var vpsProtocolWords = []string{
 	"shadowsocks", "wireguard", "ipv4", "ipv6",
 }
 
-// vpsMayShareServer is false only for two different addresses of one family.
+// vpsMayShareServer is false for two different addresses of one family and
+// for two different host names: nothing says two names lead to one machine,
+// and a server group that joined two would move its exit IP between them
+// (#296). A name and an address may be one server, as our panel lists a
+// server's IPv6 lines by address and its others by name.
 func vpsMayShareServer(a, b string) bool {
 	if a == b {
 		return true
 	}
 	x, errA := netip.ParseAddr(strings.Trim(a, "[]"))
 	y, errB := netip.ParseAddr(strings.Trim(b, "[]"))
+	if errA != nil && errB != nil {
+		return false
+	}
 	if errA != nil || errB != nil {
 		return true
 	}

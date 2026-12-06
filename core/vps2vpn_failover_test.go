@@ -14,10 +14,13 @@ import (
 
 type fakeLineConn struct {
 	chains []string
+	opened time.Time
 	closed int
 }
 
 func (c *fakeLineConn) chain() []string { return c.chains }
+
+func (c *fakeLineConn) start() time.Time { return c.opened }
 
 func (c *fakeLineConn) Close() error {
 	c.closed++
@@ -491,5 +494,134 @@ func TestLineWatchForgetsLeftLinesOnReload(t *testing.T) {
 	watch.observe([]lineGroup{smartGroupAt(group, "reality")})
 	if moves := watch.observe([]lineGroup{smartGroupAt(new(int), "reality", "hy2")}); len(moves) != 0 {
 		t.Fatalf("a rebuilt group inherited the old one's left lines: %v", moves)
+	}
+}
+
+func reloadedSmartGroupAt(id any, since time.Time, now string, dead ...string) lineGroup {
+	group := smartGroupAt(id, now, dead...)
+	group.since = since
+	return group
+}
+
+// #303: the reload came before the watch saw the old group leave hy2.
+func TestLineWatchClosesTheOldGraphsConnectionsOnALineItLeftBeforeAReload(t *testing.T) {
+	watch, _ := newTestLineWatch()
+	oldGroup := new(int)
+	watch.observe([]lineGroup{smartGroupAt(oldGroup, "hy2")})
+	// The old group has since moved to reality, hy2 being down, unseen.
+	watch.seen[vpsSmartGroup] = lineSeen{
+		id:    oldGroup,
+		now:   "hy2",
+		alive: func(line string) bool { return line != "hy2" },
+	}
+	loaded := time.Unix(1_700_000_100, 0)
+	moves := watch.observe([]lineGroup{reloadedSmartGroupAt(new(int), loaded, "reality")})
+	want := lineMove{group: vpsSmartGroup, from: "hy2", to: "reality", before: loaded}
+	if len(moves) != 1 || moves[0] != want {
+		t.Fatalf("moves = %v, want %v", moves, want)
+	}
+	old := &fakeLineConn{chains: []string{"hy2", vpsSmartGroup}, opened: loaded.Add(-time.Minute)}
+	fresh := &fakeLineConn{chains: []string{"hy2", vpsSmartGroup}, opened: loaded.Add(time.Second)}
+	if closed := closeOnMovedLines([]lineConn{old, fresh}, moves); closed != 1 || old.closed != 1 || fresh.closed != 0 {
+		t.Fatalf("closed %d: old %d, new %d; want only the old graph's connection", closed, old.closed, fresh.closed)
+	}
+}
+
+func TestLineWatchKeepsWatchingTheOldGraphsLeftLinesAfterAReload(t *testing.T) {
+	watch, clock := newTestLineWatch()
+	oldGroup, newGroup := new(int), new(int)
+	watch.observe([]lineGroup{smartGroupAt(oldGroup, "hy2")})
+	watch.observe([]lineGroup{smartGroupAt(oldGroup, "reality")})
+	loaded := time.Unix(1_700_000_100, 0)
+	clock.advance(lineWatchInterval)
+	if moves := watch.observe([]lineGroup{reloadedSmartGroupAt(newGroup, loaded, "reality")}); len(moves) != 0 {
+		t.Fatalf("a working line's connections were closed on reload: %v", moves)
+	}
+	clock.advance(lineWatchInterval)
+	moves := watch.observe([]lineGroup{reloadedSmartGroupAt(newGroup, loaded, "reality", "hy2")})
+	want := lineMove{group: vpsSmartGroup, from: "hy2", to: "reality", before: loaded}
+	if len(moves) != 1 || moves[0] != want {
+		t.Fatalf("moves = %v, want %v", moves, want)
+	}
+	clock.advance(lineWatchLeft)
+	if len(watch.left[vpsSmartGroup]) != 0 {
+		t.Fatalf("left lines kept: %v", watch.left)
+	}
+}
+
+func TestLineWatchLeavesTheOldGraphsWorkingLineAloneOnReload(t *testing.T) {
+	watch, clock := newTestLineWatch()
+	watch.observe([]lineGroup{smartGroupAt(new(int), "hy2")})
+	loaded := time.Unix(1_700_000_100, 0)
+	for _, now := range []string{"hy2", "reality"} {
+		if moves := watch.observe([]lineGroup{reloadedSmartGroupAt(new(int), loaded, now)}); len(moves) != 0 {
+			t.Fatalf("new group on %s: moves = %v", now, moves)
+		}
+		clock.advance(lineWatchInterval)
+	}
+}
+
+func TestLineWatchClosesAHeldBackMoveOfTheOldGraphOnReload(t *testing.T) {
+	watch, clock := newTestLineWatch()
+	oldGroup := new(int)
+	watch.observe([]lineGroup{smartGroupAt(oldGroup, "hy2")})
+	watch.observe([]lineGroup{smartGroupAt(oldGroup, "reality", "hy2")})
+	clock.advance(lineWatchInterval)
+	watch.observe([]lineGroup{smartGroupAt(oldGroup, "hy2", "reality")})
+	clock.advance(lineWatchInterval)
+	if moves := watch.observe([]lineGroup{smartGroupAt(oldGroup, "reality", "hy2")}); len(moves) != 0 {
+		t.Fatalf("cooldown did not hold the move back: %v", moves)
+	}
+	loaded := time.Unix(1_700_000_100, 0)
+	moves := watch.observe([]lineGroup{reloadedSmartGroupAt(new(int), loaded, "reality")})
+	if len(moves) != 1 || moves[0].from != "hy2" || moves[0].before != loaded {
+		t.Fatalf("moves = %v, want the held-back move off hy2 for the old graph", moves)
+	}
+}
+
+// #302, against mihomo's own Fallback: the load lands between check and close.
+func TestLineWatchKeepsAMoveAReloadRacedForTheOldGraphsConnections(t *testing.T) {
+	keepTunnel(t)
+	vpsOn(t)
+	running := isRunning.Swap(true)
+	t.Cleanup(func() { isRunning.Store(running) })
+	previous := lineGraphLoaded.Load()
+	t.Cleanup(func() { lineGraphLoaded.Store(previous) })
+	const groupName = "server"
+	const probeURL = "http://example.invalid/generate_204"
+	markLineGraphLoad()
+	members := []constant.Proxy{namedProxy("hy2"), namedProxy("reality")}
+	oldGroup := newLocalFallback(t, groupName, probeURL, outboundgroup.FallbackOption{}, members)
+	tunnel.UpdateProxies(map[string]constant.Proxy{groupName: adapter.NewProxy(oldGroup)}, nil)
+	watch, _ := newTestLineWatch()
+	watch.observe(currentLineGroups())
+	dead, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _ = members[0].URLTest(dead, probeURL, nil)
+
+	stale := &graphLineTracker{
+		id:   "old-profile-stream",
+		info: statistic.TrackerInfo{Chain: constant.Chain{"hy2", groupName}, Start: time.Now()},
+	}
+	statistic.DefaultManager.Join(stale)
+	fresh := &graphLineTracker{id: "new-profile-stream"}
+	t.Cleanup(func() {
+		statistic.DefaultManager.Leave(stale)
+		statistic.DefaultManager.Leave(fresh)
+	})
+	watch.clock = func() time.Time {
+		time.Sleep(time.Millisecond)
+		markLineGraphLoad()
+		replacement := newLocalFallback(t, groupName, probeURL, outboundgroup.FallbackOption{},
+			[]constant.Proxy{namedProxy("hy2"), namedProxy("reality")})
+		tunnel.UpdateProxies(map[string]constant.Proxy{groupName: adapter.NewProxy(replacement)}, nil)
+		time.Sleep(time.Millisecond)
+		fresh.info = statistic.TrackerInfo{Chain: constant.Chain{"hy2", groupName}, Start: time.Now()}
+		statistic.DefaultManager.Join(fresh)
+		return time.Unix(1_700_000_001, 0)
+	}
+	checkLineMoves(watch)
+	if !stale.closed || fresh.closed {
+		t.Fatalf("old closed = %v, new closed = %v; want only the old graph's stream closed", stale.closed, fresh.closed)
 	}
 }
