@@ -1,11 +1,11 @@
 # Temporary leak hunt (not for merge): a profile build of vps2vpn, connected,
 # through idle, minimized, hidden and core-restart phases, sampling process
 # memory and the Dart VM's own heap numbers through the VM service.
-param([Parameter(Mandatory)][string]$Exe, [string]$Out = 'leak', [int]$PhaseMinutes = 12)
+param([Parameter(Mandatory)][string]$AppExe, [string]$Out = 'leak', [int]$PhaseMinutes = 12)
 . (Join-Path $PSScriptRoot 'lib.ps1')
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
-$script:exe = $Exe
+$script:exe = $AppExe
 $script:appOut = $Out
 
 Add-Type -TypeDefinition @'

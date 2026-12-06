@@ -59,7 +59,7 @@ jobs:
           python -m pip install --quiet websocket-client
           $exe = (Resolve-Path build/windows/x64/runner/Profile/vps2vpn.exe).Path
           Get-ChildItem (Split-Path $exe) | Select-Object Name, Length | Format-Table | Out-String | Write-Host
-          ./.github/scripts/harsh/leakhunt.ps1 -Exe $exe -Out leak
+          ./.github/scripts/harsh/leakhunt.ps1 -AppExe $exe -Out leak
       - if: always()
         shell: pwsh
         run: if (Test-Path leak/samples.csv) { Get-Content leak/samples.csv }
