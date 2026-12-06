@@ -108,8 +108,7 @@ void main() {
     test('leaves the link alone otherwise', () {
       expect(carryLinkPin(_plain, rotated), rotated);
       expect(carryLinkPin('', rotated), rotated);
-      const other = 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef01234567';
-      final own = '$rotatedSecure#vps2vpn-pin=$other';
+      const own = '$rotatedSecure#vps2vpn-pin=cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd';
       expect(carryLinkPin(_pinned, own), own);
       expect(
         carryLinkPin(_pinned, 'http://203.0.113.7/s/x'),

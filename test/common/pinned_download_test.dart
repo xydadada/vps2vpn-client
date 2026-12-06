@@ -5,7 +5,10 @@ import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:fl_clash/common/pinned_link.dart';
 import 'package:fl_clash/common/request.dart';
+import 'package:fl_clash/state.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 class _SocketOverrides extends HttpOverrides {}
 
@@ -18,6 +21,15 @@ void main() {
   late List<String> paths;
 
   setUp(() async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    globalState.container = container;
+    globalState.packageInfo = PackageInfo(
+      appName: 'vps2vpn',
+      packageName: 'test.vps2vpn',
+      version: '1.0.0',
+      buildNumber: '1',
+    );
     final certificate = await File(
       'test/fixtures/panel/localhost.cert.pem',
     ).readAsString();
