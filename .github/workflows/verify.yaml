@@ -70,7 +70,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # mitm_ca/*.sh are Magisk module scripts with no shebang, run by the module's own shell on the phone.
       - name: Lint shell scripts
         run: shellcheck -S warning tool/*.sh tool/hooks/*.sh .github/scripts/*.sh .github/android-probe/build.sh
@@ -86,10 +86,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: core/go.sum
@@ -126,10 +126,10 @@ jobs:
           [[ -d "$GITHUB_WORKSPACE/.git" ]] || exit 0
           find "$GITHUB_WORKSPACE/.git" -name '*.lock' -type f -delete || true
           git -C "$GITHUB_WORKSPACE" submodule foreach --recursive --quiet 'git reset --hard --quiet && git clean -ffdxq' || true
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: core/go.sum
@@ -165,7 +165,7 @@ jobs:
           [[ -d "$GITHUB_WORKSPACE/.git" ]] || exit 0
           find "$GITHUB_WORKSPACE/.git" -name '*.lock' -type f -delete || true
           git -C "$GITHUB_WORKSPACE" submodule foreach --recursive --quiet 'git reset --hard --quiet && git clean -ffdxq' || true
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
       - name: Install Linux native build dependencies
@@ -174,7 +174,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y pkg-config libgtk-3-dev
           pkg-config --exists gtk+-3.0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: core/go.sum
@@ -205,7 +205,7 @@ jobs:
           fi
           [[ "$(version)" == "$FLUTTER_VERSION" ]] || { echo "::error::laptop Flutter is not $FLUTTER_VERSION"; exit 1; }
           cygpath -w "$sdk/bin" >> "$GITHUB_PATH"
-      - uses: actions/setup-java@v4    # Test Lab's exit address check compiles Java; GitHub's Linux image has it
+      - uses: actions/setup-java@v6    # Test Lab's exit address check compiles Java; GitHub's Linux image has it
         if: runner.environment == 'self-hosted'
         with:
           distribution: temurin
@@ -221,7 +221,7 @@ jobs:
             plugins/rust_api/rust
             services/helper
       # The build hooks fingerprint their inputs by content, so a restored older entry is only reused where it still matches.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         if: runner.environment == 'github-hosted'
         with:
           path: |
@@ -259,7 +259,7 @@ jobs:
           dart test --reporter expanded
       - name: Save coverage and test report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dart-test-evidence-${{ runner.os }}
           path: |
@@ -290,7 +290,7 @@ jobs:
           [[ -d "$GITHUB_WORKSPACE/.git" ]] || exit 0
           find "$GITHUB_WORKSPACE/.git" -name '*.lock' -type f -delete || true
           git -C "$GITHUB_WORKSPACE" submodule foreach --recursive --quiet 'git reset --hard --quiet && git clean -ffdxq' || true
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Keep the Cargo build outside the checkout on the laptop, and use its PowerShell 7
         if: runner.environment == 'self-hosted'
         shell: bash

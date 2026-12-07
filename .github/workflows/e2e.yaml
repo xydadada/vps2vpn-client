@@ -51,7 +51,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout the test script
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           sparse-checkout: .github/scripts
 
@@ -76,7 +76,7 @@ jobs:
         if: always()
         # The account's artifact storage can be full; results are in the log too.
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-${{ matrix.os }}
           path: e2e
@@ -93,7 +93,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Checkout the test script
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           sparse-checkout: .github/scripts
 
@@ -125,7 +125,7 @@ jobs:
       - name: Upload results
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: legend-${{ matrix.os }}
           path: legend
@@ -145,7 +145,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout the test script
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           sparse-checkout: .github/scripts
 
@@ -171,7 +171,7 @@ jobs:
       - name: Upload results
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: upgrade-${{ matrix.os }}-${{ matrix.from }}
           path: upgrade
@@ -187,7 +187,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Checkout the test script
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           sparse-checkout: .github/scripts
 
@@ -210,7 +210,7 @@ jobs:
       - name: Upload results
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tun-${{ matrix.os }}
           path: tun

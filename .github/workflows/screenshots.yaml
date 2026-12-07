@@ -37,7 +37,7 @@ jobs:
           $source = if ($env:WHICH -eq 'after') { $env:AFTER } else { $env:BEFORE }
           "source=$source" >> $env:GITHUB_OUTPUT
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.build.outputs.source != ''
         with:
           sparse-checkout: .github/scripts
@@ -63,7 +63,7 @@ jobs:
           $setup = (Get-ChildItem app -Recurse -Filter '*-setup.exe' | Select-Object -First 1).FullName
           ./.github/scripts/shots.ps1 -Setup $setup -Out out
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && steps.build.outputs.source != ''
         with:
           name: shots-${{ matrix.which }}
@@ -74,10 +74,10 @@ jobs:
     needs: shots
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: .github/scripts
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: shots-after
           path: after
@@ -92,10 +92,10 @@ jobs:
     if: inputs.before != ''
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: .github/scripts
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: shots-*
           path: shots
@@ -104,7 +104,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/pil"
           "$RUNNER_TEMP/pil/bin/pip" install --quiet 'pillow==11.3.0'
           "$RUNNER_TEMP/pil/bin/python" -I .github/scripts/shots_compare.py shots/shots-before/pages shots/shots-after/pages compare
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: shots-compare
           path: compare

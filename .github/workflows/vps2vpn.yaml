@@ -45,12 +45,12 @@ jobs:
         run: git config --global core.longpaths true
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: core/go.sum
@@ -214,7 +214,7 @@ jobs:
       - name: Upload installer
         # The account's artifact storage can be full; results are in the log too.
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vps2vpn-windows
           path: |
@@ -227,7 +227,7 @@ jobs:
         if: always()
         # The account's artifact storage can be full; results are in the log too.
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e
           path: e2e
