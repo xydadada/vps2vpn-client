@@ -43,7 +43,7 @@
 - **简洁模式（默认）**：只有 概览 / 节点 / 检测 / Claude / 设置 五个页面，深色和浅色两套主题，宽窗口侧边栏、窄窗口底部导航。
 - **高级模式**：设置里一个开关，打开后能看到完整的 Clash 功能（规则、连接、日志、配置等）。
 - **智能线路**：同一台服务器的多种协议（REALITY / Hysteria2 / TUIC）优先互相切换，某个协议被限制时自动换，出口 IP 不变；整台服务器不可用时才换服务器。
-- **AI 专线**：Claude、ChatGPT、Gemini 等固定走主服务器，避免频繁换 IP 被风控。订阅自带规则时以订阅为准。
+- **AI 专线**：Claude、ChatGPT、Gemini 等走服务器每天 AI 检测排在最前、能用的那台，只有它连不上才换下一台，避免频繁换 IP 被风控。订阅自带规则时以订阅为准。
 - **一键接管**：连接时自动关闭其他代理软件（Clash 系列、v2rayN 等），端口被占自动换，清理失效的系统代理。设置里可以关掉。
 - **账号信息**（vps2vpn 服务端）：设置页显示已用流量、到期时间、停用原因；订阅链接被更换时会提醒你。别家订阅的流量和到期显示在订阅卡上。
 - **服务器视角**：检测页显示服务器自己打开 AI 网站的结果，一眼看出是网络问题还是服务器 IP 被封。
@@ -53,7 +53,7 @@
 
 ## 配套服务端
 
-vps2vpn 客户端搭配 [vps2vpn 服务端](https://github.com/xydadada/vps2vpn) 使用最好（一键部署、成员管理、流量统计、AI 可用性检测）。普通的 Clash / mihomo 订阅也能直接用，只是没有账户卡片等面板功能。
+vps2vpn 客户端搭配 [vps2vpn 服务端](https://github.com/xydadada/vps2vpn) 使用最好（一键部署、成员管理、流量统计、AI 可用性检测）。普通的 Clash / mihomo 订阅也能直接用，只是没有账号卡片等面板功能。
 
 ## 常见问题
 
@@ -113,7 +113,7 @@ make help         # 全部命令
 
 - **Simple by default.** Five pages (Overview, Nodes, Check, Claude, Settings), dark and light themes. Advanced mode brings back every Clash page.
 - **Smart line.** Fails over between the protocols of one server first (REALITY, Hysteria2, TUIC), so your exit IP stays the same. It moves to another server only when the whole server is down.
-- **AI line.** Claude, ChatGPT and Gemini stay pinned to the main server.
+- **AI line.** Claude, ChatGPT and Gemini use the server that passes the daily AI check first, and move to the next one only when it is down, so the exit IP does not hop.
 - **Takeover.** On connect it closes other proxy apps, moves off busy ports and clears stale system proxies. You can turn this off in Settings.
 - **Panel features** (with the [vps2vpn server](https://github.com/xydadada/vps2vpn)):
   - account usage and expiry
