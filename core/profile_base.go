@@ -100,7 +100,7 @@ func loadConfigWithBase(base *SetupBase, configPath string) (*config.Config, err
 }
 
 func loadConfigWithBaseRaw(base *SetupBase, configPath string) (*config.Config, *config.RawConfig, error) {
-	document, err := mergeProfileBase(base)
+	document, userRules, err := mergeProfileBaseWithOverlayRules(base)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -109,11 +109,7 @@ func loadConfigWithBaseRaw(base *SetupBase, configPath string) (*config.Config, 
 		return nil, nil, err
 	}
 	// The overlay's rules (the user's own, first) stay ahead of the AI rules.
-	var overlay struct {
-		Rules []string `yaml:"rules"`
-	}
-	_ = yaml.Unmarshal([]byte(base.Overlay), &overlay)
-	if err := enhanceProfileDocument(document, raw, len(overlay.Rules)); err != nil {
+	if err := enhanceProfileDocument(document, raw, userRules); err != nil {
 		return nil, nil, err
 	}
 	tmpPath, err := writeDocumentFile(filepath.Dir(configPath), ".config-*.yaml", document)
@@ -134,42 +130,52 @@ func loadConfigWithBaseRaw(base *SetupBase, configPath string) (*config.Config, 
 }
 
 func mergeProfileBase(base *SetupBase) (*yaml.Node, error) {
+	doc, _, err := mergeProfileBaseWithOverlayRules(base)
+	return doc, err
+}
+
+func mergeProfileBaseWithOverlayRules(base *SetupBase) (*yaml.Node, int, error) {
 	buf, err := readHomeFile(base.Path)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if buf, err = age.DecryptBytes(buf); err != nil {
-		return nil, fmt.Errorf("decrypt config error: %w", err)
+		return nil, 0, fmt.Errorf("decrypt config error: %w", err)
 	}
 	retag := bytes.Contains(buf, []byte("short-id")) || strings.Contains(base.Overlay, "short-id")
 	var profileDocument, overlayDocument yaml.Node
 	if err := yaml.Unmarshal(buf, &profileDocument); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if err := yaml.Unmarshal([]byte(base.Overlay), &overlayDocument); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	for _, document := range []*yaml.Node{&profileDocument, &overlayDocument} {
 		if err := validateYamlAliases(document); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 	}
 	profile, err := documentMapping(&profileDocument)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	root, err := documentMapping(&overlayDocument)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	for _, key := range profileBaseSections {
 		if value := mappingValue(profile, key); value != nil {
 			setMappingValue(root, key, value)
 		}
 	}
-	rules, err := appendRules(mappingValue(root, "rules"), mappingValue(profile, "rules"))
+	overlayRulesNode := mappingValue(root, "rules")
+	userRules := 0
+	if seq := resolveAlias(overlayRulesNode); seq != nil && seq.Kind == yaml.SequenceNode {
+		userRules = len(seq.Content)
+	}
+	rules, err := appendRules(overlayRulesNode, mappingValue(profile, "rules"))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if rules != nil {
 		setMappingValue(root, "rules", rules)
@@ -177,7 +183,7 @@ func mergeProfileBase(base *SetupBase) (*yaml.Node, error) {
 	if retag {
 		retagShortIDs(root)
 	}
-	return &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{root}}, nil
+	return &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{root}}, userRules, nil
 }
 
 func cloneYamlNode(node *yaml.Node) *yaml.Node {
