@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -77,7 +78,7 @@ func proxyGroupNames(
 		}
 	}
 	if !hasGlobal && isGroup(globalProxyName) {
-		names = append([]string{globalProxyName}, names...)
+		names = slices.Insert(names, 0, globalProxyName)
 	}
 	return names
 }
@@ -118,6 +119,11 @@ func proxyView(proxy constant.Proxy) any {
 	return view
 }
 
+var (
+	rawJSONTrue   = json.RawMessage("true")
+	rawGlobalName = json.RawMessage(`"GLOBAL"`)
+)
+
 // No group encodes its own name, so it is appended rather than re-encoded.
 func groupView(proxy constant.Proxy) (json.RawMessage, error) {
 	data, err := proxy.Adapter().MarshalJSON()
@@ -125,14 +131,13 @@ func groupView(proxy constant.Proxy) (json.RawMessage, error) {
 		return nil, err
 	}
 	if isBuiltInGlobal(proxy) {
-		view := map[string]any{}
+		view := make(map[string]json.RawMessage, 8)
 		if err := json.Unmarshal(data, &view); err != nil {
 			return nil, err
 		}
-		view["hidden"] = true
-		if data, err = json.Marshal(view); err != nil {
-			return nil, err
-		}
+		view["hidden"] = rawJSONTrue
+		view["name"] = rawGlobalName
+		return json.Marshal(view)
 	}
 	if len(data) < 2 || data[0] != '{' || data[len(data)-1] != '}' {
 		return nil, fmt.Errorf("encoding is not an object: %.32s", data)

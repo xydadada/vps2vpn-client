@@ -3,6 +3,7 @@
 package core
 
 import (
+	"bufio"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -23,11 +24,14 @@ var (
 	conn    ipcConn
 	connMu  sync.Mutex
 	writeMu sync.Mutex
+	sendBuf []byte
 )
 
 const (
-	ipcWriteTimeout  = 10 * time.Second
-	maxIPCWriteStall = 60 * time.Second
+	ipcWriteTimeout     = 10 * time.Second
+	maxIPCWriteStall    = 60 * time.Second
+	ipcReuseBufferLimit = 64 * 1024
+	ipcReadBufferBytes  = 32 * 1024
 )
 
 var deliveryFailureReported atomic.Bool
@@ -52,17 +56,31 @@ func hasEventListener() bool {
 }
 
 func writeFrame(w io.Writer, data []byte) (int, error) {
+	return writeFrameWithBuf(w, data, nil)
+}
+
+func writeFrameWithBuf(w io.Writer, data []byte, reusable *[]byte) (int, error) {
 	if len(data) > maxIPCFrameSize {
 		return 0, fmt.Errorf("IPC frame exceeds %d bytes", maxIPCFrameSize)
 	}
-	lenBuf := [4]byte{}
-	binary.LittleEndian.PutUint32(lenBuf[:], uint32(len(data)))
-	written, err := writeAll(w, lenBuf[:])
-	if err != nil {
-		return written, err
+	total := 4 + len(data)
+	var frame []byte
+	if reusable != nil {
+		if cap(*reusable) < total {
+			*reusable = make([]byte, total)
+		}
+		frame = (*reusable)[:total]
+		defer func() {
+			if cap(*reusable) > ipcReuseBufferLimit {
+				*reusable = nil
+			}
+		}()
+	} else {
+		frame = make([]byte, total)
 	}
-	n, err := writeAll(w, data)
-	return written + n, err
+	binary.LittleEndian.PutUint32(frame[:4], uint32(len(data)))
+	copy(frame[4:], data)
+	return writeAll(w, frame)
 }
 
 type resumingWriter struct {
@@ -168,7 +186,7 @@ func sendFrame(data []byte, closeOnZeroWrite bool) {
 	if err := c.SetWriteDeadline(time.Now().Add(ipcWriteTimeout)); err != nil {
 		logDeliveryError("server write deadline error: %v", err)
 	}
-	written, err := writeFrame(&resumingWriter{conn: c}, data)
+	written, err := writeFrameWithBuf(&resumingWriter{conn: c}, data, &sendBuf)
 	if err == nil {
 		deliveryFailureReported.Store(false)
 		return
@@ -216,8 +234,9 @@ func serve(dialed ipcConn) {
 	deliveryFailureReported.Store(false)
 	connMu.Unlock()
 
+	reader := bufio.NewReaderSize(dialed, ipcReadBufferBytes)
 	for {
-		data, err := readFrame(dialed)
+		data, err := readFrame(reader)
 		if err != nil {
 			if err != io.EOF {
 				logError("server read error: %v", err)
