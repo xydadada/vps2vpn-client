@@ -275,25 +275,32 @@ func lineHost(p constant.Proxy) string {
 
 // currentUDPGroups: url-tests and fallbacks (Hysteria 2 first, held only on
 // a TCP line of the same server) over a QUIC line and a TCP line.
-func currentUDPGroups() ([]udpGroupView, map[string]udpGroup) {
-	proxies := tunnel.AllProxies()
-	bytes := map[string]int64{}
+func collectUDPBytes() map[string]int64 {
+	var bytes map[string]int64
 	statistic.DefaultManager.Range(func(t statistic.Tracker) bool {
 		info := t.Info()
+		if bytes == nil {
+			bytes = map[string]int64{}
+		}
+		dl := info.DownloadTotal.Load()
 		for _, name := range info.Chain {
-			bytes[name] += info.DownloadTotal.Load()
+			bytes[name] += dl
 		}
 		return true
 	})
-	names := make([]string, 0, len(proxies))
-	for name := range proxies {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	return bytes
+}
+
+func currentUDPGroups() ([]udpGroupView, map[string]udpGroup) {
+	return currentUDPGroupsWithBytes(collectUDPBytes())
+}
+
+func currentUDPGroupsWithBytes(bytes map[string]int64) ([]udpGroupView, map[string]udpGroup) {
+	proxies := tunnel.AllProxies()
 	var views []udpGroupView
 	groups := map[string]udpGroup{}
-	for _, name := range names {
-		group, fallback := asUDPGroup(proxies[name])
+	for name, proxy := range proxies {
+		group, fallback := asUDPGroup(proxy)
 		if group == nil {
 			continue
 		}
@@ -329,7 +336,14 @@ func currentUDPGroups() ([]udpGroupView, map[string]udpGroup) {
 		views = append(views, view)
 		groups[name] = group
 	}
+	sort.Slice(views, func(i, j int) bool { return views[i].name < views[j].name })
 	return views, groups
+}
+
+func (c *udpCheck) hasTrackedGroups() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.groups) > 0
 }
 
 // goodput downloads through one line and answers bytes/s after the first byte.
@@ -407,7 +421,11 @@ func runUDPCheck(c *udpCheck) {
 		c.plan(nil)
 		return
 	}
-	views, groups := currentUDPGroups()
+	bytes := collectUDPBytes()
+	if len(bytes) == 0 && !c.hasTrackedGroups() {
+		return
+	}
+	views, groups := currentUDPGroupsWithBytes(bytes)
 	cand := c.plan(views)
 	if cand == nil || !c.running.CompareAndSwap(false, true) {
 		return

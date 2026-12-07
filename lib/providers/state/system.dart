@@ -170,7 +170,7 @@ TrayTitleState trayTitleState(Ref ref) {
     appSettingProvider.select((state) => state.showTrayTitle),
   );
   final traffic = ref.watch(
-    trafficsProvider.select((state) => state.list.safeLast(const Traffic())),
+    trafficsProvider.select((state) => state.lastOr(const Traffic())),
   );
   return TrayTitleState(showTrayTitle: showTrayTitle, traffic: traffic);
 }
