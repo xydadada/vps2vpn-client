@@ -19,6 +19,15 @@ func handleGetTotalTraffic(params TrafficParams) Traffic {
 	return Traffic{Up: up, Down: down}
 }
 
+func handleGetTrafficSnapshot(params TrafficParams) TrafficSnapshot {
+	curUp, curDown := statistic.DefaultManager.NowTraffic(params.OnlyProxy)
+	totUp, totDown := statistic.DefaultManager.TotalTraffic(params.OnlyProxy)
+	return TrafficSnapshot{
+		Current: Traffic{Up: curUp, Down: curDown},
+		Total:   Traffic{Up: totUp, Down: totDown},
+	}
+}
+
 func handleResetTraffic() {
 	statistic.DefaultManager.ResetStatistic()
 }

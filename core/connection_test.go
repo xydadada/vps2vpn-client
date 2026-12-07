@@ -60,6 +60,66 @@ func TestProxyOnlyTrafficLeavesOutADirectProxyOfAnyName(t *testing.T) {
 	statistic.DefaultManager.ResetStatistic()
 }
 
+func TestTrafficSnapshotReturnsCurrentAndTotal(t *testing.T) {
+	direct := outbound.NewDirectWithOption(outbound.DirectOption{Name: "DIRECT"})
+	reject := outbound.NewRejectWithOption(outbound.RejectOption{Name: "HK"})
+	tunnel.UpdateProxies(map[string]constant.Proxy{
+		"DIRECT": adapter.NewProxy(direct),
+		"HK":     adapter.NewProxy(reject),
+	}, nil)
+	t.Cleanup(func() {
+		tunnel.UpdateProxies(nil, nil)
+		statistic.DefaultManager.ResetStatistic()
+	})
+	statistic.DefaultManager.ResetStatistic()
+
+	local, remote := net.Pipe()
+	go func() { _, _ = io.Copy(io.Discard, remote) }()
+	tracker := statistic.NewTCPTracker(
+		outbound.NewConn(local, reject),
+		statistic.DefaultManager,
+		&constant.Metadata{},
+		nil,
+		0,
+		0,
+		true,
+	)
+	if _, err := tracker.Write([]byte("hello!")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	_ = tracker.Close()
+	_ = remote.Close()
+
+	res, err := methodHandlers[trafficSnapshotMethod](&MethodCall{
+		Method:    trafficSnapshotMethod,
+		Arguments: json.RawMessage(`{"only-proxy":true}`),
+	})
+	if err != nil {
+		t.Fatalf("traffic.snapshot failed: %v", err)
+	}
+	snap, ok := res.(TrafficSnapshot)
+	if !ok {
+		t.Fatalf("unexpected type %T", res)
+	}
+	if snap.Total.Up != 6 {
+		t.Fatalf("snapshot total.up = %d, want 6", snap.Total.Up)
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var decoded map[string]map[string]int64
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if decoded["total"]["up"] != 6 {
+		t.Fatalf("wire total.up = %d, want 6", decoded["total"]["up"])
+	}
+	if _, ok := decoded["current"]["up"]; !ok {
+		t.Fatalf("wire payload missing current.up: %s", raw)
+	}
+}
+
 type resettableOutbound struct {
 	constant.ProxyAdapter
 	resets int

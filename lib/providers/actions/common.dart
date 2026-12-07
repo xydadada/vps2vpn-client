@@ -67,6 +67,26 @@ class CommonAction extends _$CommonAction {
       final onlyStatisticsProxy = ref.read(
         appSettingProvider.select((state) => state.onlyStatisticsProxy),
       );
+      try {
+        final snapshot = await _core.getTrafficSnapshot(onlyStatisticsProxy);
+        ref.read(trafficsProvider.notifier).addTraffic(snapshot.current);
+        ref.read(totalTrafficProvider.notifier).value = snapshot.total;
+        return;
+      } on CoreMethodException catch (error) {
+        if (error.code != 'not_implemented') {
+          commonPrint.log(
+            'updateTraffic error: $error',
+            logLevel: coreFailureLogLevel(error),
+          );
+          return;
+        }
+      } catch (error) {
+        commonPrint.log(
+          'updateTraffic error: $error',
+          logLevel: coreFailureLogLevel(error),
+        );
+        return;
+      }
       final [traffic, totalTraffic] = await Future.wait([
         _readTraffic(() => _core.getTraffic(onlyStatisticsProxy)),
         _readTraffic(() => _core.getTotalTraffic(onlyStatisticsProxy)),

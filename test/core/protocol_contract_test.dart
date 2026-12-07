@@ -41,6 +41,10 @@ class _RecordingCoreHandler extends CoreHandlerInterface {
       CoreMethod.coreInitialized => true,
       CoreMethod.trafficCurrent ||
       CoreMethod.trafficTotal => {'up': 12, 'down': 34},
+      CoreMethod.trafficSnapshot => {
+        'current': {'up': 12, 'down': 34},
+        'total': {'up': 100, 'down': 200},
+      },
       CoreMethod.proxyTestDelay => {
         'name': 'DIRECT',
         'url': 'https://example.com',
@@ -277,6 +281,9 @@ void main() {
     );
     await handler.clearEffect(42);
     await handler.getTraffic(true);
+    final snapshot = await handler.getTrafficSnapshot(true);
+    expect(snapshot.current, const Traffic(up: 12, down: 34));
+    expect(snapshot.total, const Traffic(up: 100, down: 200));
     await handler.closeConnection('connection-1');
     await handler.updateGeoData('GeoIp');
 
@@ -321,6 +328,7 @@ void main() {
     });
     expect(handler.calls[CoreMethod.profileClearEffect], {'profile-id': 42});
     expect(handler.calls[CoreMethod.trafficCurrent], {'only-proxy': true});
+    expect(handler.calls[CoreMethod.trafficSnapshot], {'only-proxy': true});
     expect(handler.calls[CoreMethod.connectionClose], {'id': 'connection-1'});
     expect(handler.calls[CoreMethod.geoUpdate], {'type': 'GeoIp'});
   });
