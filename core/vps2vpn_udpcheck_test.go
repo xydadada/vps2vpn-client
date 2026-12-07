@@ -161,3 +161,16 @@ func TestUDPCheckCoversOneServersFallback(t *testing.T) {
 		t.Fatalf("fixed = %q", got)
 	}
 }
+
+func TestUDPProbeURLsAndFallbackRetry(t *testing.T) {
+	urls := udpProbeURLs()
+	if len(urls) < 2 {
+		t.Fatalf("expected fallback URLs with default udpCheckURL, got %v", urls)
+	}
+	orig := udpCheckURL
+	t.Cleanup(func() { udpCheckURL = orig })
+	udpCheckURL = "http://192.0.2.1/custom?bytes=%d"
+	if custom := udpProbeURLs(); len(custom) != 1 || custom[0] != "http://192.0.2.1/custom?bytes=4000000" {
+		t.Fatalf("custom udpProbeURLs = %v", custom)
+	}
+}

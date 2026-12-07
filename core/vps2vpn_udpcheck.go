@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,7 +56,16 @@ const (
 	udpRecoveredRatio = 2
 )
 
-var udpCheckURL = "https://speed.cloudflare.com/__down?bytes=%d"
+const defaultUDPCheckURL = "https://speed.cloudflare.com/__down?bytes=%d"
+
+var (
+	udpCheckURL          = defaultUDPCheckURL
+	udpCheckFallbackURLs = []string{
+		"https://proof.ovh.net/files/100Mb.dat",
+		"https://ash-speed.hetzner.com/100MB.bin",
+		"https://fsn1-speed.hetzner.com/100MB.bin",
+	}
+)
 
 type udpVerdict int
 
@@ -251,9 +261,19 @@ func asUDPGroup(proxy constant.Proxy) (group udpGroup, fallback bool) {
 	return nil, false
 }
 
+var fixedFieldPrefix = []byte(`"fixed":"`)
+
 func groupFixed(group watchedGroup) string {
 	data, err := group.MarshalJSON()
 	if err != nil {
+		return ""
+	}
+	idx := bytes.Index(data, fixedFieldPrefix)
+	if idx < 0 {
+		return ""
+	}
+	rest := data[idx+len(fixedFieldPrefix):]
+	if len(rest) == 0 || rest[0] == '"' {
 		return ""
 	}
 	var view struct {
@@ -306,7 +326,7 @@ func currentUDPGroupsWithBytes(bytes map[string]int64) ([]udpGroupView, map[stri
 		}
 		url := groupTestURL(group)
 		hasUDP, now := false, group.Now()
-		view := udpGroupView{name: name, id: group, now: now, fixed: groupFixed(group), bytes: bytes[name]}
+		view := udpGroupView{name: name, id: group, now: now, bytes: bytes[name]}
 		nowHost := ""
 		if fallback {
 			if line := lineIn(group, now); line != nil {
@@ -330,7 +350,11 @@ func currentUDPGroupsWithBytes(bytes map[string]int64) ([]udpGroupView, map[stri
 				}
 			}
 		}
-		if !hasUDP || view.bestTCP == "" && view.fixed == "" {
+		if !hasUDP {
+			continue
+		}
+		view.fixed = groupFixed(group)
+		if view.bestTCP == "" && view.fixed == "" {
 			continue
 		}
 		views = append(views, view)
@@ -344,6 +368,20 @@ func (c *udpCheck) hasTrackedGroups() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.groups) > 0
+}
+
+func udpProbeURLs() []string {
+	primary := udpCheckURL
+	if strings.Contains(primary, "%d") {
+		primary = fmt.Sprintf(primary, udpCheckBytes)
+	}
+	if udpCheckURL != defaultUDPCheckURL || len(udpCheckFallbackURLs) == 0 {
+		return []string{primary}
+	}
+	urls := make([]string, 0, 1+len(udpCheckFallbackURLs))
+	urls = append(urls, primary)
+	urls = append(urls, udpCheckFallbackURLs...)
+	return urls
 }
 
 // goodput downloads through one line and answers bytes/s after the first byte.
@@ -366,23 +404,45 @@ func goodput(ctx context.Context, line constant.Proxy) (float64, error) {
 		DisableKeepAlives: true,
 	}
 	defer transport.CloseIdleConnections()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf(udpCheckURL, udpCheckBytes), nil)
-	if err != nil {
-		return 0, err
+	client := &http.Client{Transport: transport}
+	buf := make([]byte, 128<<10)
+	var lastErr error
+	for _, targetURL := range udpProbeURLs() {
+		if ctx.Err() != nil {
+			break
+		}
+		rate, retryable, err := goodputFromURL(ctx, client, targetURL, buf)
+		if err == nil {
+			return rate, nil
+		}
+		lastErr = err
+		if !retryable {
+			return 0, err
+		}
 	}
-	response, err := (&http.Client{Transport: transport}).Do(request)
+	if lastErr == nil {
+		lastErr = ctx.Err()
+	}
+	return 0, lastErr
+}
+
+func goodputFromURL(ctx context.Context, client *http.Client, targetURL string, buf []byte) (rate float64, retryable bool, err error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
-		return 0, err
+		return 0, false, err
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return 0, false, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("status %d", response.StatusCode)
+		return 0, response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500, fmt.Errorf("status %d", response.StatusCode)
 	}
-	buf := make([]byte, 32<<10)
 	var first time.Time
 	var got int64
-	for {
-		n, err := response.Body.Read(buf)
+	for got < udpCheckBytes {
+		n, readErr := response.Body.Read(buf)
 		if n > 0 {
 			if first.IsZero() {
 				first = time.Now()
@@ -390,19 +450,19 @@ func goodput(ctx context.Context, line constant.Proxy) (float64, error) {
 				got += int64(n)
 			}
 		}
-		if err != nil {
-			if err == io.EOF || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		if readErr != nil {
+			if readErr == io.EOF || errors.Is(readErr, context.DeadlineExceeded) || ctx.Err() != nil {
 				break
 			}
-			return 0, err
+			return 0, false, readErr
 		}
 	}
 	elapsed := time.Since(first).Seconds()
 	if first.IsZero() || got < udpCheckMinBytes || elapsed <= 0 {
 		// Too little to measure in the time given: as good as nothing.
-		return 0, nil
+		return 0, false, nil
 	}
-	return float64(got) / elapsed, nil
+	return float64(got) / elapsed, false, nil
 }
 
 func lineIn(group watchedGroup, name string) constant.Proxy {
