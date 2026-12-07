@@ -48,6 +48,7 @@ enum CoreMethod {
   networkReset('network.reset'),
   logStart('log.start'),
   logStop('log.stop'),
+  eventTopics('event.topics'),
   listenerStart('listener.start'),
   listenerStop('listener.stop'),
   tunStatus('tun.status'),

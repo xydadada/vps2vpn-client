@@ -92,9 +92,12 @@ abstract class CoreHandlerInterface {
 
   /// For calls whose callers never wait on them, so a Core that is gone or
   /// restarting cannot surface as an unhandled asynchronous error.
-  Future<void> _commandUnobserved(CoreMethod method) async {
+  Future<void> _commandUnobserved(
+    CoreMethod method, {
+    Object? arguments,
+  }) async {
     try {
-      await _call(method);
+      await _call(method, arguments: arguments);
     } catch (error) {
       commonPrint.log(
         '${method.wireName} failed: $error',
@@ -371,6 +374,14 @@ abstract class CoreHandlerInterface {
   Future<void> startLog() => _commandUnobserved(CoreMethod.logStart);
 
   Future<void> stopLog() => _commandUnobserved(CoreMethod.logStop);
+
+  /// Which per-connection and per-query events the Core sends (#396); a Core
+  /// not told sends both.
+  Future<void> setEventTopics({required bool requests, required bool dns}) =>
+      _commandUnobserved(
+        CoreMethod.eventTopics,
+        arguments: {'requests': requests, 'dns': dns},
+      );
 
   Future<void> startListener() => _command(CoreMethod.listenerStart);
 

@@ -112,7 +112,7 @@ func (w *requestTrafficWatch) collect(
 func (w *requestTrafficWatch) clearIfUnheard() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if hasEventListener() {
+	if wantsEvents(requestEvents) {
 		return false
 	}
 	clear(w.requests)

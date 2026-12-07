@@ -231,6 +231,7 @@ var methodHandlers = map[CoreMethod]methodHandler{
 
 	logStartMethod:      action(handleStartLog),
 	logStopMethod:       action(handleStopLog),
+	eventTopicsMethod:   withArguments(handleSetEventTopics),
 	listenerStartMethod: action(handleStartListener),
 	listenerStopMethod:  action(handleStopListener),
 	tunStatusMethod:     withoutArguments(handleTunStatus),

@@ -14,6 +14,7 @@ import 'package:fl_clash/providers/state.dart';
 import 'package:fl_clash/vps2vpn/crash_restart.dart';
 import 'package:fl_clash/vps2vpn/devices.dart';
 import 'package:fl_clash/vps2vpn/feedback.dart';
+import 'package:fl_clash/vps2vpn/flags.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
 import 'package:fl_clash/vps2vpn/server_switch.dart';
 import 'package:fl_clash/vps2vpn/stale_refresh.dart';
@@ -127,12 +128,38 @@ class _CoreContainerState extends ConsumerState<CoreManager>
       ref.listenManual(isStartProvider, (_, _) => _syncTunSelfCheck());
       ref.listenManual(coreStatusProvider, (_, _) => _syncTunSelfCheck());
     }
-    // Every Core process starts without a log stream.
+    ref.listenManual(
+      appSettingProvider.select((state) => state.advancedMode),
+      (_, _) => _syncEventTopics(),
+    );
+    ref.listenManual(appVisibleProvider, (_, _) => _syncEventTopics());
+    // Every Core process starts without a log stream and sends every event.
     ref.listenManual(coreStatusProvider, (prev, next) {
       if (next == CoreStatus.connected && prev != CoreStatus.connected) {
         _syncLogStream();
+        _eventTopicsSent = null;
+        _syncEventTopics();
       }
     }, fireImmediately: true);
+  }
+
+  bool? _eventTopicsSent;
+
+  /// vps2vpn (#396): only advanced mode's request and DNS pages and its
+  /// dashboard counters read these events, so simple mode and a hidden window
+  /// ask the Core not to send them. Requests made meanwhile are not listed.
+  void _syncEventTopics() {
+    if (ref.read(coreStatusProvider) != CoreStatus.connected) {
+      return;
+    }
+    final wanted =
+        (ref.read(appSettingProvider).advancedMode || vps2vpnUpstreamUi) &&
+        ref.read(appVisibleProvider);
+    if (wanted == _eventTopicsSent) {
+      return;
+    }
+    _eventTopicsSent = wanted;
+    _core.setEventTopics(requests: wanted, dns: wanted);
   }
 
   void _syncLogStream() {
