@@ -143,4 +143,33 @@ void main() {
       {'a': (upload: 460, download: 257835), 'b': (upload: 0, download: 12)},
     ]);
   });
+
+  test(
+    'multiple listeners receive the same parsed payload once per event',
+    () async {
+      final first = _RecordingListener();
+      final second = _RecordingListener();
+      coreEventManager.addListener(first);
+      coreEventManager.addListener(second);
+      addTearDown(() {
+        coreEventManager.removeListener(first);
+        coreEventManager.removeListener(second);
+      });
+
+      coreEventsFromData({
+        'type': 'requestTraffic',
+        'data': [
+          {'id': 'conn-1', 'upload': 128, 'download': 512},
+        ],
+      }).forEach(coreEventManager.sendEvent);
+      await pumpEventQueue();
+
+      expect(first.requestTraffic, hasLength(1));
+      expect(second.requestTraffic, hasLength(1));
+      expect(
+        identical(first.requestTraffic.single, second.requestTraffic.single),
+        isTrue,
+      );
+    },
+  );
 }
