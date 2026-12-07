@@ -857,3 +857,62 @@ func TestReleaseOnExitIsANoOpBeforeInit(t *testing.T) {
 		t.Error("release before init stopped a log pump it does not own")
 	}
 }
+
+type countingWriter struct {
+	buf    bytes.Buffer
+	writes int
+}
+
+func (w *countingWriter) Write(p []byte) (int, error) {
+	w.writes++
+	return w.buf.Write(p)
+}
+
+func TestWriteFrameCoalescesIntoSingleWrite(t *testing.T) {
+	for _, size := range []int{0, 64, 4092, 16384, 70000} {
+		payload := bytes.Repeat([]byte("a"), size)
+		var w countingWriter
+		var scratch []byte
+		n, err := writeFrameWithBuf(&w, payload, &scratch)
+		if err != nil {
+			t.Fatalf("size=%d: writeFrameWithBuf error: %v", size, err)
+		}
+		if n != 4+size {
+			t.Fatalf("size=%d: written=%d, want %d", size, n, 4+size)
+		}
+		if w.writes != 1 {
+			t.Fatalf("size=%d: Write called %d times, want 1", size, w.writes)
+		}
+		if size > ipcReuseBufferLimit && scratch != nil {
+			t.Fatalf("size=%d: oversized scratch buffer was retained (cap=%d)", size, cap(scratch))
+		}
+		got, err := readFrame(&w.buf)
+		if err != nil || !bytes.Equal(got, payload) {
+			t.Fatalf("size=%d: round-trip mismatch (err=%v)", size, err)
+		}
+	}
+}
+
+func BenchmarkWriteFrameSmallReusable(b *testing.B) {
+	payload := bytes.Repeat([]byte("x"), 512)
+	var scratch []byte
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if _, err := writeFrameWithBuf(io.Discard, payload, &scratch); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkWriteFrameMediumReusable(b *testing.B) {
+	payload := bytes.Repeat([]byte("x"), 16*1024)
+	var scratch []byte
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if _, err := writeFrameWithBuf(io.Discard, payload, &scratch); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
