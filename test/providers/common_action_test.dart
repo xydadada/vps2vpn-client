@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/interface.dart';
+import 'package:fl_clash/core/method.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
@@ -98,64 +99,85 @@ void main() {
   });
 
   group('CommonAction.updateTraffic', () {
-    test('records the sampled traffic and the running total', () async {
-      final container = buildContainer();
-      container
-          .read(appSettingProvider.notifier)
-          .update((state) => state.copyWith(onlyStatisticsProxy: true));
-      when(
-        () => core.getTraffic(true),
-      ).thenAnswer((_) async => const Traffic(up: 10, down: 20));
-      when(
-        () => core.getTotalTraffic(true),
-      ).thenAnswer((_) async => const Traffic(up: 100, down: 200));
+    test(
+      'records sampled and total traffic via a single snapshot RPC',
+      () async {
+        final container = buildContainer();
+        container
+            .read(appSettingProvider.notifier)
+            .update((state) => state.copyWith(onlyStatisticsProxy: true));
+        when(() => core.getTrafficSnapshot(true)).thenAnswer(
+          (_) async => (
+            current: const Traffic(up: 10, down: 20),
+            total: const Traffic(up: 100, down: 200),
+          ),
+        );
 
-      await container.read(commonActionProvider.notifier).updateTraffic();
+        await container.read(commonActionProvider.notifier).updateTraffic();
 
-      expect(container.read(trafficsProvider).list.last.up, 10);
-      expect(container.read(trafficsProvider).list.last.down, 20);
-      expect(
-        container.read(totalTrafficProvider),
-        const Traffic(up: 100, down: 200),
-      );
-      verify(() => core.getTraffic(true)).called(1);
-      verify(() => core.getTotalTraffic(true)).called(1);
-    });
+        expect(container.read(trafficsProvider).list.last.up, 10);
+        expect(container.read(trafficsProvider).list.last.down, 20);
+        expect(
+          container.read(totalTrafficProvider),
+          const Traffic(up: 100, down: 200),
+        );
+        verify(() => core.getTrafficSnapshot(true)).called(1);
+        verifyNever(() => core.getTraffic(any()));
+        verifyNever(() => core.getTotalTraffic(any()));
+      },
+    );
 
-    test('swallows a core failure and leaves the total untouched', () async {
-      final container = buildContainer();
-      final before = container.read(totalTrafficProvider);
-      when(() => core.getTraffic(any())).thenThrow(StateError('core down'));
+    test(
+      'swallows a core failure without falling back to legacy RPCs',
+      () async {
+        final container = buildContainer();
+        final before = container.read(totalTrafficProvider);
+        when(
+          () => core.getTrafficSnapshot(any()),
+        ).thenThrow(StateError('core down'));
 
-      await expectLater(
-        container.read(commonActionProvider.notifier).updateTraffic(),
-        completes,
-      );
-      expect(container.read(totalTrafficProvider), before);
-    });
+        await expectLater(
+          container.read(commonActionProvider.notifier).updateTraffic(),
+          completes,
+        );
+        expect(container.read(totalTrafficProvider), before);
+        verifyNever(() => core.getTraffic(any()));
+        verifyNever(() => core.getTotalTraffic(any()));
+      },
+    );
 
-    test('does not record a total when only the total call fails', () async {
-      final container = buildContainer();
-      final before = container.read(totalTrafficProvider);
-      when(
-        () => core.getTraffic(any()),
-      ).thenAnswer((_) async => const Traffic(up: 1, down: 2));
-      when(() => core.getTotalTraffic(any())).thenThrow(StateError('boom'));
+    test(
+      'falls back to legacy traffic RPCs when snapshot is not implemented',
+      () async {
+        final container = buildContainer();
+        final before = container.read(totalTrafficProvider);
+        when(() => core.getTrafficSnapshot(any())).thenThrow(
+          const CoreMethodException(
+            code: 'not_implemented',
+            message: 'unknown method',
+          ),
+        );
+        when(
+          () => core.getTraffic(any()),
+        ).thenAnswer((_) async => const Traffic(up: 1, down: 2));
+        when(() => core.getTotalTraffic(any())).thenThrow(StateError('boom'));
 
-      await container.read(commonActionProvider.notifier).updateTraffic();
+        await container.read(commonActionProvider.notifier).updateTraffic();
 
-      expect(container.read(trafficsProvider).list.last.up, 1);
-      expect(container.read(totalTrafficProvider), before);
-    });
+        expect(container.read(trafficsProvider).list.last.up, 1);
+        expect(container.read(totalTrafficProvider), before);
+        verify(() => core.getTraffic(any())).called(1);
+        verify(() => core.getTotalTraffic(any())).called(1);
+      },
+    );
 
     test(
       'drops concurrent in-flight updates while one is in progress',
       () async {
         final container = buildContainer();
-        final completer = Completer<Traffic>();
-        when(() => core.getTraffic(any())).thenAnswer((_) => completer.future);
+        final completer = Completer<({Traffic current, Traffic total})>();
         when(
-          () => core.getTotalTraffic(any()),
+          () => core.getTrafficSnapshot(any()),
         ).thenAnswer((_) => completer.future);
 
         final first = container
@@ -166,11 +188,13 @@ void main() {
             .updateTraffic();
 
         await expectLater(second, completes);
-        completer.complete(const Traffic(up: 5, down: 10));
+        completer.complete((
+          current: const Traffic(up: 5, down: 10),
+          total: const Traffic(up: 50, down: 100),
+        ));
         await first;
 
-        verify(() => core.getTraffic(any())).called(1);
-        verify(() => core.getTotalTraffic(any())).called(1);
+        verify(() => core.getTrafficSnapshot(any())).called(1);
       },
     );
   });

@@ -36,6 +36,7 @@ enum CoreMethod {
   geoUpdate('geo.update'),
   trafficCurrent('traffic.current'),
   trafficTotal('traffic.total'),
+  trafficSnapshot('traffic.snapshot'),
   trafficReset('traffic.reset'),
   connectionList('connection.list'),
   connectionCount('connection.count'),

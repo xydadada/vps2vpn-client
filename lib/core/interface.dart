@@ -314,6 +314,18 @@ abstract class CoreHandlerInterface {
     );
   }
 
+  Future<({Traffic current, Traffic total})> getTrafficSnapshot(
+    bool onlyProxy,
+  ) {
+    return _query(CoreMethod.trafficSnapshot, (data) {
+      final map = _json(data);
+      return (
+        current: Traffic.fromJson(_json(map['current'])),
+        total: Traffic.fromJson(_json(map['total'])),
+      );
+    }, arguments: {'only-proxy': onlyProxy});
+  }
+
   Future<void> resetTraffic() => _commandUnobserved(CoreMethod.trafficReset);
 
   /// Runs [present] where the list is decoded, possibly in another isolate.

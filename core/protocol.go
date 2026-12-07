@@ -53,6 +53,7 @@ const (
 
 	trafficCurrentMethod     CoreMethod = "traffic.current"
 	trafficTotalMethod       CoreMethod = "traffic.total"
+	trafficSnapshotMethod    CoreMethod = "traffic.snapshot"
 	trafficResetMethod       CoreMethod = "traffic.reset"
 	connectionListMethod     CoreMethod = "connection.list"
 	connectionCountMethod    CoreMethod = "connection.count"
@@ -294,6 +295,11 @@ type Delay struct {
 type Traffic struct {
 	Up   int64 `json:"up"`
 	Down int64 `json:"down"`
+}
+
+type TrafficSnapshot struct {
+	Current Traffic `json:"current"`
+	Total   Traffic `json:"total"`
 }
 
 type MemoryStats struct {
