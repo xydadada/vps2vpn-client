@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/constant"
+	cp "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/tunnel"
 )
 
@@ -71,14 +72,16 @@ func routeStamp() (epoch, version uint64) {
 	return currentRoute.epoch, currentRoute.version
 }
 
-func readPicks() (map[string]string, map[string]uint32) {
+func buildPicks(
+	proxies map[string]constant.Proxy,
+	providers map[string]cp.ProxyProvider,
+) (map[string]string, map[string]uint32) {
 	picks := map[string]string{}
-	for name, proxy := range tunnel.AllProxies() {
+	for name, proxy := range proxies {
 		if group, ok := adapterAs[pickableGroup](proxy); ok {
 			picks[name] = group.Now()
 		}
 	}
-	providers := tunnel.ProvidersSnapshot()
 	versions := make(map[string]uint32, len(providers))
 	for name, p := range providers {
 		versions[name] = p.Version()
@@ -86,10 +89,7 @@ func readPicks() (map[string]string, map[string]uint32) {
 	return picks, versions
 }
 
-// mihomo swaps in a new strategy each time a rule set, manually or on its
-// interval, loads new content.
-func readRuleSets() map[string]any {
-	providers := tunnel.RuleProvidersSnapshot()
+func buildRuleSets(providers map[string]cp.RuleProvider) map[string]any {
 	ruleSets := make(map[string]any, len(providers))
 	for name, p := range providers {
 		ruleSets[name] = p.Strategy()
@@ -97,19 +97,78 @@ func readRuleSets() map[string]any {
 	return ruleSets
 }
 
+func picksMatch(proxies map[string]constant.Proxy, current map[string]string) bool {
+	if current == nil {
+		return false
+	}
+	matched := 0
+	for name, proxy := range proxies {
+		group, ok := adapterAs[pickableGroup](proxy)
+		if !ok {
+			continue
+		}
+		prev, exists := current[name]
+		if !exists || prev != group.Now() {
+			return false
+		}
+		matched++
+	}
+	return matched == len(current)
+}
+
+func providerVersionsMatch(
+	providers map[string]cp.ProxyProvider,
+	current map[string]uint32,
+) bool {
+	if current == nil || len(providers) != len(current) {
+		return false
+	}
+	for name, p := range providers {
+		prev, exists := current[name]
+		if !exists || prev != p.Version() {
+			return false
+		}
+	}
+	return true
+}
+
+func ruleSetsMatch(
+	providers map[string]cp.RuleProvider,
+	current map[string]any,
+) bool {
+	if current == nil || len(providers) != len(current) {
+		return false
+	}
+	for name, p := range providers {
+		prev, exists := current[name]
+		if !exists || prev != p.Strategy() {
+			return false
+		}
+	}
+	return true
+}
+
 func refreshRouteLocked(change routeChange) {
-	picks, versions := readPicks()
-	ruleSets := readRuleSets()
+	proxies := tunnel.AllProxies()
+	providers := tunnel.ProvidersSnapshot()
+	ruleProviders := tunnel.RuleProvidersSnapshot()
 
 	currentRoute.mu.Lock()
-	if currentRoute.providerVersions != nil && !maps.Equal(versions, currentRoute.providerVersions) ||
-		currentRoute.ruleSets != nil && !maps.Equal(ruleSets, currentRoute.ruleSets) ||
-		!maps.Equal(picks, currentRoute.picks) {
-		change = max(change, routeMoved)
+	unchanged := picksMatch(proxies, currentRoute.picks) &&
+		providerVersionsMatch(providers, currentRoute.providerVersions) &&
+		ruleSetsMatch(ruleProviders, currentRoute.ruleSets)
+	if !unchanged {
+		picks, versions := buildPicks(proxies, providers)
+		ruleSets := buildRuleSets(ruleProviders)
+		if currentRoute.providerVersions != nil && !maps.Equal(versions, currentRoute.providerVersions) ||
+			currentRoute.ruleSets != nil && !maps.Equal(ruleSets, currentRoute.ruleSets) ||
+			!maps.Equal(picks, currentRoute.picks) {
+			change = max(change, routeMoved)
+		}
+		currentRoute.providerVersions = versions
+		currentRoute.ruleSets = ruleSets
+		currentRoute.picks = picks
 	}
-	currentRoute.providerVersions = versions
-	currentRoute.ruleSets = ruleSets
-	currentRoute.picks = picks
 	if change == routeReset {
 		currentRoute.epoch++
 		currentRoute.running = isRunning.Load()

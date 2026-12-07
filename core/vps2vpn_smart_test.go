@@ -2,6 +2,7 @@ package core
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -875,5 +876,48 @@ func TestVps2vpnSmartKeepsARelayEntryApartFromItsHost(t *testing.T) {
 	}
 	if _, err := vpsParse(t, raw); err != nil {
 		t.Fatalf("parse: %v", err)
+	}
+}
+
+func TestVpsRoutesAIZeroAllocsOnLowercaseRules(t *testing.T) {
+	rules := []string{
+		"DOMAIN-SUFFIX,example.com,DIRECT",
+		"DOMAIN,cdn.example.org,PROXY",
+		"DOMAIN-SUFFIX,sub.site123.example,DIRECT",
+		"IP-CIDR,192.0.2.0/24,DIRECT,no-resolve",
+		"GEOSITE,cn,DIRECT",
+		"RULE-SET,private,DIRECT",
+		"MATCH,PROXY",
+	}
+	if vpsRoutesAI(rules) {
+		t.Fatal("non-AI rules unexpectedly matched AI")
+	}
+	allocs := testing.AllocsPerRun(50, func() {
+		if vpsRoutesAI(rules) {
+			t.Fatal("unexpected AI match")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("vpsRoutesAI allocated %.1f times/op on lowercase rules, want 0", allocs)
+	}
+	if !vpsRoutesAI([]string{"DOMAIN-SUFFIX,OPENAI.COM,PROXY"}) {
+		t.Fatal("uppercase AI rule must still match")
+	}
+	if !vpsRoutesAI([]string{"DOMAIN,api.claude.ai.,PROXY"}) {
+		t.Fatal("trailing-dot AI subdomain must still match")
+	}
+}
+
+func BenchmarkVpsRoutesAI8000Rules(b *testing.B) {
+	rules := make([]string, 8000)
+	for i := range rules {
+		rules[i] = "DOMAIN-SUFFIX,site" + strconv.Itoa(i) + ".example.com,DIRECT"
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if vpsRoutesAI(rules) {
+			b.Fatal("unexpected match")
+		}
 	}
 }
