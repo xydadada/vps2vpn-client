@@ -232,7 +232,7 @@ class _SideNav extends ConsumerWidget {
     // instead of being a grey slab beside it.
     return ClipRect(
       child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
+        filter: _sideBlur,
         child: Container(
           width: _sideWidth,
           decoration: BoxDecoration(
