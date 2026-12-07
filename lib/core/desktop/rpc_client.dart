@@ -25,6 +25,9 @@ final _frameDecoder = utf8.decoder.fuse(json.decoder);
 
 Map<String, Object?> _decodeFrame(Uint8List frame) {
   final decoded = _frameDecoder.convert(frame);
+  if (decoded is Map<String, Object?>) {
+    return decoded;
+  }
   if (decoded is! Map) {
     throw const FormatException('Core transport data is not an object');
   }
@@ -112,15 +115,19 @@ final class CoreRpcClient implements CoreRpcChannel {
     final requestTimeout = timeout ?? const Duration(minutes: 3);
     final stopwatch = Stopwatch()..start();
     try {
-      await Future.any<Object?>([
-        transport.waitUntilConnected(_shorter(_connectTimeout, requestTimeout)),
-        completer.future,
-      ]);
-      if (completer.isCompleted) {
-        return await completer.future;
-      }
-      if (stopwatch.elapsed >= requestTimeout) {
-        throw TimeoutException('Core method ${method.wireName} timed out');
+      if (transport.connection == null) {
+        await Future.any<Object?>([
+          transport.waitUntilConnected(
+            _shorter(_connectTimeout, requestTimeout),
+          ),
+          completer.future,
+        ]);
+        if (completer.isCompleted) {
+          return await completer.future;
+        }
+        if (stopwatch.elapsed >= requestTimeout) {
+          throw TimeoutException('Core method ${method.wireName} timed out');
+        }
       }
       transport.send(
         _requestEncoder.convert(
@@ -248,7 +255,15 @@ final class CoreRpcClient implements CoreRpcChannel {
 
   void _handleFrame(Uint8List frame) {
     try {
-      _handleData(_decodeFrameWithModels((frame, _pendingModels())));
+      final data = _decodeFrame(frame);
+      if (data.containsKey('method')) {
+        _handleMethodCall(CoreMethodCall.fromJson(data));
+      } else {
+        final model = _pending[data['id']]?.model;
+        _handleResponse(
+          CoreMethodResponse.fromJson(withResultModel(model, data)),
+        );
+      }
     } catch (error) {
       _logParseFailure(error);
     }
@@ -263,9 +278,14 @@ final class CoreRpcClient implements CoreRpcChannel {
     }
   }
 
-  Map<String, CoreResultModel> _pendingModels() => {
-    for (final MapEntry(:key, :value) in _pending.entries) key: ?value.model,
-  };
+  Map<String, CoreResultModel> _pendingModels() {
+    if (_pending.isEmpty) {
+      return const {};
+    }
+    return {
+      for (final MapEntry(:key, :value) in _pending.entries) key: ?value.model,
+    };
+  }
 
   void _handleData(Map<String, Object?> data) {
     if (data.containsKey('method')) {
