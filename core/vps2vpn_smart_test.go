@@ -921,3 +921,33 @@ func BenchmarkVpsRoutesAI8000Rules(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkVps2vpnEnhance300Proxies(b *testing.B) {
+	prev := vpsSmartEnabled.Swap(true)
+	b.Cleanup(func() { vpsSmartEnabled.Store(prev) })
+	baseProxies := make([]map[string]any, 0, 300)
+	baseGroups := []map[string]any{{"name": "Proxy", "type": "select", "proxies": []any{"Auto"}}}
+	for i := 0; i < 100; i++ {
+		host := "192.0.2." + strconv.Itoa((i%250)+1)
+		stem := "SG" + strconv.Itoa(i)
+		baseProxies = append(baseProxies,
+			map[string]any{"name": stem + " Hysteria2", "type": "hysteria2", "server": host, "port": 8443},
+			map[string]any{"name": stem + " Reality", "type": "vless", "server": host, "port": 443, "client-fingerprint": "chrome", "reality-opts": map[string]any{"public-key": "k"}},
+			map[string]any{"name": stem + " TUIC", "type": "tuic", "server": host, "port": 9443},
+		)
+	}
+	rules := []string{"DOMAIN-SUFFIX,example.com,DIRECT", "MATCH,Proxy"}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		raw := &config.RawConfig{
+			Proxy:      baseProxies,
+			ProxyGroup: append([]map[string]any(nil), baseGroups...),
+			Rule:       append([]string(nil), rules...),
+		}
+		res := vps2vpnEnhanceResult(raw, 0)
+		if res.addedGroups == 0 {
+			b.Fatal("expected groups added")
+		}
+	}
+}

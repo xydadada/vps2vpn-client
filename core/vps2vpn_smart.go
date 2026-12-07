@@ -67,7 +67,21 @@ var vpsRateTail = regexp.MustCompile(`(?i)(?:^|[\s·|_,，\-\[(（【])[\[(（�
 var vpsRateAnywhere = regexp.MustCompile(`(?i)[\[(（【]\s*(?:[x×]\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:[x×]|倍率?)|倍率\s*[:：]?\s*(\d+(?:\.\d+)?))\s*[\])）】]|倍率\s*[:：]?\s*(\d+(?:\.\d+)?)`)
 
 func vpsLineRate(name string) float64 {
-	m := vpsRateTail.FindStringSubmatch(vpsLineStem(name))
+	return vpsLineRateWithStem(name, vpsLineStem(name))
+}
+
+func hasRateMarker(s string) bool {
+	return strings.IndexByte(s, 'x') >= 0 ||
+		strings.IndexByte(s, 'X') >= 0 ||
+		strings.Contains(s, "×") ||
+		strings.Contains(s, "倍")
+}
+
+func vpsLineRateWithStem(name, stem string) float64 {
+	if !hasRateMarker(name) {
+		return 1
+	}
+	m := vpsRateTail.FindStringSubmatch(stem)
 	if m == nil {
 		m = vpsRateAnywhere.FindStringSubmatch(name)
 	}
@@ -559,6 +573,31 @@ func vps2vpnEnhance(raw *config.RawConfig, userRules int) {
 	_ = vps2vpnEnhanceResult(raw, userRules)
 }
 
+func vpsTakenSet(raw *config.RawConfig) map[string]bool {
+	taken := make(map[string]bool, 7+len(raw.ProxyProvider)+len(raw.Proxy)+len(raw.ProxyGroup))
+	taken["DIRECT"] = true
+	taken["REJECT"] = true
+	taken["REJECT-DROP"] = true
+	taken["COMPATIBLE"] = true
+	taken["PASS"] = true
+	taken["PASS-RULE"] = true
+	taken["GLOBAL"] = true
+	for name := range raw.ProxyProvider {
+		taken[name] = true
+	}
+	for _, p := range raw.Proxy {
+		if name := vpsName(p); name != "" {
+			taken[name] = true
+		}
+	}
+	for _, g := range raw.ProxyGroup {
+		if name := vpsName(g); name != "" {
+			taken[name] = true
+		}
+	}
+	return taken
+}
+
 func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult {
 	result := vpsEnhanceResult{selectIndex: -1}
 	if !vpsSmartEnabled.Load() {
@@ -566,13 +605,14 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 	}
 	type line struct {
 		name   string
+		stem   string
 		addr   string
 		server int
 		rank   int
 		tier   int
 	}
-	var lines []line
-	servers := map[string]int{}
+	lines := make([]line, 0, len(raw.Proxy))
+	servers := make(map[string]int, len(raw.Proxy))
 	tcpFirst := vpsSubscriptionTCPFirst(raw)
 	for i, p := range raw.Proxy {
 		rank := vpsLineRank(p, tcpFirst)
@@ -593,8 +633,9 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 		// One entry address can forward to several exits (a relay port next
 		// to the machine's own lines): names that differ once the protocol
 		// is off are different servers.
+		stem := vpsLineStem(name)
 		key := server
-		if stem := vpsLineStem(name); stem != name {
+		if stem != name {
 			key = server + "\x00" + stem
 		}
 		order, exists := servers[key]
@@ -602,10 +643,14 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 			order = len(servers)
 			servers[key] = order
 		}
-		lines = append(lines, line{name: name, addr: server, server: order, rank: rank})
+		lines = append(lines, line{name: name, stem: stem, addr: server, server: order, rank: rank})
 	}
 	// One line has nothing to fall back to; a second protocol is what makes this useful.
-	if len(lines) < 2 || vpsNameTaken(raw, vpsSmartGroup) {
+	if len(lines) < 2 {
+		return result
+	}
+	taken := vpsTakenSet(raw)
+	if taken[vpsSmartGroup] {
 		return result
 	}
 	// A server's IPv6 lines have their own address; the same name with the
@@ -614,9 +659,9 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 		server int
 		addrs  []string
 	}
-	merged := map[string]*stemGroup{}
+	merged := make(map[string]*stemGroup, len(servers))
 	for i := range lines {
-		stem := vpsLineStem(lines[i].name)
+		stem := lines[i].stem
 		if stem == lines[i].name {
 			continue
 		}
@@ -630,9 +675,9 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 			g.addrs = append(g.addrs, lines[i].addr)
 		}
 	}
-	serverRate := map[int]float64{}
+	serverRate := make(map[int]float64, len(servers))
 	for _, l := range lines {
-		serverRate[l.server] = max(serverRate[l.server], vpsLineRate(l.name))
+		serverRate[l.server] = max(serverRate[l.server], vpsLineRateWithStem(l.name, l.stem))
 	}
 	cheap, dear := 0, 0
 	for _, rate := range serverRate {
@@ -644,7 +689,7 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 	}
 	tiered := !vpsSmartHighRate.Load() && cheap > 0 && dear > 0
 	status := vpsLineStatus.Load()
-	serverTier := map[int]int{}
+	serverTier := make(map[int]int, len(servers))
 	for _, l := range lines {
 		tier := vpsTierFirst
 		switch {
@@ -674,12 +719,14 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 		return lines[i].rank < lines[j].rank
 	})
 	smart := make([]string, len(lines))
-	var perServer [][]string
-	var perServerTier []int
+	perServer := make([][]string, 0, len(serverTier))
+	perServerStem := make([]string, 0, len(serverTier))
+	perServerTier := make([]int, 0, len(serverTier))
 	for i, l := range lines {
 		smart[i] = l.name
 		if i == 0 || l.server != lines[i-1].server {
 			perServer = append(perServer, nil)
+			perServerStem = append(perServerStem, l.stem)
 			perServerTier = append(perServerTier, l.tier)
 		}
 		perServer[len(perServer)-1] = append(perServer[len(perServer)-1], l.name)
@@ -692,7 +739,7 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 	} else if len(tierUsed) > 1 {
 		members := map[int][]string{}
 		for i, names := range perServer {
-			members[perServerTier[i]] = append(members[perServerTier[i]], vpsServerGroup(raw, names))
+			members[perServerTier[i]] = append(members[perServerTier[i]], vpsServerGroupWithTaken(raw, taken, names, perServerStem[i]))
 		}
 		first := vpsFirstGroup
 		if tiered {
@@ -702,18 +749,19 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 		var tiers []string
 		for tier := vpsTierFirst; tier <= vpsTierDown; tier++ {
 			if len(members[tier]) > 0 {
-				tiers = append(tiers, vpsServersInOrder(raw, names[tier], members[tier]))
+				tiers = append(tiers, vpsServersInOrderWithTaken(raw, taken, names[tier], members[tier]))
 			}
 		}
 		raw.ProxyGroup = append(raw.ProxyGroup, vpsServerFailover(vpsSmartGroup, tiers))
 	} else {
 		// Between servers only failover: another server is another exit IP (R-13).
 		members := make([]string, 0, len(perServer))
-		for _, names := range perServer {
-			members = append(members, vpsServerGroup(raw, names))
+		for i, names := range perServer {
+			members = append(members, vpsServerGroupWithTaken(raw, taken, names, perServerStem[i]))
 		}
 		raw.ProxyGroup = append(raw.ProxyGroup, vpsServerFailover(vpsSmartGroup, members))
 	}
+	taken[vpsSmartGroup] = true
 	result.addedGroups++
 	// Offer it first in the main selector.
 	if i, members := vpsMainSelector(raw.ProxyGroup[:groupCount], raw.Rule); i >= 0 {
@@ -725,7 +773,7 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 		return result
 	}
 	subStart := min(userRules, len(raw.Rule))
-	if vpsRoutesAIWithProviders(raw.Rule[subStart:], raw.RuleProvider) || vpsNameTaken(raw, vpsAIGroup) {
+	if vpsRoutesAIWithProviders(raw.Rule[subStart:], raw.RuleProvider) || taken[vpsAIGroup] {
 		return result
 	}
 	aiNames := make([]string, 0, len(smart))
@@ -763,8 +811,14 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 	return result
 }
 
+var (
+	vpsMainlandWords  = []string{"回国", "回國", "大陆", "大陸"}
+	vpsAIRefusedWords = []string{"🇭🇰", "🇲🇴", "🇷🇺", "香港", "澳门", "澳門", "俄罗斯", "俄羅斯", "莫斯科",
+		"沪港", "深港", "广港", "京港", "杭港", "莞港"}
+)
+
 func vpsMainlandLine(name string) bool {
-	for _, word := range []string{"回国", "回國", "大陆", "大陸"} {
+	for _, word := range vpsMainlandWords {
 		if strings.Contains(name, word) {
 			return true
 		}
@@ -778,37 +832,110 @@ func vpsMainlandLine(name string) bool {
 // Only the starting order: the group's check (vpsAIProbeURL) finds the lines
 // actually refused, whatever they are called.
 func vpsAIRefusedLine(name string) bool {
-	for _, word := range []string{"🇭🇰", "🇲🇴", "🇷🇺", "香港", "澳门", "澳門", "俄罗斯", "俄羅斯", "莫斯科",
-		"沪港", "深港", "广港", "京港", "杭港", "莞港"} {
+	for _, word := range vpsAIRefusedWords {
 		if strings.Contains(name, word) {
 			return true
 		}
 	}
 	return vpsNameHasToken(name, "hk", "hkg", "hongkong", "macau", "macao", "ru", "russia", "moscow") ||
-		strings.Contains(strings.ToLower(name), "hong kong")
+		containsFoldASCII(name, "hong kong")
 }
 
-// The panel notices posing as lines; the patterns are defaultFilters' in lib/models/config.dart.
-var vpsInfoWords = regexp.MustCompile(`(?i)剩余|剩餘|已用|流量\s*[:：]|traffic|remaining|到期|过期|過期|有效期|expir|重置|reset|官网|官網|网址|網址|域名|公告|套餐|客服|群组|群組|频道|頻道|website|telegram`)
+func containsFoldASCII(s, lowerSub string) bool {
+	if len(s) < len(lowerSub) {
+		return false
+	}
+	for i := 0; i <= len(s)-len(lowerSub); i++ {
+		if equalFoldASCII(s[i:i+len(lowerSub)], lowerSub) {
+			return true
+		}
+	}
+	return false
+}
+
+func equalFoldASCII(s, lower string) bool {
+	if len(s) != len(lower) {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
+	}
+	return true
+}
+
+var (
+	vpsInfoCJKWords = []string{
+		"剩余", "剩餘", "已用", "到期", "过期", "過期", "有效期",
+		"重置", "官网", "官網", "网址", "網址", "域名", "公告",
+		"套餐", "客服", "群组", "群組", "频道", "頻道",
+	}
+	vpsInfoASCIIWords = []string{
+		"traffic", "remaining", "expir", "reset", "website", "telegram",
+	}
+)
+
+func hasTrafficLabel(name string) bool {
+	s := name
+	for {
+		idx := strings.Index(s, "流量")
+		if idx < 0 {
+			return false
+		}
+		rest := s[idx+len("流量"):]
+		for len(rest) > 0 {
+			r, size := utf8.DecodeRuneInString(rest)
+			if r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' || r == '\v' {
+				rest = rest[size:]
+				continue
+			}
+			if r == ':' || r == '：' {
+				return true
+			}
+			break
+		}
+		s = s[idx+len("流量"):]
+	}
+}
 
 func vpsInfoLine(name string) bool {
-	return vpsInfoWords.MatchString(name) || vpsNameHasToken(name, "tg")
+	for _, word := range vpsInfoCJKWords {
+		if strings.Contains(name, word) {
+			return true
+		}
+	}
+	if strings.Contains(name, "流量") && hasTrafficLabel(name) {
+		return true
+	}
+	for _, word := range vpsInfoASCIIWords {
+		if containsFoldASCII(name, word) {
+			return true
+		}
+	}
+	return vpsNameHasToken(name, "tg")
 }
 
 func vpsNameHasToken(name string, tokens ...string) bool {
-	lower := strings.ToLower(name)
-	isLetter := func(c byte) bool { return c >= 'a' && c <= 'z' }
-	for i := 0; i < len(lower); {
-		if !isLetter(lower[i]) {
+	isLetter := func(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+	for i := 0; i < len(name); {
+		if !isLetter(name[i]) {
 			i++
 			continue
 		}
 		j := i
-		for j < len(lower) && isLetter(lower[j]) {
+		for j < len(name) && isLetter(name[j]) {
 			j++
 		}
-		if slices.Contains(tokens, lower[i:j]) {
-			return true
+		word := name[i:j]
+		for _, tok := range tokens {
+			if equalFoldASCII(word, tok) {
+				return true
+			}
 		}
 		i = j
 	}
@@ -850,34 +977,69 @@ func vpsMayShareServer(a, b string) bool {
 	return x == y || x.Is4() != y.Is4()
 }
 
+func hasStemSeparator(s string) bool {
+	return strings.ContainsAny(s, "|-/") ||
+		strings.Contains(s, "·") ||
+		strings.Contains(s, "｜") ||
+		strings.Contains(s, "–") ||
+		strings.Contains(s, "—")
+}
+
+func splitLastASCIIOrUnicodeSpace(s string) (head, tail string, ok bool) {
+	i := len(s)
+	for i > 0 {
+		r, size := utf8.DecodeLastRuneInString(s[:i])
+		if r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' || r == '\v' {
+			break
+		}
+		i -= size
+	}
+	if i == 0 || i == len(s) {
+		return "", "", false
+	}
+	tail = s[i:]
+	j := i
+	for j > 0 {
+		r, size := utf8.DecodeLastRuneInString(s[:j])
+		if r != ' ' && r != '\t' && r != '\n' && r != '\r' && r != '\f' && r != '\v' {
+			break
+		}
+		j -= size
+	}
+	if j == 0 {
+		return "", "", false
+	}
+	return s[:j], tail, true
+}
+
 // vpsLineStem is a line's name without the protocol parts at its end:
 // "US1 · 1.0x · TUIC-v5-IPv6" → "US1 · 1.0x", and our own panel's
 // "Tokyo ×2 Hysteria2 IPv6" → "Tokyo ×2". A name with none comes back whole.
 func vpsLineStem(name string) string {
 	stem := strings.TrimSpace(name)
 	for {
-		if m := vpsStemSplit.FindStringSubmatch(stem); m != nil && vpsProtocolPart(m[2]) {
-			stem = m[1]
-			continue
+		if hasStemSeparator(stem) {
+			if m := vpsStemSplit.FindStringSubmatch(stem); m != nil && vpsProtocolPart(m[2]) {
+				stem = m[1]
+				continue
+			}
 		}
 		// Our panel names a line "<server> <protocol>[ IPv6]", with plain spaces.
-		if m := vpsSpaceSplit.FindStringSubmatch(stem); m != nil && vpsProtocolPart(m[2]) {
-			stem = m[1]
+		if head, tail, ok := splitLastASCIIOrUnicodeSpace(stem); ok && vpsProtocolPart(tail) {
+			stem = head
 			continue
 		}
 		return stem
 	}
 }
 
-var vpsSpaceSplit = regexp.MustCompile(`^(.*?\S)\s+(\S+)$`)
-
 func vpsProtocolPart(tail string) bool {
-	tail = strings.ToLower(strings.TrimSpace(tail))
-	if tail == "ss" || tail == "wg" || tail == "v4" || tail == "v6" {
+	tail = strings.TrimSpace(tail)
+	if equalFoldASCII(tail, "ss") || equalFoldASCII(tail, "wg") || equalFoldASCII(tail, "v4") || equalFoldASCII(tail, "v6") {
 		return true
 	}
 	for _, word := range vpsProtocolWords {
-		if strings.Contains(tail, word) {
+		if containsFoldASCII(tail, word) {
 			return true
 		}
 	}
@@ -893,10 +1055,13 @@ func vpsProtocolPart(tail string) bool {
 // blocked, Reality. A fixed order (the subscription's fallback groups) would
 // keep the slow one while it still answers.
 func vpsServerGroup(raw *config.RawConfig, names []string) string {
+	return vpsServerGroupWithTaken(raw, vpsTakenSet(raw), names, vpsLineStem(names[0]))
+}
+
+func vpsServerGroupWithTaken(raw *config.RawConfig, taken map[string]bool, names []string, stem string) string {
 	if len(names) == 1 {
 		return names[0]
 	}
-	stem := vpsLineStem(names[0])
 	if stem == names[0] {
 		// No protocol part to take off: what the names share ("SG-HY2",
 		// "SG-REALITY" → "SG").
@@ -912,12 +1077,13 @@ func vpsServerGroup(raw *config.RawConfig, names []string) string {
 		}
 	}
 	name := stem
-	for i := 1; name == vpsSmartGroup || vpsNameTaken(raw, name); i++ {
+	for i := 1; name == vpsSmartGroup || taken[name]; i++ {
 		name = "⚡ " + stem
 		if i > 1 {
 			name = fmt.Sprintf("⚡ %s (%d)", stem, i)
 		}
 	}
+	taken[name] = true
 	raw.ProxyGroup = append(raw.ProxyGroup, vpsInServerGroup(name, names, true))
 	return name
 }
@@ -961,10 +1127,15 @@ func vpsServerFailover(name string, servers []string) map[string]any {
 // One server alone still gets its tier's group: the tier is what tells the
 // smart line over tiers from one between servers (vps2vpn_hold.go).
 func vpsServersInOrder(raw *config.RawConfig, name string, servers []string) string {
+	return vpsServersInOrderWithTaken(raw, vpsTakenSet(raw), name, servers)
+}
+
+func vpsServersInOrderWithTaken(raw *config.RawConfig, taken map[string]bool, name string, servers []string) string {
 	stem := name
-	for i := 2; vpsNameTaken(raw, name); i++ {
+	for i := 2; taken[name]; i++ {
 		name = fmt.Sprintf("%s (%d)", stem, i)
 	}
+	taken[name] = true
 	g := vpsServerFailover(name, servers)
 	g["hidden"] = true
 	raw.ProxyGroup = append(raw.ProxyGroup, g)

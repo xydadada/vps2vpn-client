@@ -210,7 +210,6 @@ func loadSetupConfigWithRaw(params *SetupParams) (*config.Config, *config.RawCon
 }
 
 func applyConfig(params *SetupParams) error {
-	runtime.GC()
 	configMu.Lock()
 	defer configMu.Unlock()
 
