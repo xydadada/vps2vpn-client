@@ -97,18 +97,26 @@ enum IpVersion {
 }
 
 extension GroupTypeExtension on GroupType {
-  static List<String> get valueList =>
-      GroupType.values.map((e) => e.toString().split('.').last).toList();
+  static const List<String> valueList = [
+    'Selector',
+    'URLTest',
+    'Fallback',
+    'LoadBalance',
+    'Relay',
+  ];
 
-  bool get isComputedSelected {
-    return [GroupType.URLTest, GroupType.Fallback].contains(this);
-  }
+  static const Map<String, GroupType> _byName = {
+    'Selector': GroupType.Selector,
+    'URLTest': GroupType.URLTest,
+    'Fallback': GroupType.Fallback,
+    'LoadBalance': GroupType.LoadBalance,
+    'Relay': GroupType.Relay,
+  };
 
-  static GroupType? getGroupType(String value) {
-    final index = GroupTypeExtension.valueList.indexOf(value);
-    if (index == -1) return null;
-    return GroupType.values[index];
-  }
+  bool get isComputedSelected =>
+      this == GroupType.URLTest || this == GroupType.Fallback;
+
+  static GroupType? getGroupType(String value) => _byName[value];
 }
 
 enum DelayTestPhase { queued, running }

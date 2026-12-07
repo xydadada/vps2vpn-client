@@ -54,16 +54,50 @@ Future<List<Group>> buildGroups(ComputeGroupsState state) async {
   final proxies = proxiesData.proxies;
   if (proxies.isEmpty) return [];
   final groups = <Group>[];
+  final parsedProxies = <String, Proxy>{};
   for (final groupName in all) {
     final raw = proxies[groupName];
     if (raw is! Map) continue;
-    if (!GroupTypeExtension.valueList.contains(raw['type'])) continue;
+    final rawType = raw['type'];
+    if (rawType is! String) continue;
+    final groupType = GroupTypeExtension.getGroupType(rawType);
+    if (groupType == null) continue;
     final memberNames = raw['all'];
-    final group = Map<String, dynamic>.from(raw);
-    group['all'] = memberNames is List
-        ? memberNames.map((name) => proxies[name]).nonNulls.toList()
-        : const [];
-    groups.add(Group.fromJson(group));
+    final List<Proxy> members;
+    if (memberNames is List && memberNames.isNotEmpty) {
+      members = <Proxy>[];
+      for (final name in memberNames) {
+        if (name is String) {
+          final cached = parsedProxies[name];
+          if (cached != null) {
+            members.add(cached);
+            continue;
+          }
+          final rawMember = proxies[name];
+          if (rawMember == null) continue;
+          final parsed = Proxy.fromJson(rawMember as Map<String, dynamic>);
+          parsedProxies[name] = parsed;
+          members.add(parsed);
+        } else {
+          final rawMember = proxies[name];
+          if (rawMember == null) continue;
+          members.add(Proxy.fromJson(rawMember as Map<String, dynamic>));
+        }
+      }
+    } else {
+      members = const [];
+    }
+    groups.add(
+      Group(
+        type: groupType,
+        all: members,
+        now: raw['now'] as String?,
+        hidden: raw['hidden'] as bool?,
+        testUrl: raw['testUrl'] as String?,
+        icon: raw['icon'] as String? ?? '',
+        name: raw['name'] as String,
+      ),
+    );
   }
   return computeSort(
     groups: groups,
