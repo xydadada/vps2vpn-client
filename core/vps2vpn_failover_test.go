@@ -647,3 +647,38 @@ func TestLineGraphSinceDuringALoad(t *testing.T) {
 		t.Fatalf("a loaded group's time moved: %v then %v", first, again)
 	}
 }
+
+func TestLineWatchSteadyObserveZeroAllocs(t *testing.T) {
+	watch, _ := newTestLineWatch()
+	g1, g2 := new(int), new(int)
+	groups := []lineGroup{
+		{name: "alpha", id: g1, now: "hy2"},
+		{name: "beta", id: g2, now: "reality"},
+	}
+	watch.observe(groups)
+	allocs := testing.AllocsPerRun(100, func() {
+		if moves := watch.observe(groups); len(moves) != 0 {
+			t.Fatalf("unexpected moves: %v", moves)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("steady observe allocs = %.1f, want 0", allocs)
+	}
+}
+
+func TestGroupTestURLCachesPerInstance(t *testing.T) {
+	const want = "http://example.invalid/generate_204"
+	group := newLocalFallback(t, "cached", want, outboundgroup.FallbackOption{},
+		[]constant.Proxy{namedProxy("hy2")})
+	if got := groupTestURL(group); got != want {
+		t.Fatalf("first groupTestURL = %q, want %q", got, want)
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		if got := groupTestURL(group); got != want {
+			t.Fatalf("cached groupTestURL = %q, want %q", got, want)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("cached groupTestURL allocs = %.1f, want 0", allocs)
+	}
+}

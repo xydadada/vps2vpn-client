@@ -532,4 +532,72 @@ void main() {
       expect(capabilities.restricted, isFalse);
     });
   });
+
+  group('Requests indexed traffic updates', () {
+    TrackerInfo makeTracker(String id) => TrackerInfo(
+      id: id,
+      upload: 0,
+      download: 0,
+      start: DateTime(2026),
+      metadata: const Metadata(),
+      chains: const ['DIRECT'],
+      rule: 'MATCH',
+      rulePayload: '',
+    );
+
+    test(
+      'updates matching ids after wrap-around eviction and ignores evicted ids',
+      () {
+        final notifier = container.read(requestsProvider.notifier);
+        notifier.value = FixedList<TrackerInfo>(3);
+
+        notifier.addRequest(makeTracker('a'));
+        notifier.addRequest(makeTracker('b'));
+        notifier.addRequest(makeTracker('c'));
+        notifier.addRequest(makeTracker('d'));
+
+        notifier.updateTraffic({
+          'a': (upload: 10, download: 20),
+          'b': (upload: 11, download: 22),
+          'd': (upload: 33, download: 44),
+        });
+
+        final current = container.read(requestsProvider).list;
+        expect(current.map((item) => item.id), ['b', 'c', 'd']);
+        expect(current[0].upload, 11);
+        expect(current[0].download, 22);
+        expect(current[1].upload, 0);
+        expect(current[2].upload, 33);
+        expect(current[2].download, 44);
+      },
+    );
+
+    test(
+      'updates latest entry for duplicate ids and rebuilds after external replace',
+      () {
+        final notifier = container.read(requestsProvider.notifier);
+        notifier.value = FixedList<TrackerInfo>(3);
+
+        notifier.addRequest(makeTracker('dup'));
+        notifier.addRequest(makeTracker('mid'));
+        notifier.addRequest(makeTracker('dup'));
+        notifier.addRequest(makeTracker('tail'));
+
+        notifier.updateTraffic({'dup': (upload: 7, download: 9)});
+        final afterDup = container.read(requestsProvider).list;
+        expect(afterDup.map((item) => item.id), ['mid', 'dup', 'tail']);
+        expect(afterDup[1].upload, 7);
+        expect(afterDup[1].download, 9);
+
+        notifier.value = FixedList<TrackerInfo>(
+          3,
+          list: [makeTracker('ext1'), makeTracker('ext2')],
+        );
+        notifier.updateTraffic({'ext2': (upload: 50, download: 60)});
+        final afterExt = container.read(requestsProvider).list;
+        expect(afterExt[1].upload, 50);
+        expect(afterExt[1].download, 60);
+      },
+    );
+  });
 }
