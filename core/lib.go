@@ -314,6 +314,7 @@ func SetEventListener(listener func([]byte)) {
 	defer recoverExport("setEventListener")
 	eventListenerLock.Lock()
 	eventListener = listener
+	resetEventTopics()
 	listening.Store(listener != nil)
 	eventListenerLock.Unlock()
 	if listener == nil {

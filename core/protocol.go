@@ -66,6 +66,7 @@ const (
 
 	logStartMethod      CoreMethod = "log.start"
 	logStopMethod       CoreMethod = "log.stop"
+	eventTopicsMethod   CoreMethod = "event.topics"
 	listenerStartMethod CoreMethod = "listener.start"
 	listenerStopMethod  CoreMethod = "listener.stop"
 	tunStatusMethod     CoreMethod = "tun.status"
@@ -205,6 +206,11 @@ type IDParams struct {
 
 type WatchParams struct {
 	Watch bool `json:"watch"`
+}
+
+type EventTopicsParams struct {
+	Requests bool `json:"requests"`
+	Dns      bool `json:"dns"`
 }
 
 type TrafficParams struct {

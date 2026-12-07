@@ -286,6 +286,7 @@ void main() {
     expect(snapshot.total, const Traffic(up: 100, down: 200));
     await handler.closeConnection('connection-1');
     await handler.updateGeoData('GeoIp');
+    await handler.setEventTopics(requests: false, dns: true);
 
     for (final method in CoreMethod.values) {
       if (handler.calls[method] case final Object arguments) {
@@ -331,6 +332,10 @@ void main() {
     expect(handler.calls[CoreMethod.trafficSnapshot], {'only-proxy': true});
     expect(handler.calls[CoreMethod.connectionClose], {'id': 'connection-1'});
     expect(handler.calls[CoreMethod.geoUpdate], {'type': 'GeoIp'});
+    expect(handler.calls[CoreMethod.eventTopics], {
+      'requests': false,
+      'dns': true,
+    });
   });
 
   test('a list validation reads only the entries the Core refuses', () async {

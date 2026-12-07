@@ -15,6 +15,7 @@ import 'package:fl_clash/providers/route_state.dart';
 import 'package:fl_clash/providers/state.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/ui.dart';
+import 'package:fl_clash/vps2vpn/flags.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -125,6 +126,12 @@ _MockCoreHandlerInterface _coreInterface() {
   final coreInterface = _MockCoreHandlerInterface();
   when(() => coreInterface.startLog()).thenAnswer((_) async {});
   when(() => coreInterface.stopLog()).thenAnswer((_) async {});
+  when(
+    () => coreInterface.setEventTopics(
+      requests: any(named: 'requests'),
+      dns: any(named: 'dns'),
+    ),
+  ).thenAnswer((_) async {});
   return coreInterface;
 }
 
@@ -208,8 +215,7 @@ void main() {
   testWidgets('duplicate crash events disconnect the core only once', (
     tester,
   ) async {
-    final coreInterface = _MockCoreHandlerInterface();
-    when(() => coreInterface.stopLog()).thenAnswer((_) async {});
+    final coreInterface = _coreInterface();
     final container = ProviderContainer(
       overrides: [
         coreHandlerProvider.overrideWithValue(
@@ -433,6 +439,52 @@ void main() {
     await tester.pump();
 
     verify(() => coreInterface.stopLog()).called(1);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('request and DNS events follow advanced mode and the window', (
+    tester,
+  ) async {
+    vps2vpnUpstreamUi = false;
+    addTearDown(() => vps2vpnUpstreamUi = true);
+    final coreInterface = _coreInterface();
+    void sent(bool wanted) => verify(
+      () => coreInterface.setEventTopics(requests: wanted, dns: wanted),
+    ).called(1);
+    void nothingSent() => verifyNever(
+      () => coreInterface.setEventTopics(
+        requests: any(named: 'requests'),
+        dns: any(named: 'dns'),
+      ),
+    );
+    final container = await _pumpCoreManager(tester, coreInterface);
+    nothingSent();
+
+    container.read(coreStatusProvider.notifier).value = CoreStatus.connected;
+    await tester.pump();
+    sent(false);
+
+    container
+        .read(appSettingProvider.notifier)
+        .update((state) => state.copyWith(advancedMode: true));
+    await tester.pump();
+    sent(true);
+
+    container.read(appVisibleProvider.notifier).value = false;
+    await tester.pump();
+    sent(false);
+    container.read(appVisibleProvider.notifier).value = true;
+    await tester.pump();
+    sent(true);
+
+    // A new Core sends everything until it is told again.
+    container.read(coreStatusProvider.notifier).value = CoreStatus.disconnected;
+    await tester.pump();
+    nothingSent();
+    container.read(coreStatusProvider.notifier).value = CoreStatus.connected;
+    await tester.pump();
+    sent(true);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
