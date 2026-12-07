@@ -444,6 +444,7 @@ func startLineWatch() {
 			defer ticker.Stop()
 			for range ticker.C {
 				runLineCheck(func() { checkLineMoves(lineWatchState) })
+				runLineCheck(func() { holdSmartServers(smartServerHolds) })
 			}
 		}()
 	})

@@ -1,10 +1,13 @@
 # Registers heartbeat.ps1 to run every 2 minutes as the current user, without a console window.
 # Run once as the owner (not elevated is fine):
-#   powershell -ExecutionPolicy Bypass -File install-heartbeat.ps1 [-Target C:\actions-runner\heartbeat.ps1]
+#   powershell -ExecutionPolicy Bypass -File install-heartbeat.ps1 [-Target <path>]
 # Remove with: Unregister-ScheduledTask -TaskName vps2vpn-runner-heartbeat -Confirm:$false
-param([string]$Target = 'C:\actions-runner\heartbeat.ps1')
+# The copy goes to the owner's own profile, never under C:\actions-runner: CI jobs can write there, and the task
+# runs the script as the owner with the owner's gh sign-in.
+param([string]$Target = (Join-Path $env:LOCALAPPDATA 'vps2vpn-runner\heartbeat.ps1'))
 $ErrorActionPreference = 'Stop'
 
+New-Item -ItemType Directory -Force -Path (Split-Path $Target) | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'heartbeat.ps1') -Destination $Target -Force
 $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 # conhost --headless keeps the 2-minute run from flashing a window
