@@ -39,6 +39,7 @@ type watchedRequest struct {
 type requestTrafficWatch struct {
 	mu       sync.Mutex
 	requests map[string]*watchedRequest
+	updated  []*watchedRequest
 	running  bool
 }
 
@@ -68,9 +69,12 @@ func (w *requestTrafficWatch) collect(
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var changed []RequestTraffic
+	w.updated = w.updated[:0]
+	hasClosed := false
 	for id, request := range w.requests {
 		if request.closedReports > 0 || !request.fresh && !isOpen(id) {
 			request.closedReports++
+			hasClosed = true
 		}
 		request.fresh = false
 		info := request.tracker.Info()
@@ -79,19 +83,26 @@ func (w *requestTrafficWatch) collect(
 			upload+download > 0
 		if final || upload != request.upload || download != request.download {
 			changed = append(changed, RequestTraffic{Id: id, Upload: upload, Download: download})
+			w.updated = append(w.updated, request)
 		}
 	}
 	queued := len(changed) == 0 || queue(changed)
 	if queued {
-		for _, traffic := range changed {
-			request := w.requests[traffic.Id]
+		for i, traffic := range changed {
+			request := w.updated[i]
 			request.upload, request.download = traffic.Upload, traffic.Download
 		}
 	}
-	for id, request := range w.requests {
-		done := request.closedReports >= requestTrafficFinalReports || request.upload+request.download == 0
-		if request.closedReports > 0 && (done && queued || request.closedReports > requestTrafficCloseRetries) {
-			delete(w.requests, id)
+	if len(w.updated) > 0 {
+		clear(w.updated)
+		w.updated = w.updated[:0]
+	}
+	if hasClosed {
+		for id, request := range w.requests {
+			done := request.closedReports >= requestTrafficFinalReports || request.upload+request.download == 0
+			if request.closedReports > 0 && (done && queued || request.closedReports > requestTrafficCloseRetries) {
+				delete(w.requests, id)
+			}
 		}
 	}
 	w.running = len(w.requests) > 0

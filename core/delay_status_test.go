@@ -98,3 +98,69 @@ func TestConfiguredExpectedStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestConfiguredTestOptionsCombined(t *testing.T) {
+	const url = "http://check.example/generate_204"
+	node := namedProxy("node")
+	s204, err := utils.NewUnsignedRanges[uint16]("204")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h1 := provider.NewHealthCheck([]constant.Proxy{node}, url, 3000, 0, true, s204)
+	p1, err := provider.NewCompatibleProvider("fast", []constant.Proxy{node}, h1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2 := provider.NewHealthCheck([]constant.Proxy{node}, url, 7000, 0, true, s204)
+	p2, err := provider.NewCompatibleProvider("slow", []constant.Proxy{node}, h2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tunnel.UpdateProxies(
+		map[string]constant.Proxy{"node": node},
+		map[string]cp.ProxyProvider{"fast": p1, "slow": p2},
+	)
+	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+
+	timeout, ok, status := configuredTestOptions("node", url)
+	if !ok || timeout.Milliseconds() != 7000 {
+		t.Fatalf("timeout = (%v, %v), want (7s, true)", timeout, ok)
+	}
+	if got := status.String(); got != "204" {
+		t.Fatalf("status = %s, want 204", got)
+	}
+}
+
+func BenchmarkConfiguredTestOptions(b *testing.B) {
+	const url = "http://check.example/generate_204"
+	s204, _ := utils.NewUnsignedRanges[uint16]("204")
+	nodes := make([]constant.Proxy, 60)
+	proxyMap := make(map[string]constant.Proxy, len(nodes))
+	for i := range nodes {
+		name := "node-" + string(rune('a'+i%26)) + string(rune('0'+i/26))
+		nodes[i] = namedProxy(name)
+		proxyMap[name] = nodes[i]
+	}
+	target := nodes[len(nodes)-1].Name()
+	providers := make(map[string]cp.ProxyProvider, 8)
+	for i := range 8 {
+		name := "group-" + string(rune('a'+i))
+		h := provider.NewHealthCheck(nodes, url, uint(3000+i*500), 0, true, s204)
+		pd, err := provider.NewCompatibleProvider(name, nodes, h)
+		if err != nil {
+			b.Fatal(err)
+		}
+		providers[name] = pd
+	}
+	tunnel.UpdateProxies(proxyMap, providers)
+	b.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		timeout, ok, status := configuredTestOptions(target, url)
+		if !ok || timeout == 0 || len(status) == 0 {
+			b.Fatal("unexpected empty options")
+		}
+	}
+}

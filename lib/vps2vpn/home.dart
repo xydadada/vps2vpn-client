@@ -129,16 +129,15 @@ const _placeEn = {
 };
 
 const _countryShortEn = {'US': 'US', 'GB': 'UK', 'KR': 'Korea'};
+final _placeHead = RegExp(r'^(\S+)(.*)$', dotAll: true);
+final _countryZhToCode = {for (final e in _countryZh.entries) e.value: e.key};
 
 /// English for the place a node's name starts with ("洛杉矶 Reality").
 String vpsPlaceEn(String name) {
-  final m = RegExp(r'^(\S+)(.*)$', dotAll: true).firstMatch(name);
+  final m = _placeHead.firstMatch(name);
   if (m == null) return name;
   final head = m[1]!;
-  final code = _countryZh.entries
-      .where((e) => e.value == head)
-      .map((e) => e.key)
-      .firstOrNull;
+  final code = _countryZhToCode[head];
   final rest = m[2]!;
   // Before a protocol or a number, the short form keeps the card's one line.
   final en =
@@ -216,11 +215,9 @@ String? vpsGuessCountry(String name) {
     if (name.contains(word)) return code;
   }
   if (_englishPlace.firstMatch(name)?.group(0) case final place?) {
-    return _englishPlaces[place.toLowerCase().replaceAll(RegExp(r'\s+'), ' ')];
+    return _englishPlaces[place.toLowerCase().replaceAll(_whitespaceRun, ' ')];
   }
-  for (final x in RegExp(
-    r'(?<![A-Za-z])[A-Za-z]{2}(?![A-Za-z])',
-  ).allMatches(name)) {
+  for (final x in _twoLetterCode.allMatches(name)) {
     final word = x.group(0)!;
     final code = word.toUpperCase();
     if (code == 'CN' || !_countryZh.containsKey(code)) continue;
@@ -230,14 +227,36 @@ String? vpsGuessCountry(String name) {
   return null;
 }
 
+final _whitespaceRun = RegExp(r'\s+');
+final _twoLetterCode = RegExp(r'(?<![A-Za-z])[A-Za-z]{2}(?![A-Za-z])');
 const _alsoEnglishWords = {'IN', 'MY', 'ID'};
 
 // Traditional spellings, short forms and cities, as node names use them.
 const _countryMore = {
   'US': [
-    '美國', '美西', '美东', '美東', '洛杉矶', '洛杉磯', '圣何塞', '聖何塞',
-    '硅谷', '矽谷', '西雅图', '西雅圖', '旧金山', '舊金山', '纽约', '紐約',
-    '芝加哥', '达拉斯', '達拉斯', '迈阿密', '邁阿密', '阿什本', '凤凰城',
+    '美國',
+    '美西',
+    '美东',
+    '美東',
+    '洛杉矶',
+    '洛杉磯',
+    '圣何塞',
+    '聖何塞',
+    '硅谷',
+    '矽谷',
+    '西雅图',
+    '西雅圖',
+    '旧金山',
+    '舊金山',
+    '纽约',
+    '紐約',
+    '芝加哥',
+    '达拉斯',
+    '達拉斯',
+    '迈阿密',
+    '邁阿密',
+    '阿什本',
+    '凤凰城',
   ],
   'JP': ['东京', '東京', '大阪', '埼玉'],
   'KR': ['韓國', '首尔', '首爾', '春川'],
@@ -354,6 +373,8 @@ String vpsNodeLabel(BuildContext context, String raw) {
   return rate == null ? name : '$name · ${vpsRateText(rate)}';
 }
 
+final _digitsOnly = RegExp(r'^\d+$');
+
 /// A node's name without its country code, and its rate unless 1×. A code
 /// followed only by a number ("US-2") keeps the country, spelled out.
 ({String name, double? rate}) vpsNodeTitle(BuildContext context, String raw) {
@@ -363,7 +384,7 @@ String vpsNodeLabel(BuildContext context, String raw) {
       ? shown.name
       : shown.name.isEmpty
       ? countryName(context, code)
-      : RegExp(r'^\d+$').hasMatch(shown.name)
+      : _digitsOnly.hasMatch(shown.name)
       ? '${countryName(context, code)} ${shown.name}'
       : vpsZh(context)
       ? shown.name

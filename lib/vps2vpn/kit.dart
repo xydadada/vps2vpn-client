@@ -803,10 +803,11 @@ class VpsSkeleton extends StatelessWidget {
 
 String? vpsFlagEmoji(String code) {
   final c = code.trim().toUpperCase();
-  if (!RegExp(r'^[A-Z]{2}$').hasMatch(c)) return null;
-  return String.fromCharCodes([
-    for (final unit in c.codeUnits) 0x1F1E6 + unit - 0x41,
-  ]);
+  if (c.length != 2) return null;
+  final a = c.codeUnitAt(0);
+  final b = c.codeUnitAt(1);
+  if (a < 0x41 || a > 0x5A || b < 0x41 || b > 0x5A) return null;
+  return String.fromCharCodes([0x1F1E6 + a - 0x41, 0x1F1E6 + b - 0x41]);
 }
 
 /// Drawn by the bundled Twemoji font: Windows has no flag emoji of its own.

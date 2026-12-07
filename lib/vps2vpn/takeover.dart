@@ -83,13 +83,19 @@ class VpsRival {
   final String name;
 }
 
+final _lineBreak = RegExp(r'\r?\n');
+final _csvCell = RegExp(r'"([^"]*)"');
+final _netstatListening = RegExp(
+  r'^\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)\s*$',
+  multiLine: true,
+);
+final _parentPair = RegExp(r'^\s*(\d+),(\d+)\s*$', multiLine: true);
+
 /// Parses `tasklist /FO CSV /NH`: "image","pid","session","#","mem".
 List<VpsRival> parseRivals(String tasklistCsv) {
   final rivals = <VpsRival>[];
-  for (final line in tasklistCsv.split(RegExp(r'\r?\n'))) {
-    final cells = RegExp(
-      r'"([^"]*)"',
-    ).allMatches(line).map((m) => m[1]!).toList();
+  for (final line in tasklistCsv.split(_lineBreak)) {
+    final cells = _csvCell.allMatches(line).map((m) => m[1]!).toList();
     if (cells.length < 2) continue;
     final image = cells[0].toLowerCase();
     final name = vpsRivalImages[image];
@@ -134,22 +140,15 @@ List<String> rivalNames(Iterable<VpsRival> rivals) =>
 
 /// pid → the TCP ports it listens on, from `netstat -ano -p TCP`.
 Map<int, Set<int>> parseListeningPorts(String netstat) {
-  final pattern = RegExp(
-    r'^\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)\s*$',
-    multiLine: true,
-  );
   final ports = <int, Set<int>>{};
-  for (final m in pattern.allMatches(netstat)) {
+  for (final m in _netstatListening.allMatches(netstat)) {
     (ports[int.parse(m[2]!)] ??= {}).add(int.parse(m[1]!));
   }
   return ports;
 }
 
 Map<int, int> parseParents(String lines) => {
-  for (final m in RegExp(
-    r'^\s*(\d+),(\d+)\s*$',
-    multiLine: true,
-  ).allMatches(lines))
+  for (final m in _parentPair.allMatches(lines))
     int.parse(m[1]!): int.parse(m[2]!),
 };
 
@@ -602,23 +601,29 @@ Future<int> pickPort(
   return preferred;
 }
 
+final _vpnRoute4Row = RegExp(
+  r'^\s*\S+\s+\S+\s+\d+\s+(0\.0\.0\.0/[01]|128\.0\.0\.0/1)\s+(\d+)\s+(.+?)\s*$',
+);
+final _ipv4Addr = RegExp(r'^\d+\.\d+\.\d+\.\d+$');
+final _vpnRoute6Row = RegExp(
+  r'^\s*\S+\s+\S+\s+\d+\s+(::/[01]|8000::/1)\s+(\d+)\s+(.+?)\s*$',
+  caseSensitive: false,
+);
+final _ifaceNameRow = RegExp(r'^\s*(\d+)\s+\d+\s+\d+\s+\S+\s+(.+?)\s*$');
+
 /// Interface indexes another VPN uses to take all IPv4 traffic, from
 /// `netsh interface ipv4 show route`: the split default routes (0.0.0.0/1,
 /// 128.0.0.0/1) such tunnels add, or a default route with no gateway (an
 /// on-link tunnel). A normal network card's default route has a gateway.
 @visibleForTesting
 Set<int> parseVpnRouteIndexes(String routes) {
-  final row = RegExp(
-    r'^\s*\S+\s+\S+\s+\d+\s+(0\.0\.0\.0/[01]|128\.0\.0\.0/1)\s+(\d+)\s+(.+?)\s*$',
-  );
-  final gateway = RegExp(r'^\d+\.\d+\.\d+\.\d+$');
   final found = <int>{};
-  for (final line in routes.split(RegExp(r'\r?\n'))) {
-    final m = row.firstMatch(line);
+  for (final line in routes.split(_lineBreak)) {
+    final m = _vpnRoute4Row.firstMatch(line);
     if (m == null) continue;
     final via = m[3]!;
     final onLink = via == '0.0.0.0';
-    if (m[1] == '0.0.0.0/0' && gateway.hasMatch(via) && !onLink) continue;
+    if (m[1] == '0.0.0.0/0' && _ipv4Addr.hasMatch(via) && !onLink) continue;
     found.add(int.parse(m[2]!));
   }
   return found;
@@ -629,13 +634,9 @@ Set<int> parseVpnRouteIndexes(String routes) {
 /// last column names the interface instead of a gateway address).
 @visibleForTesting
 Set<int> parseVpnRoute6Indexes(String routes) {
-  final row = RegExp(
-    r'^\s*\S+\s+\S+\s+\d+\s+(::/[01]|8000::/1)\s+(\d+)\s+(.+?)\s*$',
-    caseSensitive: false,
-  );
   final found = <int>{};
-  for (final line in routes.split(RegExp(r'\r?\n'))) {
-    final m = row.firstMatch(line);
+  for (final line in routes.split(_lineBreak)) {
+    final m = _vpnRoute6Row.firstMatch(line);
     if (m == null) continue;
     final via = m[3]!;
     final gateway = InternetAddress.tryParse(via.split('%').first) != null;
@@ -647,13 +648,10 @@ Set<int> parseVpnRoute6Indexes(String routes) {
 
 /// Index → name, from `netsh interface ipv4 show interfaces`.
 @visibleForTesting
-Map<int, String> parseInterfaceNames(String interfaces) {
-  final row = RegExp(r'^\s*(\d+)\s+\d+\s+\d+\s+\S+\s+(.+?)\s*$');
-  return {
-    for (final line in interfaces.split(RegExp(r'\r?\n')))
-      if (row.firstMatch(line) case final m?) int.parse(m[1]!): m[2]!,
-  };
-}
+Map<int, String> parseInterfaceNames(String interfaces) => {
+  for (final line in interfaces.split(_lineBreak))
+    if (_ifaceNameRow.firstMatch(line) case final m?) int.parse(m[1]!): m[2]!,
+};
 
 /// Other VPN adapters holding the whole internet now (another app's TUN,
 /// WireGuard, OpenVPN, ...), by name; never [ownDevice]. Our own TUN next to

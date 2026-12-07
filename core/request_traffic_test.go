@@ -143,3 +143,53 @@ func TestRequestTrafficGivesUpOnAClosedRequestItCannotReport(t *testing.T) {
 		t.Fatal("a closed request outlived its retries")
 	}
 }
+
+func TestRequestTrafficCollectIdleZeroAllocs(t *testing.T) {
+	watch := requestTrafficWatch{requests: map[string]*watchedRequest{}}
+	for range 32 {
+		watch.add(newPipeTracker(t))
+	}
+	isOpen := func(string) bool { return true }
+	queue := func([]RequestTraffic) bool { return true }
+	watch.collect(isOpen, queue)
+
+	allocs := testing.AllocsPerRun(20, func() {
+		if !watch.collect(isOpen, queue) {
+			t.Fatal("watch stopped unexpectedly")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("idle collect allocated %.1f times/op, want 0", allocs)
+	}
+}
+
+func BenchmarkRequestTrafficCollectIdle(b *testing.B) {
+	watch := requestTrafficWatch{requests: map[string]*watchedRequest{}}
+	trackers := make([]pipeTracker, 128)
+	for i := range trackers {
+		local, remote := net.Pipe()
+		go func() { _, _ = io.Copy(io.Discard, remote) }()
+		direct := outbound.NewDirectWithOption(outbound.DirectOption{Name: "DIRECT"})
+		tr := statistic.NewTCPTracker(
+			outbound.NewConn(local, direct),
+			statistic.DefaultManager,
+			&constant.Metadata{},
+			nil, 0, 0, false,
+		)
+		b.Cleanup(func() {
+			_ = tr.Close()
+			_ = remote.Close()
+		})
+		trackers[i] = tr
+		watch.add(tr)
+	}
+	isOpen := func(string) bool { return true }
+	queue := func([]RequestTraffic) bool { return true }
+	watch.collect(isOpen, queue)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		watch.collect(isOpen, queue)
+	}
+}

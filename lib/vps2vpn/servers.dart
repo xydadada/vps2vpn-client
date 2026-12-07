@@ -68,12 +68,14 @@ const _protocolWords = {
   'socks5': {'SOCKS5', 'SOCKS'},
 };
 
+final _nonAlnum = RegExp('[^A-Z0-9]+');
+
 /// Whether a node's name already says its protocol ("SG · Hysteria2",
 /// "JP Reality").
 bool vpsNameSaysProtocol(String name, String type) {
   final words = _protocolWords[type.toLowerCase()];
   return words != null &&
-      name.toUpperCase().split(RegExp('[^A-Z0-9]+')).any(words.contains);
+      name.toUpperCase().split(_nonAlnum).any(words.contains);
 }
 
 class VpsServersPage extends ConsumerStatefulWidget {
