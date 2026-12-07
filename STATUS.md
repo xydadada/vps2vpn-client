@@ -38,7 +38,8 @@
    ```
    - `from` 默认 `latest`：从当前 Latest 走应用内更新升级到新版本。
    - `legend` 默认 `v1.0.27`：从真实的 v1.0.27 手动运行新安装包升级，订阅用 legend 形状的数据，并确认测试用的假发布永远不会被当成可安装的版本。用户还在用 1.0.27，这一项不能跳过。
-   - `gate` 这个 job 要求 install（`e2e`）、`legend`、`upgrade` 三个都跑过并且成功。任何一个被跳过都算失败。gate 不绿不能转正。
+   - `tun`：在 Windows runner 上开 TUN（Helper 以 SYSTEM 运行 Core，不设代理的请求经 vps2vpn 出去），并验证特权 Core 拒绝不在它旁边的伪造 IPC 宿主（#368，取代 #335 之后要求的手测）。
+   - `gate` 这个 job 要求 install（`e2e`）、`legend`、`upgrade`、`tun` 四个都跑过并且成功。任何一个被跳过都算失败。gate 不绿不能转正。
    - 以前的升级测试（`-f from=v<上一版>`）现在就是这里的 `upgrade`。
 
 6. **共存测试**（和 FlClash、Clash Verge 共存、接管、重启、TUN、两次同时启动、卸载）：
