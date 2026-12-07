@@ -564,3 +564,48 @@ func TestARouteChangeTheQueueRefusedIsSentAgain(t *testing.T) {
 		t.Fatalf("sent again after it was queued: %v", again)
 	}
 }
+
+type staticPickGroup struct {
+	constant.Proxy
+	now string
+}
+
+func (g staticPickGroup) Now() string { return g.now }
+
+func TestRefreshRouteUnchangedZeroAllocs(t *testing.T) {
+	recordRoutes(t)
+	g1 := staticPickGroup{Proxy: namedProxy("Proxy"), now: "HK-01"}
+	g2 := staticPickGroup{Proxy: namedProxy("AI"), now: "US-01"}
+	tunnel.UpdateProxies(map[string]constant.Proxy{"Proxy": g1, "AI": g2}, nil)
+	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+
+	refreshRoute()
+	before := routeState()
+
+	allocs := testing.AllocsPerRun(50, func() {
+		refreshRoute()
+	})
+	if allocs != 0 {
+		t.Fatalf("unchanged refreshRoute allocated %.1f times/op, want 0", allocs)
+	}
+	if got := routeState(); got != before {
+		t.Fatalf("state changed on steady-state refresh: got %+v, want %+v", got, before)
+	}
+}
+
+func BenchmarkRefreshRouteUnchanged(b *testing.B) {
+	clearRoute()
+	g1 := staticPickGroup{Proxy: namedProxy("Proxy"), now: "HK-01"}
+	g2 := staticPickGroup{Proxy: namedProxy("AI"), now: "US-01"}
+	tunnel.UpdateProxies(map[string]constant.Proxy{"Proxy": g1, "AI": g2}, nil)
+	b.Cleanup(func() {
+		clearRoute()
+		tunnel.UpdateProxies(nil, nil)
+	})
+	refreshRoute()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		refreshRoute()
+	}
+}

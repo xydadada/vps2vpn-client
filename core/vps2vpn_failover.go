@@ -103,9 +103,32 @@ func newLineWatch(cooldown time.Duration, clock func() time.Time) *lineWatch {
 func (w *lineWatch) observe(groups []lineGroup) []lineMove {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if len(groups) == 0 && len(w.seen) == 0 && len(w.closed) == 0 && len(w.deferred) == 0 && len(w.left) == 0 {
+		return nil
+	}
+	if len(groups) == len(w.seen) && len(w.left) == 0 && len(w.deferred) == 0 && len(w.closed) == 0 {
+		steady := true
+		for i, group := range groups {
+			if i > 0 && groups[i-1].name >= group.name {
+				steady = false
+				break
+			}
+			last, ok := w.seen[group.name]
+			if !ok || last.id != group.id || last.now != group.now {
+				steady = false
+				break
+			}
+		}
+		if steady {
+			return nil
+		}
+	}
 	at := w.clock()
 	var moves []lineMove
-	present := make(map[string]bool, len(groups))
+	var present map[string]bool
+	if len(w.seen) > 0 {
+		present = make(map[string]bool, len(groups))
+	}
 	clearCooldown := func(name string) {
 		for key := range w.closed {
 			if key[0] == name {
@@ -119,24 +142,34 @@ func (w *lineWatch) observe(groups []lineGroup) []lineMove {
 		}
 	}
 	for _, group := range groups {
-		present[group.name] = true
+		if present != nil {
+			present[group.name] = true
+		}
 		last, known := w.seen[group.name]
 		w.seen[group.name] = lineSeen{id: group.id, now: group.now, alive: group.alive}
 		if !known {
 			delete(w.left, group.name)
 			continue
 		}
-		downs := map[string]time.Time{}
+		var downs map[string]time.Time
 		if last.id != group.id {
 			moves = append(moves, w.reloaded(group, last, at, clearCooldown)...)
 		} else {
-			for line, left := range w.left[group.name] {
-				switch {
-				case line == group.now || at.Sub(left.at) >= lineWatchLeft:
-					delete(w.left[group.name], line)
-				case group.alive != nil && !group.alive(line):
-					delete(w.left[group.name], line)
-					downs[line] = left.before
+			if leftMap := w.left[group.name]; len(leftMap) > 0 {
+				for line, left := range leftMap {
+					switch {
+					case line == group.now || at.Sub(left.at) >= lineWatchLeft:
+						delete(leftMap, line)
+					case group.alive != nil && !group.alive(line):
+						delete(leftMap, line)
+						if downs == nil {
+							downs = map[string]time.Time{}
+						}
+						downs[line] = left.before
+					}
+				}
+				if len(leftMap) == 0 {
+					delete(w.left, group.name)
 				}
 			}
 			if last.now != "" && last.now != group.now {
@@ -147,49 +180,59 @@ func (w *lineWatch) observe(groups []lineGroup) []lineMove {
 					w.left[group.name][last.now] = leftLine{at: at}
 				} else {
 					delete(w.left[group.name], last.now)
+					if len(w.left[group.name]) == 0 {
+						delete(w.left, group.name)
+					}
+					if downs == nil {
+						downs = map[string]time.Time{}
+					}
 					downs[last.now] = time.Time{}
 				}
 			}
 		}
-		lines := make([]string, 0, len(downs))
-		for line := range downs {
-			lines = append(lines, line)
-		}
-		sort.Strings(lines)
-		for _, line := range lines {
-			key := [2]string{group.name, line}
-			if closedAt, ok := w.closed[key]; ok && at.Sub(closedAt) < w.cooldown {
-				w.deferred[key] = true
-				continue
+		if len(downs) > 0 {
+			lines := make([]string, 0, len(downs))
+			for line := range downs {
+				lines = append(lines, line)
 			}
-			w.closed[key] = at
-			delete(w.deferred, key)
-			moves = append(moves, lineMove{group: group.name, from: line, to: group.now, before: downs[line]})
-		}
-	}
-	for _, group := range groups {
-		for key := range w.deferred {
-			if key[0] != group.name {
-				continue
+			sort.Strings(lines)
+			for _, line := range lines {
+				key := [2]string{group.name, line}
+				if closedAt, ok := w.closed[key]; ok && at.Sub(closedAt) < w.cooldown {
+					w.deferred[key] = true
+					continue
+				}
+				w.closed[key] = at
+				delete(w.deferred, key)
+				moves = append(moves, lineMove{group: group.name, from: line, to: group.now, before: downs[line]})
 			}
-			if closedAt, ok := w.closed[key]; ok && at.Sub(closedAt) < w.cooldown {
-				continue
-			}
-			delete(w.deferred, key)
-			// Back on that line, or it works again: what is on it is fine.
-			if group.now == key[1] || group.alive == nil || group.alive(key[1]) {
-				continue
-			}
-			w.closed[key] = at
-			moves = append(moves, lineMove{group: group.name, from: key[1], to: group.now})
 		}
 	}
-	for name := range w.seen {
-		if !present[name] {
-			delete(w.seen, name)
-			delete(w.left, name)
-			// Stop/disable/restart is also a fresh group lifetime.
-			clearCooldown(name)
+	if len(w.deferred) > 0 {
+		for _, group := range groups {
+			for key := range w.deferred {
+				if key[0] != group.name {
+					continue
+				}
+				if closedAt, ok := w.closed[key]; ok && at.Sub(closedAt) < w.cooldown {
+					continue
+				}
+				delete(w.deferred, key)
+				if group.now == key[1] || group.alive == nil || group.alive(key[1]) {
+					continue
+				}
+				w.closed[key] = at
+				moves = append(moves, lineMove{group: group.name, from: key[1], to: group.now})
+			}
+		}
+	}
+	if present != nil {
+		for name := range w.seen {
+			if !present[name] {
+				delete(w.seen, name)
+				delete(w.left, name)
+				clearCooldown(name)
+			}
 		}
 	}
 	for key, closedAt := range w.closed {
@@ -321,8 +364,22 @@ func asWatchedGroup(proxy constant.Proxy) (watchedGroup, bool) {
 	return nil, false
 }
 
+var (
+	groupTestURLMu    sync.Mutex
+	groupTestURLCache = map[any]string{}
+)
+
 // The test URL is the group's own; a line's health is kept per URL.
 func groupTestURL(group watchedGroup) string {
+	key := lineGraphKey(group)
+	if key != nil {
+		groupTestURLMu.Lock()
+		url, ok := groupTestURLCache[key]
+		groupTestURLMu.Unlock()
+		if ok {
+			return url
+		}
+	}
 	data, err := group.MarshalJSON()
 	if err != nil {
 		return ""
@@ -332,6 +389,14 @@ func groupTestURL(group watchedGroup) string {
 	}
 	if json.Unmarshal(data, &view) != nil {
 		return ""
+	}
+	if key != nil {
+		groupTestURLMu.Lock()
+		if len(groupTestURLCache) >= 64 {
+			clear(groupTestURLCache)
+		}
+		groupTestURLCache[key] = view.TestURL
+		groupTestURLMu.Unlock()
 	}
 	return view.TestURL
 }
@@ -399,14 +464,9 @@ func currentLineGroups() []lineGroup {
 	selectMu.Lock()
 	defer selectMu.Unlock()
 	proxies := tunnel.AllProxies()
-	names := make([]string, 0, len(proxies))
-	for name := range proxies {
-		names = append(names, name)
-	}
-	sort.Strings(names)
 	var groups []lineGroup
-	for _, name := range names {
-		group, ok := asWatchedGroup(proxies[name])
+	for name, proxy := range proxies {
+		group, ok := asWatchedGroup(proxy)
 		if !ok {
 			continue
 		}
@@ -422,11 +482,11 @@ func currentLineGroups() []lineGroup {
 						return proxy.AliveForTestUrl(url)
 					}
 				}
-				// A line the group no longer has carries nothing new.
 				return true
 			},
 		})
 	}
+	sort.Slice(groups, func(i, j int) bool { return groups[i].name < groups[j].name })
 	return groups
 }
 

@@ -337,8 +337,8 @@ dart test --reporter expanded
 ```
 
 The workflow uploads `coverage/lcov.info` and `.dart_tool/test_bundles/report.json` even when a test step fails.
-It does not currently enforce the 75-percent coverage floor, Dart formatting, or hook-script checks. Those are
-additional local checks in `make check`; `make coverage` explicitly applies the local coverage floor.
+It also runs `bash tool/hooks/test.sh` and fails below the 75-percent coverage floor
+(`tool/check_coverage.dart`). It does not check Dart formatting: run `dart format` locally (`make check` does).
 
 `tool/hooks/` holds the git-hook scripts. Run `bash tool/hooks/test.sh` after changing one; it discovers each
 `*_test.sh` beside them. `tool/check_plugins.sh` discovers the top-level local plugin packages, while

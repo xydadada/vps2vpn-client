@@ -92,6 +92,49 @@ void main() {
       }
       expect(list.list, [3, 4]);
     });
+
+    test(
+      'ring buffer preserves order across wrap-around and exposes lastOr/dropped',
+      () {
+        var list = FixedList<int>(4);
+        expect(list.lastOr(-1), -1);
+        expect(list.dropped, 0);
+
+        for (var i = 1; i <= 10; i++) {
+          list = list.append(i);
+        }
+        expect(list.length, 4);
+        expect(list.dropped, 6);
+        expect(list.lastOr(-1), 10);
+        expect([list[0], list[1], list[2], list[3]], [7, 8, 9, 10]);
+        expect(list.list, [7, 8, 9, 10]);
+        expect(() => list[-1], throwsRangeError);
+        expect(() => list[4], throwsRangeError);
+
+        final before = list.list;
+        list = list.replace({0: 70, 3: 100});
+        expect(list.list, [70, 8, 9, 100]);
+        expect(list.lastOr(-1), 100);
+        expect(before, [7, 8, 9, 10]);
+
+        final cloned = list.copyWith();
+        expect(cloned.list, [70, 8, 9, 100]);
+        expect(cloned.dropped, 0);
+        cloned.add(101);
+        expect(list.list, [70, 8, 9, 100]);
+        expect(cloned.list, [8, 9, 100, 101]);
+
+        list = list.appendAll([1, 2, 3, 4, 5, 6]);
+        expect(list.list, [3, 4, 5, 6]);
+        expect(list.dropped, 12);
+
+        list.clear();
+        expect(list.length, 0);
+        expect(list.dropped, 0);
+        expect(list.lastOr(-1), -1);
+        expect(list.list, isEmpty);
+      },
+    );
   });
 
   group('retainTrimmedHead', () {

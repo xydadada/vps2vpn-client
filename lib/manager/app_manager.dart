@@ -107,7 +107,8 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
 
   @override
   Widget build(BuildContext context) {
-    return widget.child;
+    final visible = ref.watch(appVisibleProvider);
+    return TickerMode(enabled: visible, child: widget.child);
   }
 }
 

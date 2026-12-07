@@ -17,6 +17,7 @@ import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/common/preferences.dart';
 import 'package:fl_clash/common/proxy.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/vps2vpn/win_reads.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -82,13 +83,19 @@ class VpsRival {
   final String name;
 }
 
+final _lineBreak = RegExp(r'\r?\n');
+final _csvCell = RegExp(r'"([^"]*)"');
+final _netstatListening = RegExp(
+  r'^\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)\s*$',
+  multiLine: true,
+);
+final _parentPair = RegExp(r'^\s*(\d+),(\d+)\s*$', multiLine: true);
+
 /// Parses `tasklist /FO CSV /NH`: "image","pid","session","#","mem".
 List<VpsRival> parseRivals(String tasklistCsv) {
   final rivals = <VpsRival>[];
-  for (final line in tasklistCsv.split(RegExp(r'\r?\n'))) {
-    final cells = RegExp(
-      r'"([^"]*)"',
-    ).allMatches(line).map((m) => m[1]!).toList();
+  for (final line in tasklistCsv.split(_lineBreak)) {
+    final cells = _csvCell.allMatches(line).map((m) => m[1]!).toList();
     if (cells.length < 2) continue;
     final image = cells[0].toLowerCase();
     final name = vpsRivalImages[image];
@@ -133,22 +140,15 @@ List<String> rivalNames(Iterable<VpsRival> rivals) =>
 
 /// pid → the TCP ports it listens on, from `netstat -ano -p TCP`.
 Map<int, Set<int>> parseListeningPorts(String netstat) {
-  final pattern = RegExp(
-    r'^\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)\s*$',
-    multiLine: true,
-  );
   final ports = <int, Set<int>>{};
-  for (final m in pattern.allMatches(netstat)) {
+  for (final m in _netstatListening.allMatches(netstat)) {
     (ports[int.parse(m[2]!)] ??= {}).add(int.parse(m[1]!));
   }
   return ports;
 }
 
 Map<int, int> parseParents(String lines) => {
-  for (final m in RegExp(
-    r'^\s*(\d+),(\d+)\s*$',
-    multiLine: true,
-  ).allMatches(lines))
+  for (final m in _parentPair.allMatches(lines))
     int.parse(m[1]!): int.parse(m[2]!),
 };
 
@@ -258,24 +258,12 @@ Future<({List<VpsRival> close, List<VpsRival> spare})> _sortRivals(
     try {
       final netstat = await run('netstat', ['-ano', '-p', 'TCP']);
       listening = parseListeningPorts('${netstat.stdout}');
-      final root = Platform.environment['SystemRoot'] ?? r'C:\Windows';
-      final ids = bare.map((r) => 'ProcessId=${r.pid}').join(' or ');
-      final script =
-          'Get-CimInstance Win32_Process -Filter "$ids" | ForEach-Object '
-          '{ "\$(\$_.ProcessId),\$(\$_.ParentProcessId)" }';
-      final utf16 = [
-        for (final unit in script.codeUnits) ...[unit & 0xff, unit >> 8],
-      ];
-      final ps = await run(
-        '$root\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-EncodedCommand',
-          base64Encode(utf16),
-        ],
-      ).timeout(const Duration(seconds: 8));
-      parents = parseParents('${ps.stdout}');
+      if (identical(run, _run) &&
+          bare.every((r) => _parents.containsKey(r.pid))) {
+        parents = {for (final r in bare) r.pid: _parents[r.pid]!};
+      } else {
+        parents = await _parentsByPowerShell(bare, run);
+      }
     } catch (_) {}
   }
   final sorted = vpsSortRivals(
@@ -292,6 +280,25 @@ Future<({List<VpsRival> close, List<VpsRival> spare})> _sortRivals(
     'spare ${[for (final r in sorted.spare) r.pid]}',
   );
   return sorted;
+}
+
+Future<Map<int, int>> _parentsByPowerShell(
+  List<VpsRival> bare,
+  VpsRun run,
+) async {
+  final root = Platform.environment['SystemRoot'] ?? r'C:\Windows';
+  final ids = bare.map((r) => 'ProcessId=${r.pid}').join(' or ');
+  final script =
+      'Get-CimInstance Win32_Process -Filter "$ids" | ForEach-Object '
+      '{ "\$(\$_.ProcessId),\$(\$_.ParentProcessId)" }';
+  final utf16 = [
+    for (final unit in script.codeUnits) ...[unit & 0xff, unit >> 8],
+  ];
+  final ps = await run(
+    '$root\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-EncodedCommand', base64Encode(utf16)],
+  ).timeout(const Duration(seconds: 8));
+  return parseParents('${ps.stdout}');
 }
 
 typedef VpsTakeoverAnswer = ({bool close, bool remember});
@@ -398,10 +405,25 @@ String vpsSystemTool(String tool, {bool windows = true}) {
   return '$root\\System32\\$tool.exe';
 }
 
+/// Parent ids from the last in-process scan; empty after a tasklist one.
+var _parents = const <int, int>{};
+
 /// Other proxy apps running now. Empty off Windows or when tasklist fails.
 Future<List<VpsRival>> scanRivals({VpsRun run = _run}) async {
   // Injected test runners are safe to exercise on non-Windows CI.
   if (!Platform.isWindows && identical(run, _run)) return const [];
+  if (identical(run, _run)) {
+    final all = vpsListProcesses();
+    if (all != null) {
+      _parents = {for (final p in all) p.pid: p.parent};
+      return [
+        for (final p in all)
+          if (vpsRivalImages[p.image] case final name?)
+            VpsRival(p.image, p.pid, name),
+      ];
+    }
+  }
+  _parents = const {};
   try {
     final r = await run('tasklist', ['/FO', 'CSV', '/NH']);
     if (r.exitCode != 0) return const [];
@@ -447,8 +469,19 @@ Future<List<String>> quitRivals(
   return rivalNames(await scanRivals(run: run));
 }
 
+const _internetSettings =
+    r'Software\Microsoft\Windows\CurrentVersion\Internet Settings';
+
 Future<VpsSystemProxy?> readSystemProxy({VpsRun run = _run}) async {
   if (!Platform.isWindows) return null;
+  if (identical(run, _run)) {
+    final text = vpsRegQuery(_internetSettings, const [
+      'ProxyEnable',
+      'ProxyServer',
+      'AutoConfigURL',
+    ]);
+    if (text != null) return parseInternetSettings(text);
+  }
   try {
     final r = await run('reg', [
       'query',
@@ -502,6 +535,12 @@ VpsSystemProxy? parseConnectionSettings(String regOutput) {
 
 Future<VpsSystemProxy?> readConnectionProxy({VpsRun run = _run}) async {
   if (!Platform.isWindows) return null;
+  if (identical(run, _run)) {
+    final text = vpsRegQuery('$_internetSettings\\Connections', const [
+      'DefaultConnectionSettings',
+    ]);
+    if (text != null) return parseConnectionSettings(text);
+  }
   try {
     final r = await run('reg', [
       'query',
@@ -562,23 +601,29 @@ Future<int> pickPort(
   return preferred;
 }
 
+final _vpnRoute4Row = RegExp(
+  r'^\s*\S+\s+\S+\s+\d+\s+(0\.0\.0\.0/[01]|128\.0\.0\.0/1)\s+(\d+)\s+(.+?)\s*$',
+);
+final _ipv4Addr = RegExp(r'^\d+\.\d+\.\d+\.\d+$');
+final _vpnRoute6Row = RegExp(
+  r'^\s*\S+\s+\S+\s+\d+\s+(::/[01]|8000::/1)\s+(\d+)\s+(.+?)\s*$',
+  caseSensitive: false,
+);
+final _ifaceNameRow = RegExp(r'^\s*(\d+)\s+\d+\s+\d+\s+\S+\s+(.+?)\s*$');
+
 /// Interface indexes another VPN uses to take all IPv4 traffic, from
 /// `netsh interface ipv4 show route`: the split default routes (0.0.0.0/1,
 /// 128.0.0.0/1) such tunnels add, or a default route with no gateway (an
 /// on-link tunnel). A normal network card's default route has a gateway.
 @visibleForTesting
 Set<int> parseVpnRouteIndexes(String routes) {
-  final row = RegExp(
-    r'^\s*\S+\s+\S+\s+\d+\s+(0\.0\.0\.0/[01]|128\.0\.0\.0/1)\s+(\d+)\s+(.+?)\s*$',
-  );
-  final gateway = RegExp(r'^\d+\.\d+\.\d+\.\d+$');
   final found = <int>{};
-  for (final line in routes.split(RegExp(r'\r?\n'))) {
-    final m = row.firstMatch(line);
+  for (final line in routes.split(_lineBreak)) {
+    final m = _vpnRoute4Row.firstMatch(line);
     if (m == null) continue;
     final via = m[3]!;
     final onLink = via == '0.0.0.0';
-    if (m[1] == '0.0.0.0/0' && gateway.hasMatch(via) && !onLink) continue;
+    if (m[1] == '0.0.0.0/0' && _ipv4Addr.hasMatch(via) && !onLink) continue;
     found.add(int.parse(m[2]!));
   }
   return found;
@@ -589,13 +634,9 @@ Set<int> parseVpnRouteIndexes(String routes) {
 /// last column names the interface instead of a gateway address).
 @visibleForTesting
 Set<int> parseVpnRoute6Indexes(String routes) {
-  final row = RegExp(
-    r'^\s*\S+\s+\S+\s+\d+\s+(::/[01]|8000::/1)\s+(\d+)\s+(.+?)\s*$',
-    caseSensitive: false,
-  );
   final found = <int>{};
-  for (final line in routes.split(RegExp(r'\r?\n'))) {
-    final m = row.firstMatch(line);
+  for (final line in routes.split(_lineBreak)) {
+    final m = _vpnRoute6Row.firstMatch(line);
     if (m == null) continue;
     final via = m[3]!;
     final gateway = InternetAddress.tryParse(via.split('%').first) != null;
@@ -607,13 +648,10 @@ Set<int> parseVpnRoute6Indexes(String routes) {
 
 /// Index → name, from `netsh interface ipv4 show interfaces`.
 @visibleForTesting
-Map<int, String> parseInterfaceNames(String interfaces) {
-  final row = RegExp(r'^\s*(\d+)\s+\d+\s+\d+\s+\S+\s+(.+?)\s*$');
-  return {
-    for (final line in interfaces.split(RegExp(r'\r?\n')))
-      if (row.firstMatch(line) case final m?) int.parse(m[1]!): m[2]!,
-  };
-}
+Map<int, String> parseInterfaceNames(String interfaces) => {
+  for (final line in interfaces.split(_lineBreak))
+    if (_ifaceNameRow.firstMatch(line) case final m?) int.parse(m[1]!): m[2]!,
+};
 
 /// Other VPN adapters holding the whole internet now (another app's TUN,
 /// WireGuard, OpenVPN, ...), by name; never [ownDevice]. Our own TUN next to

@@ -15,7 +15,7 @@
 
 - 一次只改一页或一类细节，在单独的分支上做。
 - 截图由 `screenshots.yaml` 生成，要有中英文、深浅色、宽窗口、默认窗口、最窄窗口，以及 125% 和 150% 缩放的改前和改后截图。
-- 主会话审过截图才合并。合并的顺序和状态见 `STATUS.md`。
+- 主会话审过截图才合并。状态看各自的 PR。
 
 ## 哪些功能依赖 vps2vpn 服务端（2026-11-24 自查）
 
@@ -33,13 +33,13 @@
 | 客户端更新（`auto_update.dart`，设置页"版本与更新"卡） | 客户端自己的 | 先查 GitHub Releases，面板 `client` 字段作镜像，取验签通过的最高版本 | 只查 GitHub | 只查 GitHub | 已修 409b27a5：卡片一直显示当前版本、上次检查时间、结果和"检查更新"；失败写明原因，30 分钟后重试；b806b5d1：失败后一连上就 20 秒内重查 |
 | 更新签名校验（`update_signing.dart`） | 客户端自己的 | 公钥内置 | 同左 | 同左 | 不依赖服务端 |
 | 设置页账户卡（`account.dart` `VpsAccountCard`） | 仅 vps2vpn | 用量、到期、降速、会员中心按钮 | 不显示；额度和到期在订阅卡上（来自订阅头） | 不显示 | 07df53db：形似我们链接的别家订阅不再显示"服务不可用"或"链接已更换" |
-| 首页账户状态（`home.dart` 359、`shell.dart` 245：停用、超额、链接已更换） | 仅 vps2vpn | 红色状态和处理办法 | 不出现 | 不出现 | 07df53db：之前别家 `/s/<token>` 链接会被判成"订阅链接已更换"，首页变红 |
-| 首页剩余流量、到期磁贴（`home.dart` 980 起） | 服务端增强 | 面板实时数据 | 订阅头 `Subscription-Userinfo` | 不显示这两块 | 本来就对，作为参照写法 |
+| 首页账户状态（`home.dart`、`shell.dart`：停用、超额、链接已更换） | 仅 vps2vpn | 红色状态和处理办法 | 不出现 | 不出现 | 07df53db：之前别家 `/s/<token>` 链接会被判成"订阅链接已更换"，首页变红 |
+| 首页剩余流量、到期磁贴（`home.dart`） | 服务端增强 | 面板实时数据 | 订阅头 `Subscription-Userinfo` | 不显示这两块 | 本来就对，作为参照写法 |
 | 首页订阅公告（`subscription_notice.dart`） | 客户端自己的 | 订阅头 `Announce` | 同左 | 不显示 | 通用；和面板实时数据的矛盾见 `HISTORY.md` 业务逻辑审查第 4 条 |
 | 检测页"服务器视角"（`account.dart` `VpsServerAiCard`） | 仅 vps2vpn | 显示服务器自己看到的 AI 网站结果 | 隐藏 | 隐藏 | 没数据整块不画 |
 | Claude 检测（`claude_check.dart`） | 客户端自己的 | 按 Core 规则问 claude.ai、api.anthropic.com 的出口 | 同左 | 未连接时提示先连接 | 不看分组名；之前拿通用出口判断的问题已修 |
 | AI 网站、网站测试、出口体检、网络诊断（`check.dart`、`site_test.dart`、`exit_check.dart`、`diagnose.dart`） | 客户端自己的 | 通用 | 通用 | 通用 | 不依赖服务端 |
-| "智能线路""AI 专线"友好名（`home.dart` 85、`servers.dart`、`tray_menu.dart`） | 仅 vps2vpn（无害） | 显示成"智能线路""AI 专线"，不猜国旗 | 分组名原样显示 | 同左 | 只在分组名完全相同时生效 |
+| "智能线路""AI 专线"友好名（`home.dart`、`servers.dart`、`tray_menu.dart`） | 仅 vps2vpn（无害） | 显示成"智能线路""AI 专线"，不猜国旗 | 分组名原样显示 | 同左 | 只在分组名完全相同时生效 |
 | 主分组（`home.dart` `mainGroup`） | 客户端自己的 | 第一个可见的 Selector | 同左 | 同左 | 不看名字 |
 | 线路监控扫描（`panel.dart` `vpsCollectWatchedLines`） | 客户端自己的 | 有智能线路时扫它列出的每个组（C11-01） | 扫主分组 | — | 已修 C11-01 |
 | 线路故障上报（`/api/report`，`vpsLineWatchProvider`） | 仅 vps2vpn | 上报 | 不扫、不报 | 不报 | 07df53db：形似我们链接的别家订阅也不再向它的主机发 `/api/report` |

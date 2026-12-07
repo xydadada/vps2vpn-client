@@ -71,10 +71,18 @@ func fallbackFixed(group holdGroup) string {
 func (h *serverHolds) apply(groups []heldGroup) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if len(groups) == 0 && len(h.now) == 0 {
+		return false
+	}
 	moved := false
-	present := make(map[string]bool, len(groups))
+	var present map[string]bool
+	if len(h.now) > 0 {
+		present = make(map[string]bool, len(groups))
+	}
 	for _, g := range groups {
-		present[g.name] = true
+		if present != nil {
+			present[g.name] = true
+		}
 		now := g.group.Now()
 		fixed := fallbackFixed(g.group)
 		held := h.held[g.name]
@@ -101,9 +109,11 @@ func (h *serverHolds) apply(groups []heldGroup) bool {
 			h.held[g.name] = held
 		}
 	}
-	for name := range h.now {
-		if !present[name] {
-			delete(h.now, name)
+	if present != nil {
+		for name := range h.now {
+			if !present[name] {
+				delete(h.now, name)
+			}
 		}
 	}
 	return moved
@@ -119,13 +129,17 @@ func (h *serverHolds) clear() {
 func currentHeldGroups() []heldGroup {
 	var groups []heldGroup
 	for name, proxy := range tunnel.AllProxies() {
+		if name != vpsSmartGroup && !vpsTierGroup(name) {
+			continue
+		}
 		group, ok := adapterAs[*outboundgroup.Fallback](proxy)
 		if !ok {
 			continue
 		}
-		var members []string
-		for _, member := range group.Proxies() {
-			members = append(members, member.Name())
+		raw := group.Proxies()
+		members := make([]string, len(raw))
+		for i, member := range raw {
+			members[i] = member.Name()
 		}
 		if !vpsHoldsServers(name, members) {
 			continue

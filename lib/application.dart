@@ -13,6 +13,8 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/ui.dart';
 import 'package:fl_clash/vps2vpn/auto_update.dart';
+import 'package:fl_clash/vps2vpn/clipboard_import.dart'
+    show vpsLinkReplaces, vpsProfileWithLink, vpsReplaceProfileLink;
 import 'package:fl_clash/vps2vpn/kit.dart' show VpsAccentScope;
 import 'package:fl_clash/vps2vpn/notice.dart' show vpsPinError;
 import 'package:fl_clash/vps2vpn/panel.dart'
@@ -121,13 +123,67 @@ class ApplicationState extends ConsumerState<Application> {
       unawaited(window?.show());
       // A member centre address imports as its subscription.
       final url = vpsSubscriptionLink(raw);
-      // The link's path is the subscription's secret: name only its host,
-      // so the question is short and safe on a shared screen.
-      final source = vpsLinkSource(url);
       // This context sits above the app's Localizations, so ask the
       // app's current language directly.
       final zh = currentAppLocalizations.localeName.startsWith('zh');
       String tr(String zhText, String en) => zh ? zhText : en;
+      // The member centre opens the app each time it is visited from a new
+      // browser: a subscription already here is shown, not imported twice.
+      final have = vpsProfileWithLink(ref.read(profilesProvider), url);
+      if (have != null) {
+        if (ref.read(currentProfileIdProvider) == have.id) {
+          dialogs.showBanner(
+            tr(
+              '这个订阅已经在 vps2vpn 里了，无需再导入。',
+              'This subscription is already in vps2vpn.',
+            ),
+          );
+          return;
+        }
+        final use = await dialogs.showMessage(
+          title: tr('切换订阅', 'Switch subscription'),
+          confirmText: tr('切换', 'Switch'),
+          message: TextSpan(
+            text: tr(
+              '这个订阅已经导入过了。要切换到它吗？',
+              'This subscription is already imported. Switch to it?',
+            ),
+          ),
+        );
+        if (use == true && mounted) {
+          ref.read(currentProfileIdProvider.notifier).value = have.id;
+        }
+        return;
+      }
+      if (!mounted) return;
+      // A new link for the subscription whose link was changed on the
+      // panel replaces that one, as from the clipboard.
+      final stale = vpsLinkReplaces(ref, url);
+      if (stale != null) {
+        final replace = await dialogs.showMessage(
+          title: tr('更换订阅链接', 'Replace subscription link'),
+          confirmText: tr('替换', 'Replace'),
+          message: TextSpan(
+            text: tr(
+              '这是新的订阅链接，可替换已失效的那条。要替换吗？',
+              'This new link can replace the one that stopped working. Replace it?',
+            ),
+          ),
+        );
+        if (replace != true || !mounted) return;
+        final failure = await vpsReplaceProfileLink(
+          ProviderScope.containerOf(context, listen: false),
+          stale,
+          url,
+        );
+        if (failure != null) {
+          dialogs.showBanner(failure, level: BannerLevel.error);
+        }
+        return;
+      }
+      // The link's path is the subscription's secret: name only its host,
+      // so the question is short and safe on a shared screen.
+      final source = vpsLinkSource(url);
       final res = await dialogs.showMessage(
         title: tr('导入订阅', 'Import subscription'),
         confirmText: tr('导入', 'Import'),

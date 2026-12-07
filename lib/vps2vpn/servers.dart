@@ -68,12 +68,14 @@ const _protocolWords = {
   'socks5': {'SOCKS5', 'SOCKS'},
 };
 
+final _nonAlnum = RegExp('[^A-Z0-9]+');
+
 /// Whether a node's name already says its protocol ("SG · Hysteria2",
 /// "JP Reality").
 bool vpsNameSaysProtocol(String name, String type) {
   final words = _protocolWords[type.toLowerCase()];
   return words != null &&
-      name.toUpperCase().split(RegExp('[^A-Z0-9]+')).any(words.contains);
+      name.toUpperCase().split(_nonAlnum).any(words.contains);
 }
 
 class VpsServersPage extends ConsumerStatefulWidget {
@@ -933,7 +935,19 @@ class _ProxyCard extends ConsumerWidget {
         : vpsNodeTitle(context, proxy.name);
     final rate = shown.rate;
     final using = selected && !pinned;
-    final protocol = vpsNameSaysProtocol(proxy.name, proxy.type)
+    final lines = _isGroupType(proxy.type)
+        ? ref.watch(
+            currentGroupsStateProvider.select((s) {
+              final all = s.value.getGroup(proxy.name)?.all;
+              return all == null || all.any((x) => _isGroupType(x.type))
+                  ? null
+                  : all.length;
+            }),
+          )
+        : null;
+    final protocol = lines != null
+        ? tr(context, '$lines 个节点自动切换', 'Switches among $lines nodes')
+        : vpsNameSaysProtocol(proxy.name, proxy.type)
         ? null
         : protocolLabel(context, proxy.type);
     final (delayText, delayColor) = switch (delay) {

@@ -209,10 +209,13 @@ class VpsClientRelease {
     return u != null && u.isScheme('https') ? u : null;
   }
 
+  static final _leadingV = RegExp(r'^[vV]+');
+  static final _installerOs = RegExp(r'-(windows|android|macos|linux)(?:-|\.)');
+
   static VpsClientRelease? fromJson(Object? json) {
     if (json is! Map) return null;
     final version = '${json['version'] ?? ''}'.trim().replaceFirst(
-      RegExp(r'^[vV]+'),
+      _leadingV,
       '',
     );
     final raw = json['files'];
@@ -234,10 +237,7 @@ class VpsClientRelease {
               for (final e in rawVersions.entries)
                 if (e.key is String)
                   (e.key as String).toLowerCase(): e.value is String
-                      ? (e.value as String).trim().replaceFirst(
-                          RegExp(r'^[vV]+'),
-                          '',
-                        )
+                      ? (e.value as String).trim().replaceFirst(_leadingV, '')
                       : '',
             }
           : const {},
@@ -251,9 +251,7 @@ class VpsClientRelease {
     final candidate = files[platform] ?? url;
     final name = _lastSegment(candidate).toLowerCase();
     // Check the filename, not just the map key or a later OS-like substring.
-    final actualOs = RegExp(
-      r'-(windows|android|macos|linux)(?:-|\.)',
-    ).firstMatch(name)?.group(1);
+    final actualOs = _installerOs.firstMatch(name)?.group(1);
     final actualVersion = vpsUpdateFileVersion(name);
     return actualOs == platform &&
             actualVersion != null &&
@@ -484,8 +482,7 @@ class VpsMember {
       feedbackReplies: switch (json['feedback_replies']) {
         final List list => [
           for (final reply in list)
-            if (reply is String && RegExp(r'^\d{1,19}:\d{1,19}$').hasMatch(reply))
-              reply,
+            if (reply is String && _feedbackReplyKey.hasMatch(reply)) reply,
         ],
         _ => null,
       },
@@ -498,8 +495,7 @@ class VpsMember {
         _ => false,
       },
       configVersion: switch (json['config_version']) {
-        final String v when RegExp(r'^[0-9a-fA-F]{1,64}$').hasMatch(v) =>
-          v.toLowerCase(),
+        final String v when _configVersionHex.hasMatch(v) => v.toLowerCase(),
         _ => null,
       },
       ai: VpsAiStatus.fromJson(json['ai']),
@@ -512,6 +508,9 @@ class VpsMember {
     );
   }
 }
+
+final _feedbackReplyKey = RegExp(r'^\d{1,19}:\d{1,19}$');
+final _configVersionHex = RegExp(r'^[0-9a-fA-F]{1,64}$');
 
 /// [member] when the panel answered; [linkChanged] when it said the token
 /// is unknown (rotated or removed), so the user has to import the new link.
@@ -1393,16 +1392,17 @@ final vpsMemberProvider = FutureProvider.autoDispose<VpsMemberResult?>((
 /// [vpsMemberProvider] for the subscription in use. While it reloads after a
 /// switch it still holds the old subscription's answer (its quota, its block,
 /// its config version); here that reads as not known yet.
-final vpsMemberNowProvider =
-    Provider.autoDispose<AsyncValue<VpsMemberResult?>>((ref) {
-      final state = ref.watch(vpsMemberProvider);
-      final owner = state.value?.owner;
-      if (owner == null) return state;
-      final current = ref.watch(
-        currentProfileProvider.select((p) => (p?.id, p?.url ?? '')),
-      );
-      return owner == current ? state : const AsyncLoading();
-    });
+final vpsMemberNowProvider = Provider.autoDispose<AsyncValue<VpsMemberResult?>>(
+  (ref) {
+    final state = ref.watch(vpsMemberProvider);
+    final owner = state.value?.owner;
+    if (owner == null) return state;
+    final current = ref.watch(
+      currentProfileProvider.select((p) => (p?.id, p?.url ?? '')),
+    );
+    return owner == current ? state : const AsyncLoading();
+  },
+);
 
 bool _always() => true;
 
@@ -1660,8 +1660,8 @@ VpsClientRelease? vpsReleaseFromGitHub(
     return null;
   }
   final tag = '${json['tag_name'] ?? ''}'.trim();
-  final version = tag.replaceFirst(RegExp(r'^[vV]+'), '');
-  if (!RegExp(r'^\d+(\.\d+){1,3}$').hasMatch(version)) return null;
+  final version = tag.replaceFirst(VpsClientRelease._leadingV, '');
+  if (!_dottedVersion.hasMatch(version)) return null;
   final listed = <String, Uri>{};
   final assets = json['assets'];
   if (assets is List) {
@@ -1701,26 +1701,32 @@ const _testReleaseBody = 'Pre-release for the automated installer check';
 const _releaseDownloads =
     'https://github.com/$vpsReleaseRepository/releases/download/';
 
+final _dottedVersion = RegExp(r'^\d+(\.\d+){1,3}$');
+final _blankParagraph = RegExp(r'\r?\n\s*\r?\n');
+final _cjkChar = RegExp(r'[\u4e00-\u9fff]');
+final _lineBreak = RegExp(r'\r?\n');
+final _markdownBullet = RegExp(r'^\s*([-*+]|\d+\.)\s+');
+final _markdownEmphasis = RegExp(r'\*\*|__|`');
+
 String? vpsReleaseSummary(String? notes, {required bool zh}) {
   if (notes == null) return null;
   final paragraphs = [
-    for (final p in notes.split(RegExp(r'\r?\n\s*\r?\n')))
+    for (final p in notes.split(_blankParagraph))
       if (_plain(p) case final text when text.isNotEmpty) text,
   ];
   if (paragraphs.isEmpty) return null;
-  final cjk = RegExp(r'[\u4e00-\u9fff]');
   return paragraphs.firstWhere(
-    (p) => cjk.hasMatch(p) == zh,
+    (p) => _cjkChar.hasMatch(p) == zh,
     orElse: () => paragraphs.first,
   );
 }
 
 String _plain(String markdown) => [
-  for (final line in markdown.split(RegExp(r'\r?\n')))
+  for (final line in markdown.split(_lineBreak))
     if (!line.trimLeft().startsWith('#'))
-      if (line.replaceFirst(RegExp(r'^\s*([-*+]|\d+\.)\s+'), '').trim()
-          case final text when text.isNotEmpty)
-        text.replaceAll(RegExp(r'\*\*|__|`'), ''),
+      if (line.replaceFirst(_markdownBullet, '').trim() case final text
+          when text.isNotEmpty)
+        text.replaceAll(_markdownEmphasis, ''),
 ].join(' ');
 
 /// Download a release only over verified or explicitly pinned HTTPS, and keep

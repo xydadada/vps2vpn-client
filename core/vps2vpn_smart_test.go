@@ -2,6 +2,7 @@ package core
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -819,6 +820,104 @@ func TestVpsAIProbeStatusTellsRefusalApart(t *testing.T) {
 	for code, want := range map[uint16]bool{200: true, 401: true, 404: true, 429: true, 503: true, 403: false} {
 		if got := status.Check(code); got != want {
 			t.Errorf("status %d passes = %v, want %v", code, got, want)
+		}
+	}
+}
+
+// The old panel's "移动优化" entry is a relay port on SG2's address that exits by SG.
+func TestVps2vpnSmartKeepsARelayEntryApartFromItsHost(t *testing.T) {
+	vpsOn(t)
+	raw := config.DefaultRawConfig()
+	sg, sg2, relay := "🇸🇬 新加坡 · 2.0x", "🇸🇬 新加坡2 · 5.0x", "🇸🇬 新加坡(移动优化) · 2.0x"
+	raw.Proxy = []map[string]any{
+		vpsReality(sg+" · Reality", "192.0.2.1"), vpsHy2(sg+" · Hysteria2", "192.0.2.1"),
+		vpsReality(sg+" · Reality-IPv6", "2001:db8::1"), vpsHy2(sg+" · HY2-IPv6", "2001:db8::1"),
+		vpsReality(sg2+" · Reality", "192.0.2.2"), vpsHy2(sg2+" · Hysteria2", "192.0.2.2"),
+		vpsReality(relay+" · Reality", "192.0.2.2"), vpsHy2(relay+" · Hysteria2", "192.0.2.2"),
+	}
+	var labels []any
+	for _, label := range []string{sg, sg2, relay} {
+		labels = append(labels, label)
+	}
+	raw.ProxyGroup = []map[string]any{{"name": "节点选择", "type": "select", "proxies": labels}}
+	for _, label := range []string{sg, sg2, relay} {
+		var members []any
+		for _, p := range raw.Proxy {
+			if strings.HasPrefix(vpsName(p), label+" · ") {
+				members = append(members, vpsName(p))
+			}
+		}
+		raw.ProxyGroup = append(raw.ProxyGroup, map[string]any{"name": label, "type": "fallback", "proxies": members,
+			"url": vpsProbeURL, "hidden": true})
+	}
+	raw.Rule = []string{"MATCH,节点选择"}
+	vps2vpnEnhance(raw, -1)
+
+	for _, g := range raw.ProxyGroup {
+		name := vpsName(g)
+		if !strings.HasPrefix(name, "⚡ 🇸🇬") {
+			continue
+		}
+		var members []string
+		switch m := g["proxies"].(type) {
+		case []string:
+			members = m
+		}
+		stems := map[string]bool{}
+		for _, m := range members {
+			stems[vpsLineStem(m)] = true
+		}
+		if len(stems) != 1 {
+			t.Fatalf("%s joins lines of different servers: %v", name, members)
+		}
+	}
+	if g := vpsGroup(raw, "⚡ "+sg); g == nil || len(g["proxies"].([]string)) != 4 {
+		t.Fatalf("SG = %v, want its IPv4 and IPv6 lines together", g)
+	}
+	if _, err := vpsParse(t, raw); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+}
+
+func TestVpsRoutesAIZeroAllocsOnLowercaseRules(t *testing.T) {
+	rules := []string{
+		"DOMAIN-SUFFIX,example.com,DIRECT",
+		"DOMAIN,cdn.example.org,PROXY",
+		"DOMAIN-SUFFIX,sub.site123.example,DIRECT",
+		"IP-CIDR,192.0.2.0/24,DIRECT,no-resolve",
+		"GEOSITE,cn,DIRECT",
+		"RULE-SET,private,DIRECT",
+		"MATCH,PROXY",
+	}
+	if vpsRoutesAI(rules) {
+		t.Fatal("non-AI rules unexpectedly matched AI")
+	}
+	allocs := testing.AllocsPerRun(50, func() {
+		if vpsRoutesAI(rules) {
+			t.Fatal("unexpected AI match")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("vpsRoutesAI allocated %.1f times/op on lowercase rules, want 0", allocs)
+	}
+	if !vpsRoutesAI([]string{"DOMAIN-SUFFIX,OPENAI.COM,PROXY"}) {
+		t.Fatal("uppercase AI rule must still match")
+	}
+	if !vpsRoutesAI([]string{"DOMAIN,api.claude.ai.,PROXY"}) {
+		t.Fatal("trailing-dot AI subdomain must still match")
+	}
+}
+
+func BenchmarkVpsRoutesAI8000Rules(b *testing.B) {
+	rules := make([]string, 8000)
+	for i := range rules {
+		rules[i] = "DOMAIN-SUFFIX,site" + strconv.Itoa(i) + ".example.com,DIRECT"
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if vpsRoutesAI(rules) {
+			b.Fatal("unexpected match")
 		}
 	}
 }

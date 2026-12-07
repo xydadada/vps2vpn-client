@@ -92,40 +92,80 @@ class Logs extends _$Logs with AutoDisposeNotifierMixin {
 
 @Riverpod(keepAlive: true)
 class Requests extends _$Requests with AutoDisposeNotifierMixin {
+  final Map<String, int> _seqById = {};
+  FixedList<TrackerInfo>? _indexedState;
+
   @override
   FixedList<TrackerInfo> build() {
+    _seqById.clear();
+    _indexedState = null;
     return FixedList(maxRequestsLength);
+  }
+
+  void _rebuildIndex(FixedList<TrackerInfo> current) {
+    _seqById.clear();
+    final base = current.dropped;
+    for (var i = 0; i < current.length; i++) {
+      _seqById[current[i].id] = base + i;
+    }
+    _indexedState = current;
   }
 
   void addRequest(TrackerInfo value) {
     if (!ref.mounted) {
       return;
     }
-    this.value = state.append(value);
+    final prev = state;
+    final evictedId = prev.length == prev.maxLength ? prev[0].id : null;
+    final evictedSeq = prev.dropped;
+    final nextSeq = prev.dropped + prev.length;
+    final next = prev.append(value);
+    if (!identical(_indexedState, prev)) {
+      _rebuildIndex(next);
+    } else {
+      if (evictedId != null && _seqById[evictedId] == evictedSeq) {
+        _seqById.remove(evictedId);
+      }
+      _seqById[value.id] = nextSeq;
+      _indexedState = next;
+    }
+    this.value = next;
   }
 
   void updateTraffic(Map<String, RequestTraffic> traffic) {
-    if (!ref.mounted) {
+    if (!ref.mounted || traffic.isEmpty || state.length == 0) {
       return;
     }
-    final pending = Map.of(traffic);
+    if (!identical(_indexedState, state)) {
+      _rebuildIndex(state);
+    }
+    final base = state.dropped;
+    final length = state.length;
     final updated = <int, TrackerInfo>{};
-    for (
-      var index = state.length - 1;
-      index >= 0 && pending.isNotEmpty;
-      index--
-    ) {
-      final request = state[index];
-      final item = pending.remove(request.id);
-      if (item != null) {
-        updated[index] = request.copyWith(
-          upload: item.upload,
-          download: item.download,
-        );
+    for (final entry in traffic.entries) {
+      final seq = _seqById[entry.key];
+      if (seq == null) {
+        continue;
       }
+      final index = seq - base;
+      if (index < 0 || index >= length) {
+        _seqById.remove(entry.key);
+        continue;
+      }
+      final request = state[index];
+      if (request.id != entry.key) {
+        continue;
+      }
+      final item = entry.value;
+      updated[index] = request.copyWith(
+        upload: item.upload,
+        download: item.download,
+      );
     }
     if (updated.isNotEmpty) {
-      value = state.replace(updated);
+      final next = state.replace(updated);
+      _indexedState = next;
+      value = next;
     }
   }
 }

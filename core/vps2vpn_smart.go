@@ -311,18 +311,37 @@ func vpsNameTaken(raw *config.RawConfig, name string) bool {
 	return false
 }
 
-func vpsDomainMatchesAI(payload string, isSuffix bool) bool {
-	payload = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(payload)), ".")
+func asciiLower(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			return strings.ToLower(s)
+		}
+	}
+	return s
+}
+
+func hasDomainSuffix(host, suffix string) bool {
+	return len(host) > len(suffix) &&
+		host[len(host)-len(suffix)-1] == '.' &&
+		strings.HasSuffix(host, suffix)
+}
+
+func vpsDomainMatchesAINorm(payload string, isSuffix bool) bool {
+	payload = strings.TrimSuffix(payload, ".")
 	if payload == "" {
 		return false
 	}
 	for _, domain := range vpsAIDomains {
-		if payload == domain || strings.HasSuffix(payload, "."+domain) ||
-			isSuffix && strings.HasSuffix(domain, "."+payload) {
+		if payload == domain || hasDomainSuffix(payload, domain) ||
+			isSuffix && hasDomainSuffix(domain, payload) {
 			return true
 		}
 	}
 	return false
+}
+
+func vpsDomainMatchesAI(payload string, isSuffix bool) bool {
+	return vpsDomainMatchesAINorm(asciiLower(strings.TrimSpace(payload)), isSuffix)
 }
 
 func vpsWildcardMatches(pattern, text string) bool {
@@ -379,23 +398,20 @@ func vpsWildcardMatches(pattern, text string) bool {
 }
 
 func vpsWildcardMatchesAI(pattern string) bool {
-	pattern = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(pattern)), ".")
+	pattern = strings.TrimSuffix(asciiLower(strings.TrimSpace(pattern)), ".")
 	if pattern == "" {
 		return false
 	}
 	if !strings.ContainsAny(pattern, "*+?") {
-		return vpsDomainMatchesAI(pattern, false)
+		return vpsDomainMatchesAINorm(pattern, false)
 	}
 	if strings.HasPrefix(pattern, "*.") && !strings.ContainsAny(pattern[2:], "*+?") {
-		if vpsDomainMatchesAI(pattern[2:], false) {
+		if vpsDomainMatchesAINorm(pattern[2:], false) {
 			return true
 		}
 	}
 	for _, domain := range vpsAIDomains {
-		// A literal AI-domain tail can have arbitrarily many leading labels.
-		// Checking just the root and "a."+domain misses rules such as
-		// *.*.claude.ai or api.*.openai.com that match deeper subdomains.
-		if strings.HasSuffix(pattern, "."+domain) ||
+		if hasDomainSuffix(pattern, domain) ||
 			vpsWildcardMatches(pattern, domain) || vpsWildcardMatches(pattern, "a."+domain) {
 			return true
 		}
@@ -419,7 +435,7 @@ func vpsRuleProvider(providers map[string]map[string]any, name string) (map[stri
 }
 
 func vpsInlineProviderRoutesAI(provider map[string]any) bool {
-	behavior := strings.ToLower(strings.TrimSpace(fmt.Sprint(provider["behavior"])))
+	behavior := asciiLower(strings.TrimSpace(fmt.Sprint(provider["behavior"])))
 	if behavior == "ipcidr" {
 		return false
 	}
@@ -439,13 +455,13 @@ func vpsInlineProviderRoutesAI(provider map[string]any) bool {
 	}
 	if behavior == "domain" {
 		for _, entry := range entries {
-			entry = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(entry)), ".")
+			entry = strings.TrimSuffix(asciiLower(strings.TrimSpace(entry)), ".")
 			if entry == "" {
 				continue
 			}
 			if strings.HasPrefix(entry, "+.") || strings.HasPrefix(entry, ".") {
 				suffix := strings.TrimPrefix(strings.TrimPrefix(entry, "+."), ".")
-				if vpsDomainMatchesAI(suffix, true) {
+				if vpsDomainMatchesAINorm(suffix, true) {
 					return true
 				}
 				continue
@@ -456,7 +472,7 @@ func vpsInlineProviderRoutesAI(provider map[string]any) bool {
 				}
 				continue
 			}
-			if vpsDomainMatchesAI(entry, false) {
+			if vpsDomainMatchesAINorm(entry, false) {
 				return true
 			}
 		}
@@ -469,17 +485,34 @@ func vpsRoutesAI(rules []string) bool {
 	return vpsRoutesAIWithProviders(rules, nil)
 }
 
+func splitRulePrefix(rule string) (kind, payload string, ok bool) {
+	c1 := strings.IndexByte(rule, ',')
+	if c1 < 0 {
+		return "", "", false
+	}
+	rest := rule[c1+1:]
+	if c2 := strings.IndexByte(rest, ','); c2 >= 0 {
+		rest = rest[:c2]
+	}
+	return strings.TrimSpace(rule[:c1]), strings.TrimSpace(rest), true
+}
+
 func vpsRoutesAIWithProviders(rules []string, ruleProviders map[string]map[string]any) bool {
 	for _, rule := range rules {
-		fields := strings.SplitN(rule, ",", 3)
-		if len(fields) < 2 {
+		kind, rawPayload, ok := splitRulePrefix(rule)
+		if !ok {
 			continue
 		}
-		kind := strings.ToUpper(strings.TrimSpace(fields[0]))
-		rawPayload := strings.TrimSpace(fields[1])
-		payload := strings.ToLower(rawPayload)
-		switch kind {
-		case "RULE-SET":
+		switch {
+		case strings.EqualFold(kind, "DOMAIN-SUFFIX"):
+			if vpsDomainMatchesAINorm(asciiLower(rawPayload), true) {
+				return true
+			}
+		case strings.EqualFold(kind, "DOMAIN"):
+			if vpsDomainMatchesAINorm(asciiLower(rawPayload), false) {
+				return true
+			}
+		case strings.EqualFold(kind, "RULE-SET"):
 			if provider, ok := vpsRuleProvider(ruleProviders, rawPayload); ok &&
 				strings.EqualFold(strings.TrimSpace(fmt.Sprint(provider["type"])), "inline") {
 				if vpsInlineProviderRoutesAI(provider) {
@@ -487,24 +520,25 @@ func vpsRoutesAIWithProviders(rules []string, ruleProviders map[string]map[strin
 				}
 				continue
 			}
-			if !vpsNonAISets[payload] {
+			if !vpsNonAISets[asciiLower(rawPayload)] {
 				return true
 			}
-		case "GEOSITE":
-			if !vpsNonAISets[payload] {
+		case strings.EqualFold(kind, "GEOSITE"):
+			if !vpsNonAISets[asciiLower(rawPayload)] {
 				return true
 			}
-		case "SUB-RULE", "DOMAIN-REGEX", "AND", "OR", "NOT":
+		case strings.EqualFold(kind, "SUB-RULE"),
+			strings.EqualFold(kind, "DOMAIN-REGEX"),
+			strings.EqualFold(kind, "AND"),
+			strings.EqualFold(kind, "OR"),
+			strings.EqualFold(kind, "NOT"):
 			return true
-		case "DOMAIN", "DOMAIN-SUFFIX":
-			if vpsDomainMatchesAI(payload, kind == "DOMAIN-SUFFIX") {
+		case strings.EqualFold(kind, "DOMAIN-WILDCARD"):
+			if vpsWildcardMatchesAI(rawPayload) {
 				return true
 			}
-		case "DOMAIN-WILDCARD":
-			if vpsWildcardMatchesAI(payload) {
-				return true
-			}
-		case "DOMAIN-KEYWORD":
+		case strings.EqualFold(kind, "DOMAIN-KEYWORD"):
+			payload := asciiLower(rawPayload)
 			if len(payload) < 3 {
 				continue
 			}
@@ -556,10 +590,17 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 		if server == "" {
 			server = "\x00" + name
 		}
-		order, exists := servers[server]
+		// One entry address can forward to several exits (a relay port next
+		// to the machine's own lines): names that differ once the protocol
+		// is off are different servers.
+		key := server
+		if stem := vpsLineStem(name); stem != name {
+			key = server + "\x00" + stem
+		}
+		order, exists := servers[key]
 		if !exists {
 			order = len(servers)
-			servers[server] = order
+			servers[key] = order
 		}
 		lines = append(lines, line{name: name, addr: server, server: order, rank: rank})
 	}
