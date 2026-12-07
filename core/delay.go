@@ -91,7 +91,7 @@ func handleTestDelay(params *TestDelayParams) *Delay {
 		return result
 	}
 
-	timeout, configured := configuredTestTimeout(proxy.Name(), url)
+	timeout, configured, expectedStatus := configuredTestOptions(proxy.Name(), url)
 	if !configured {
 		timeout = timeoutFromMillis(params.Timeout, defaultDelayTestTimeout)
 	}
@@ -102,7 +102,7 @@ func handleTestDelay(params *TestDelayParams) *Delay {
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	delay, err := proxy.URLTest(ctx, url, configuredExpectedStatus(proxy.Name(), url))
+	delay, err := proxy.URLTest(ctx, url, expectedStatus)
 	if err != nil {
 		delay = 0
 	}
@@ -137,50 +137,65 @@ type testTimeoutProvider interface {
 	TestTimeout(url string) (time.Duration, bool)
 }
 
-// The longest stands, so no scheduled check passes a node the manual test fails.
-func configuredTestTimeout(name, url string) (time.Duration, bool) {
-	var longest time.Duration
-	for _, pd := range tunnel.ProvidersSnapshot() {
-		timed, ok := pd.(testTimeoutProvider)
-		if !ok {
-			continue
-		}
-		timeout, ok := timed.TestTimeout(url)
-		if !ok || timeout <= longest {
-			continue
-		}
-		if slices.ContainsFunc(pd.Proxies(), func(p constant.Proxy) bool { return p.Name() == name }) {
-			longest = timeout
-		}
-	}
-	return longest, longest > 0
-}
-
 type expectedStatusProvider interface {
 	ExpectedStatus(url string) (utils.IntRanges[uint16], bool)
 }
 
 // URLTest records whether the proxy is alive for url, and fallback and url-test
-// groups pick by that record. A manual test of a url a health check also tests
-// must hold the answer to that check's expected-status, or a status the check
-// rejects marks the proxy alive until the next check. Checks that disagree
-// leave any status accepted: no single answer would be right for all of them.
-func configuredExpectedStatus(name, url string) utils.IntRanges[uint16] {
+// groups pick by that record. Resolve both the longest timeout and the agreed
+// expected-status in one ProvidersSnapshot pass so concurrent delay tests do
+// not snapshot providers and scan proxy slices twice per node.
+func configuredTestOptions(name, url string) (time.Duration, bool, utils.IntRanges[uint16]) {
+	var longest time.Duration
 	var found utils.IntRanges[uint16]
-	seen := false
+	seenStatus := false
+	statusDisagreed := false
 	for _, pd := range tunnel.ProvidersSnapshot() {
-		checked, ok := pd.(expectedStatusProvider)
-		if !ok {
+		var timeout time.Duration
+		hasTimeout := false
+		if timed, ok := pd.(testTimeoutProvider); ok {
+			if t, ok := timed.TestTimeout(url); ok && t > longest {
+				timeout, hasTimeout = t, true
+			}
+		}
+		var status utils.IntRanges[uint16]
+		hasStatus := false
+		if !statusDisagreed {
+			if checked, ok := pd.(expectedStatusProvider); ok {
+				if s, ok := checked.ExpectedStatus(url); ok {
+					status, hasStatus = s, true
+				}
+			}
+		}
+		if !hasTimeout && !hasStatus {
 			continue
 		}
-		status, ok := checked.ExpectedStatus(url)
-		if !ok || !slices.ContainsFunc(pd.Proxies(), func(p constant.Proxy) bool { return p.Name() == name }) {
+		if !slices.ContainsFunc(pd.Proxies(), func(p constant.Proxy) bool { return p.Name() == name }) {
 			continue
 		}
-		if seen && status.String() != found.String() {
-			return nil
+		if hasTimeout {
+			longest = timeout
 		}
-		found, seen = status, true
+		if hasStatus {
+			if seenStatus && !slices.Equal(status, found) {
+				found = nil
+				statusDisagreed = true
+			} else if !seenStatus {
+				found, seenStatus = status, true
+			}
+		}
 	}
-	return found
+	return longest, longest > 0, found
+}
+
+// The longest stands, so no scheduled check passes a node the manual test fails.
+func configuredTestTimeout(name, url string) (time.Duration, bool) {
+	timeout, ok, _ := configuredTestOptions(name, url)
+	return timeout, ok
+}
+
+// Checks that disagree leave any status accepted: no single answer would be right for all of them.
+func configuredExpectedStatus(name, url string) utils.IntRanges[uint16] {
+	_, _, status := configuredTestOptions(name, url)
+	return status
 }

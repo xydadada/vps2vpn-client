@@ -111,8 +111,14 @@ final vpsServerSwitchProvider =
       VpsServerSwitches.new,
     );
 
-String _serverLabel(BuildContext context, String name) =>
-    vpsNodeLabel(context, name.replaceFirst(RegExp(r'^⚡ '), ''));
+const _lightningPrefix = '⚡ ';
+
+String _serverLabel(BuildContext context, String name) => vpsNodeLabel(
+  context,
+  name.startsWith(_lightningPrefix)
+      ? name.substring(_lightningPrefix.length)
+      : name,
+);
 
 class VpsServerSwitchNotice extends ConsumerWidget {
   const VpsServerSwitchNotice({super.key});
