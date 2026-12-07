@@ -16,8 +16,8 @@
 
 1. 先读 [AGENTS.md](../AGENTS.md)：仓库的规矩、测试方法和约定都写在那里。
 2. 改动尽量小，一个 PR 只做一件事。用户能看到的文字按 [用词表](https://github.com/xydadada/vps2vpn/blob/main/docs/wording.md) 写。
-3. 提交前跑测试：`flutter test test/vps2vpn`。
-4. 提交信息用英文，格式照 Conventional Commits，比如 `fix(panel): keep the port when saving`。
+3. 提交前按 [AGENTS.md](../AGENTS.md) 最后一条跑检查：`flutter pub get`、`flutter analyze --no-fatal-infos` 和相关的 `flutter test`；推送后 `verify.yaml` 要全绿。
+4. 提交信息用英文，格式照 Conventional Commits，比如 `fix(smart): stay on the server the smart line moved to`。
 5. 开 PR 时按模板写清楚改了什么、怎么验证的。
 
 ---
