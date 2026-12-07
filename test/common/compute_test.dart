@@ -293,6 +293,57 @@ void main() {
       );
       expect(result.length, 2);
     });
+
+    test(
+      'ProxiesSortType.delay resolves nested group testUrl and tolerates cycles',
+      () {
+        const nestedGroups = [
+          Group(
+            name: 'root',
+            type: GroupType.Selector,
+            all: [
+              Proxy(name: 'slow-leaf', type: 'ss'),
+              Proxy(name: 'fast-nested', type: 'URLTest'),
+              Proxy(name: 'cycle-a', type: 'Selector'),
+            ],
+          ),
+          Group(
+            name: 'fast-nested',
+            type: GroupType.URLTest,
+            testUrl: ' https://nested.test ',
+            now: 'leaf-fast',
+            all: [Proxy(name: 'leaf-fast', type: 'ss')],
+          ),
+          Group(
+            name: 'cycle-a',
+            type: GroupType.Selector,
+            now: 'cycle-b',
+            all: [Proxy(name: 'cycle-b', type: 'Selector')],
+          ),
+          Group(
+            name: 'cycle-b',
+            type: GroupType.Selector,
+            now: 'cycle-a',
+            all: [Proxy(name: 'cycle-a', type: 'Selector')],
+          ),
+        ];
+        final result = computeSort(
+          groups: nestedGroups,
+          sortType: ProxiesSortType.delay,
+          delayMap: {
+            'http://test.com': {'slow-leaf': 180},
+            'https://nested.test': {'leaf-fast': 25},
+          },
+          selectedMap: const {},
+          defaultTestUrl: 'http://test.com',
+        );
+        expect(result.first.all.map((proxy) => proxy.name).toList(), [
+          'fast-nested',
+          'slow-leaf',
+          'cycle-a',
+        ]);
+      },
+    );
   });
 
   group('Group.getCurrentSelectedName', () {

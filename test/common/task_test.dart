@@ -131,6 +131,61 @@ void main() {
     expect(proxies['Selector']['all'], ['Beta']);
   });
 
+  test(
+    'buildGroups reuses parsed Proxy instances across groups and keeps fields',
+    () async {
+      final proxies = <String, dynamic>{
+        'GroupA': {
+          'name': 'GroupA',
+          'type': 'Selector',
+          'now': 'Shared',
+          'hidden': false,
+          'testUrl': 'https://example.test/a',
+          'icon': 'icon-a',
+          'all': ['Shared', 'Missing', 'OnlyA'],
+        },
+        'GroupB': {
+          'name': 'GroupB',
+          'type': 'URLTest',
+          'now': 'Shared',
+          'hidden': true,
+          'all': ['Shared'],
+        },
+        'Shared': {
+          'name': 'Shared',
+          'type': 'Hysteria2',
+          'provider-name': 'sub-1',
+        },
+        'OnlyA': {'name': 'OnlyA', 'type': 'Direct'},
+      };
+      final groups = await buildGroups(
+        ComputeGroupsState(
+          proxiesData: ProxiesData(
+            all: const ['GroupA', 'GroupB', 'Shared', 'OnlyA'],
+            proxies: proxies,
+          ),
+          sortType: ProxiesSortType.none,
+          delayMap: const {},
+          selectedMap: const {},
+          defaultTestUrl: '',
+        ),
+      );
+
+      expect(groups, hasLength(2));
+      expect(groups[0].type, GroupType.Selector);
+      expect(groups[0].now, 'Shared');
+      expect(groups[0].hidden, false);
+      expect(groups[0].testUrl, 'https://example.test/a');
+      expect(groups[0].icon, 'icon-a');
+      expect(groups[0].all.map((proxy) => proxy.name), ['Shared', 'OnlyA']);
+      expect(groups[1].type, GroupType.URLTest);
+      expect(groups[1].hidden, true);
+      expect(groups[1].icon, '');
+      expect(identical(groups[0].all.first, groups[1].all.first), isTrue);
+      expect(groups[0].all.first.providerName, 'sub-1');
+    },
+  );
+
   test('toGroupsTask returns empty data without proxies', () async {
     final groups = await toGroupsTask(
       const ComputeGroupsState(
