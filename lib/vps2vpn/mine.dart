@@ -45,7 +45,7 @@ class _LanCompatibilityRow extends ConsumerWidget {
       title: tr(context, '局域网兼容模式', 'LAN compatibility mode'),
       subtitle: tr(
         context,
-        '虚拟机或局域网里的打印机、NAS 连不上时打开',
+        '虚拟机或局域网里的打印机、NAS 无法连接时打开',
         'Turn on when VMs or printers and NAS on your network stop working',
       ),
       info: tr(
@@ -306,9 +306,10 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
                 title: tr(context, '智能线路', 'Smart line'),
                 subtitle: tr(
                   context,
-                  '自动使用最快的节点，出口 IP 保持稳定；AI 服务使用固定出口',
-                  'Uses the fastest node and keeps the exit IP steady; AI '
-                      'services use a fixed exit',
+                  '在一台服务器内自动用最快的节点，整台不通才换服务器，出口 IP 保持稳定；AI 服务使用固定出口',
+                  'Uses the fastest node of a server and changes server only '
+                      'when it stops answering, so the exit IP stays steady; '
+                      'AI services use a fixed exit',
                 ),
                 trailing: VpsSwitch(
                   value: smart,
@@ -334,10 +335,11 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
                   ),
                   subtitle: tr(
                     context,
-                    '默认只从 1 倍及以下的节点中选择，都无法连接时才使用高倍率节点；打开后优先使用最快的节点，可能消耗更多流量',
+                    '默认只从 1 倍及以下的节点中选择，都无法连接时才使用高倍率节点；打开后高倍率节点也按顺序使用，可能消耗更多流量',
                     'Off: picks only nodes billed at 1× or less, and '
-                        'higher-rate ones only when none answers. On: the '
-                        'fastest node wins, which may use more data',
+                        'higher-rate ones only when none answers. On: '
+                        'higher-rate nodes take their turn too, which may use '
+                        'more data',
                   ),
                   trailing: VpsSwitch(
                     value: ref.watch(
@@ -507,7 +509,7 @@ class _LegalLineState extends State<_LegalLine> {
                     child: Text(
                       tr(
                         context,
-                        '本软件包含按 GPL-3.0 许可的开源组件（FlClash、mihomo），以及按 OFL 许可的字体（Inter、Noto Sans SC）。'
+                        'vps2vpn 包含按 GPL-3.0 许可的开源组件（FlClash、mihomo），以及按 OFL 许可的字体（Inter、Noto Sans SC）。'
                             '全部许可文本位于安装目录 data/legal，可向发布方索取对应源代码。',
                         'Includes GPL-3.0 components (FlClash, mihomo) and OFL fonts '
                             '(Inter, Noto Sans SC). All licenses are in data/legal; '
@@ -878,8 +880,8 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
     if (d != null) {
       expire = tr(
         context,
-        '${d.year}-${_two(d.month)}-${_two(d.day)} 到期',
-        'Expires ${d.year}-${_two(d.month)}-${_two(d.day)}',
+        '${vpsDateText(context, d)}到期',
+        'Expires ${vpsDateText(context, d)}',
       );
     }
     final updated = profile.lastUpdateDate;
@@ -1065,15 +1067,13 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
           ],
           if (profile.url.isNotEmpty && _qr) ...[
             const SizedBox(height: 14),
-            VpsQrPanel(link: profile.url),
+            VpsQrPanel(link: shareableLink(profile.url)),
           ],
         ],
       ),
     );
   }
 }
-
-String _two(int n) => n.toString().padLeft(2, '0');
 
 String _ago(BuildContext context, DateTime t) {
   final d = DateTime.now().difference(t);

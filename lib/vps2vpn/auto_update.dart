@@ -360,7 +360,7 @@ Future<_Got> _downloadUpdate(
         (c) => [
           tr(
             c,
-            '新版本 $version 已下载并校验签名，点这里安装（会自动重启 vps2vpn）',
+            '新版本 $version 已下载并校验签名，点击这里安装（会自动重启 vps2vpn）',
             'Version $version is downloaded and its signature '
                 'checked. ${vpsClick(start: true)} to install it (vps2vpn restarts)',
           ),
@@ -659,7 +659,7 @@ Future<void> vpsAutoUpdateCheck(
       _banner(
         (c) => tr(
           c,
-          '有新版本 $version，点这里下载（会先校验签名）',
+          '有新版本 $version，点击这里下载（会先校验签名）',
           'Version $version is out. ${vpsClick(start: true)} to download it '
               '(its signature is checked first)',
         ),

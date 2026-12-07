@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_SUCCESS, HANDLE};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -14,6 +15,7 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
 };
 use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
+use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 
 use super::Notifier;
 use crate::api::network::NetworkState;
@@ -206,6 +208,7 @@ unsafe extern "system" fn route_changed(
 /// threads, which only hand a signal to the watcher.
 pub fn watch(notifier: Notifier) {
     seed_connected();
+    watch_frozen(notifier.clone());
     let notifier: &'static Notifier = Box::leak(Box::new(notifier));
     let mut handle: HANDLE = null_mut();
     // SAFETY: the callbacks match the documented signatures and the context
@@ -233,6 +236,28 @@ pub fn watch(notifier: Notifier) {
             &mut handle,
         );
     }
+}
+
+pub fn uptime() -> Duration {
+    Duration::from_millis(unsafe { GetTickCount64() })
+}
+
+/// The tray window's power broadcast misses a wake from Modern Standby.
+fn watch_frozen(notifier: Notifier) {
+    const INTERVAL: Duration = Duration::from_secs(10);
+    let _ = std::thread::Builder::new()
+        .name("network-wake".to_owned())
+        .spawn(move || {
+            let mut before = uptime();
+            loop {
+                std::thread::sleep(INTERVAL);
+                let after = uptime();
+                if super::slept_through(before, after, INTERVAL) {
+                    notifier.resumed();
+                }
+                before = after;
+            }
+        });
 }
 
 #[cfg(test)]

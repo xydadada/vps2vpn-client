@@ -15,6 +15,7 @@ import 'package:crypto/crypto.dart';
 import 'package:fl_clash/common/constant.dart';
 import 'package:fl_clash/common/http.dart';
 import 'package:fl_clash/common/path.dart';
+import 'package:fl_clash/common/pinned_link.dart';
 import 'package:fl_clash/common/yaml.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -37,18 +38,25 @@ Uri? vpsApiBase(String subUrl) {
     return null;
   }
   final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
-  if (segs.length != 2 || segs[0] != 's' || !_token.hasMatch(segs[1])) {
-    return null;
+  String? token;
+  if (segs.length == 2 && segs[0] == 's') {
+    token = segs[1];
+  } else if (segs.length == 2 && segs[0] == 'sub') {
+    token = _legacyClash.firstMatch(segs[1])?.group(1);
   }
+  if (token == null || !_token.hasMatch(token)) return null;
   // The member API is served over HTTPS only, on the same host and port,
   // even when the subscription itself is a plain-HTTP link.
   return Uri(
     scheme: 'https',
     host: uri.host,
     port: uri.hasPort ? uri.port : null,
-    pathSegments: ['s', segs[1], 'api', ''],
+    pathSegments: ['s', token, 'api', ''],
   );
 }
+
+// An imported old panel's Clash links, served under the same token.
+final _legacyClash = RegExp(r'^(.+?)(?:\.ipv4)?\.yaml$');
 
 /// The member centre for a vps2vpn subscription link, else null: the panel
 /// serves it at `<sub>/` over HTTPS (asking for more data, inviting a
@@ -95,7 +103,8 @@ String vpsSubscriptionLink(String link) {
   if (segs.length == 2 &&
       segs[0] == 's' &&
       _token.hasMatch(segs[1]) &&
-      uri.hasFragment) {
+      uri.hasFragment &&
+      linkPin(link) == null) {
     return uri.removeFragment().toString();
   }
   final page =
@@ -104,7 +113,8 @@ String vpsSubscriptionLink(String link) {
       _token.hasMatch(segs[1]) &&
       (segs[2].isEmpty || segs[2] == 'index.html');
   if (!page) return link;
-  return uri.replace(pathSegments: segs.take(2)).removeFragment().toString();
+  final sub = uri.replace(pathSegments: segs.take(2));
+  return (linkPin(link) == null ? sub.removeFragment() : sub).toString();
 }
 
 // Dart DateTime supports at most +/- 8,640,000,000,000,000 ms from epoch.
@@ -352,6 +362,7 @@ class VpsMember {
     this.feedbackUnread = 0,
     this.feedbackReplies,
     this.devices = false,
+    this.requests = false,
     this.configVersion,
     this.ai,
     this.client,
@@ -393,6 +404,10 @@ class VpsMember {
   /// The unread replies as "id:answered_at"; null on panels without it.
   final List<String>? feedbackReplies;
   final bool devices;
+
+  /// The member may ask for more data on the member centre (server 0.2.57+
+  /// `features.requests`); false on older and other panels.
+  final bool requests;
 
   /// Changes whenever this account's subscription would; null on other panels.
   final String? configVersion;
@@ -476,6 +491,10 @@ class VpsMember {
       },
       devices: switch (json['features']) {
         final Map features => features['devices'] == true,
+        _ => false,
+      },
+      requests: switch (json['features']) {
+        final Map features => features['requests'] == true,
         _ => false,
       },
       configVersion: switch (json['config_version']) {
@@ -725,12 +744,16 @@ Future<Set<String>> _pinnedFromCore(Ref ref, String host) async {
   return pins;
 }
 
+/// The import link's pin wins: the subscription text came over the channel
+/// its own pins would vouch for.
 Future<Set<String>> _pinnedSha256ForProfile(
   Ref ref,
   int? profileId,
   DateTime? updatedAt,
+  String url,
   String host,
 ) async {
+  if (linkPin(url) case final pin?) return {pin};
   final pins = await _pinnedFromProfileFile(profileId, updatedAt, host);
   if (pins.isNotEmpty || !ref.mounted) return pins;
   return _pinnedFromCore(ref, host);
@@ -1187,8 +1210,11 @@ Future<({Set<String> pins, int? port, String? auth})> vpsPanelRoute(
   // one picked now: a queued note for panel A must not borrow B's pins (or
   // lose A's own) because B is selected (#217).
   final profile = vpsPanelSourceProfile(ref.read(profilesProvider), base);
+  final linked = profile == null ? null : linkPin(profile.url);
   final pins = profile == null
       ? const <String>{}
+      : linked != null
+      ? {linked}
       : await _pinnedFromProfileFile(
           profile.id,
           profile.lastUpdateDate,
@@ -1338,6 +1364,7 @@ final vpsMemberProvider = FutureProvider.autoDispose<VpsMemberResult?>((
     ref,
     profileId,
     updatedAt,
+    url,
     base.host,
   );
   if (!ref.mounted || scope.closed) return null;
@@ -1546,7 +1573,7 @@ final vpsPanelPinsProvider = FutureProvider.autoDispose<Set<String>>((
   );
   final base = vpsApiBase(url);
   if (base == null) return const {};
-  return _pinnedSha256ForProfile(ref, profileId, updatedAt, base.host);
+  return _pinnedSha256ForProfile(ref, profileId, updatedAt, url, base.host);
 });
 
 final _releaseFileName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$');

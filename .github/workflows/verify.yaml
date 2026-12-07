@@ -5,15 +5,22 @@ on:
     branches: ['**']   # tags point at commits their branch already verified
   pull_request:
   workflow_dispatch:
+    inputs:
+      hosted:
+        description: Every job on GitHub-hosted runners (the laptop watchdog sets this when the laptop does not take its jobs)
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
   contents: read
 
-# A newer push to the same branch or PR cancels the older run.
+# A newer push to the same branch or PR cancels the older run, except on vps2vpn: with many merges a minute
+# apart every run there was cancelled, so the branch never finished a check. There the running one completes
+# and only the newest push waits behind it.
 concurrency:
   group: verify-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'source' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/vps2vpn' }}
 
 # Runner slots are shared by every branch of both repositories, and a run spends far longer waiting for one
 # than running. A PR from a branch of this repository already has the push run on the same commit, whose
@@ -24,7 +31,56 @@ env:
   GO_VERSION: '1.27.4'
   FLUTTER_VERSION: '3.50.0'
 
+# The owner's laptop (runner label vps2vpn-laptop, Windows, a NETWORK SERVICE account that cannot touch the
+# owner's proxy settings) takes the Windows legs (and the Dart tests, if LAPTOP_DART is on) when the owner
+# pushes a branch: no wait for a shared slot, and builds stay warm between runs. The `where` job decides. Everything else
+# stays on GitHub: pull requests, other people's pushes, release builds (they call this workflow, and
+# github.workflow is then the caller's name), runs the watchdog started (`hosted`), and every run while the
+# laptop is away. "Away" comes from the repository variable LAPTOP_SEEN, which the laptop refreshes every
+# 2 minutes (.github/laptop-runner/heartbeat.ps1); LAPTOP_RUNNER=off forces GitHub. If the laptop still does
+# not take a job, laptop-watchdog.yaml cancels the run and starts it again on GitHub, so nothing queues for
+# long.
 jobs:
+  where:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      laptop: ${{ steps.pick.outputs.laptop }}
+    steps:
+      - id: pick
+        env:
+          ELIGIBLE: ${{ vars.LAPTOP_RUNNER != 'off' && github.workflow == 'Source verification' && github.event_name != 'pull_request' && github.actor == github.repository_owner && !inputs.hosted }}
+          SEEN: ${{ vars.LAPTOP_SEEN }}
+        run: |
+          laptop=false why='not an owner push from this workflow, or LAPTOP_RUNNER is off'
+          if [[ "$ELIGIBLE" == true ]]; then
+            read -r at state busy <<< "$SEEN"
+            age=$(( $(date +%s) - ${at:-0} ))
+            if [[ -z "$SEEN" ]]; then laptop=true why='no heartbeat yet; the watchdog falls back if the laptop does not take the jobs'
+            elif (( age > 360 )); then why="laptop last seen ${age}s ago"
+            elif [[ "$state" != online ]]; then why="laptop runner $state"
+            else laptop=true why="laptop runner $state and $busy, seen ${age}s ago"; fi
+          fi
+          echo "laptop=$laptop" >> "$GITHUB_OUTPUT"
+          echo "::notice::laptop: $laptop ($why)"
+
+  scripts:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      # mitm_ca/*.sh are Magisk module scripts with no shebang, run by the module's own shell on the phone.
+      - name: Lint shell scripts
+        run: shellcheck -S warning tool/*.sh tool/hooks/*.sh .github/scripts/*.sh .github/android-probe/build.sh
+      - name: Lint Python scripts
+        run: pipx run ruff==0.16.9 check --output-format github --select F,E9 --target-version py310 tool .github/scripts .github/testlab
+      - name: Git hook tests
+        run: bash tool/hooks/test.sh
+      - name: CMake debug helper install test
+        run: python3 -I tool/check_windows_debug_helper_test.py
+
   go:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
@@ -50,13 +106,26 @@ jobs:
           go vet -tags=with_gvisor ./...
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags=with_gvisor -o "$RUNNER_TEMP/vps2vpnCore.exe" ./cmd/core
 
-  # The Core's IPC host check (#299) reads named-pipe server identity, which only Windows has. Always on a
-  # GitHub-hosted runner: the test starts processes and pipes, which the laptop runner is not for.
+  # The Core's IPC host check (#299) reads named-pipe server identity, which only Windows has. The test starts
+  # its own host processes and pipes, as the runner's account; on the laptop that is NETWORK SERVICE.
   go-windows-ipc:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: windows-2022
+    needs: where
+    runs-on: ${{ needs.where.outputs.laptop == 'true' && fromJSON('["self-hosted","vps2vpn-laptop"]') || 'windows-2022' }}
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
+      # The laptop reuses one checkout for every job. A cancelled run can leave git locks (one job at a time
+      # there, so no git is running now), and actions/checkout cleans only the top repository: the Go core
+      # patches an earlier job applied in core/Clash.Meta would stay and make the next `git apply` refuse.
+      - name: Reset the laptop's checkout
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          [[ -d "$GITHUB_WORKSPACE/.git" ]] || exit 0
+          find "$GITHUB_WORKSPACE/.git" -name '*.lock' -type f -delete || true
+          git -C "$GITHUB_WORKSPACE" submodule foreach --recursive --quiet 'git reset --hard --quiet && git clean -ffdxq' || true
       - uses: actions/checkout@v4
         with:
           submodules: recursive
@@ -64,22 +133,43 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: core/go.sum
+          cache: ${{ runner.environment == 'github-hosted' }}   # the laptop keeps its own module cache
       - name: Apply hash-pinned controller and fallback fixes
         run: go run tool/apply_core_patches.go
       - name: Test the IPC host check on a real named pipe
         working-directory: core
-        shell: bash
         run: CGO_ENABLED=0 go test -tags=with_gvisor -count=1 -v -run 'IPCHost|VerifyPrivileged|HostExecutable|WindowsHostImage' .
 
+  # Stays on GitHub unless the repository variable LAPTOP_DART is 'on'. Measured 2026-12-04: the test pass takes
+  # 2.5 min on the laptop when the owner runs it, but 9 min inside the runner service (Windows throttles a
+  # service's processes; each test process used under one core while half the CPU was idle) and it pushed free
+  # RAM to zero, so the whole job took 15 min warm against about 11 on GitHub. Turning throttling off for the
+  # runner's flutter_tester.exe and dart.exe (powercfg /powerthrottling disable /path ..., as admin) may fix it;
+  # measure before switching LAPTOP_DART on. On the laptop it runs the Windows build of the tests; pushes to
+  # vps2vpn and release builds always run them on Linux.
   dart:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: ubuntu-24.04
+    needs: where
+    runs-on: ${{ needs.where.outputs.laptop == 'true' && vars.LAPTOP_DART == 'on' && github.ref != 'refs/heads/vps2vpn' && fromJSON('["self-hosted","vps2vpn-laptop"]') || 'ubuntu-24.04' }}
     timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
     steps:
+      # The laptop reuses one checkout for every job. A cancelled run can leave git locks (one job at a time
+      # there, so no git is running now), and actions/checkout cleans only the top repository: the Go core
+      # patches an earlier job applied in core/Clash.Meta would stay and make the next `git apply` refuse.
+      - name: Reset the laptop's checkout
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          [[ -d "$GITHUB_WORKSPACE/.git" ]] || exit 0
+          find "$GITHUB_WORKSPACE/.git" -name '*.lock' -type f -delete || true
+          git -C "$GITHUB_WORKSPACE" submodule foreach --recursive --quiet 'git reset --hard --quiet && git clean -ffdxq' || true
       - uses: actions/checkout@v4
         with:
           submodules: recursive
       - name: Install Linux native build dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libgtk-3-dev
@@ -88,28 +178,77 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: core/go.sum
+          cache: ${{ runner.environment == 'github-hosted' }}   # the laptop keeps its own module cache
       - uses: subosito/flutter-action@v2
+        if: runner.environment == 'github-hosted'
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
+      # The laptop keeps its own Flutter SDK (a git checkout) in C:\actions-runner\tools\flutter: downloading
+      # it there takes many minutes. A different pinned version is checked out in place the first time it is
+      # needed. safe.directory: the SDK may belong to another account than the runner's.
+      - name: Use the laptop's Flutter SDK
+        if: runner.environment == 'self-hosted'
+        run: |
+          {
+            echo GIT_CONFIG_COUNT=1
+            echo GIT_CONFIG_KEY_0=safe.directory
+            echo GIT_CONFIG_VALUE_0='*'
+          } >> "$GITHUB_ENV"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
+          sdk=$(cygpath -u 'C:\actions-runner\tools\flutter')
+          version() { "$sdk/bin/flutter" --version --machine | sed -n 's/.*"frameworkVersion": *"\([^"]*\)".*/\1/p'; }
+          if [[ "$(version)" != "$FLUTTER_VERSION" ]]; then
+            git -C "$sdk" fetch origin tag "$FLUTTER_VERSION"
+            git -C "$sdk" checkout --force "$FLUTTER_VERSION"
+          fi
+          [[ "$(version)" == "$FLUTTER_VERSION" ]] || { echo "::error::laptop Flutter is not $FLUTTER_VERSION"; exit 1; }
+          cygpath -w "$sdk/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-java@v4    # Test Lab's exit address check compiles Java; GitHub's Linux image has it
+        if: runner.environment == 'self-hosted'
+        with:
+          distribution: temurin
+          java-version: '17'
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install 1.99.0 --profile minimal
           rustup default 1.99.0
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: |
             plugins/rust_api/rust
             services/helper
+      # The build hooks fingerprint their inputs by content, so a restored older entry is only reused where it still matches.
+      - uses: actions/cache@v4
+        if: runner.environment == 'github-hosted'
+        with:
+          path: |
+            .dart_tool/setup_build_cache
+            libclash
+          key: native-build-${{ runner.os }}-${{ github.sha }}
+          restore-keys: native-build-${{ runner.os }}-
       - name: Dependencies and analysis
         run: |
           flutter pub get --enforce-lockfile
           flutter analyze --no-fatal-infos
       - name: Root tests and coverage
-        run: dart run tool/test.dart -- --reporter expanded --coverage
+        env:
+          # 8 test processes at a time on the laptop: measured 275 s there, against 390 s and more cross-file
+          # failures at 16, its thread count (its 16 GB is shared with the owner's own work).
+          # The repository variable LAPTOP_DART_CONCURRENCY overrides; GitHub's runners use their CPU count.
+          LAPTOP_CONCURRENCY: ${{ vars.LAPTOP_DART_CONCURRENCY || 8 }}
+        run: |
+          concurrency=()
+          [[ "$RUNNER_ENVIRONMENT" == self-hosted ]] && concurrency=("--concurrency=$LAPTOP_CONCURRENCY")
+          dart run tool/test.dart -- --reporter expanded --coverage "${concurrency[@]}"
+      - name: Coverage floors
+        run: dart run tool/check_coverage.dart coverage/lcov.info 75
       - name: Test Lab summaries hide the subscription
-        run: python3 -m unittest discover -s .github/testlab -p '*_test.py' -v
+        run: |
+          python=python3; [[ "$RUNNER_OS" == Windows ]] && python=python
+          "$python" -m unittest discover -s .github/testlab -p '*_test.py' -v
       - name: Bundled plugin checks
         run: bash tool/check_plugins.sh
       - name: Pure Dart build hook tests
@@ -122,14 +261,13 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: dart-test-evidence
+          name: dart-test-evidence-${{ runner.os }}
           path: |
             coverage/lcov.info
             .dart_tool/test_bundles/report.json
           if-no-files-found: warn
 
   rust:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -137,14 +275,21 @@ jobs:
         include:
           - os: windows-2022
             laptop: true
-    # The Windows leg runs on the owner's laptop (runner label vps2vpn-laptop, a NETWORK SERVICE account that
-    # cannot touch the owner's proxy settings) when the owner pushes a branch: no wait for a shared slot, and
-    # the Cargo build stays warm between runs. Pull requests and other people's pushes stay on GitHub, and so
-    # does everything when the repository variable LAPTOP_RUNNER is 'off' (laptop away). Release builds call this
-    # workflow too (github.workflow is then the caller's name) and always stay on GitHub.
-    runs-on: ${{ matrix.laptop && vars.LAPTOP_RUNNER != 'off' && github.workflow == 'Source verification' && github.event_name != 'pull_request' && github.actor == github.repository_owner && fromJSON('["self-hosted","vps2vpn-laptop"]') || matrix.os }}
+    # The Windows leg goes to the laptop when `where` says so; the Cargo build stays warm there between runs.
+    needs: where
+    runs-on: ${{ matrix.laptop && needs.where.outputs.laptop == 'true' && fromJSON('["self-hosted","vps2vpn-laptop"]') || matrix.os }}
     timeout-minutes: 30
     steps:
+      # The laptop reuses one checkout for every job. A cancelled run can leave git locks (one job at a time
+      # there, so no git is running now), and actions/checkout cleans only the top repository: the Go core
+      # patches an earlier job applied in core/Clash.Meta would stay and make the next `git apply` refuse.
+      - name: Reset the laptop's checkout
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          [[ -d "$GITHUB_WORKSPACE/.git" ]] || exit 0
+          find "$GITHUB_WORKSPACE/.git" -name '*.lock' -type f -delete || true
+          git -C "$GITHUB_WORKSPACE" submodule foreach --recursive --quiet 'git reset --hard --quiet && git clean -ffdxq' || true
       - uses: actions/checkout@v4
       - name: Keep the Cargo build outside the checkout on the laptop, and use its PowerShell 7
         if: runner.environment == 'self-hosted'

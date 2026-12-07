@@ -267,9 +267,11 @@ void main() {
       List<String>? adopted,
       Future<void> Function()? refetch,
       bool resumed = false,
+      String from = '',
     }) => vpsKickOthers(
       call: call,
       base: base,
+      from: from,
       ownId: 'me',
       requestId: 'Rq_0123456789abcdefghij',
       resumed: resumed,
@@ -304,6 +306,28 @@ void main() {
       expect(r.link, fresh);
       expect(adopted, [fresh]);
       expect(fetched, 1);
+    });
+
+    test('a new link from a pinned panel keeps its pin', () async {
+      final pin = 'ab' * 32;
+      final adopted = <String>[];
+      final r = await kick(
+        _panel([], (_) => answered),
+        adopted: adopted,
+        from: '$old?format=clash#vps2vpn-pin=$pin',
+      );
+      expect(adopted, ['$fresh#vps2vpn-pin=$pin']);
+      expect(r.link, '$fresh#vps2vpn-pin=$pin');
+      expect(
+        vpsKickLink(base, {
+          'base': '/s/NewToken0123456789/',
+        }, from: '$old#vps2vpn-pin=$pin'),
+        '$fresh#vps2vpn-pin=$pin',
+      );
+      expect(
+        vpsKickLink(base, {'sub_url': r.link}, from: '$old#vps2vpn-pin=$pin'),
+        r.link,
+      );
     });
 
     test('a fetch that fails leaves this device on the new link', () async {

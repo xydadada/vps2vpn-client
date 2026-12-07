@@ -13,7 +13,7 @@ import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/node_status.dart';
 import 'package:fl_clash/vps2vpn/profile_health.dart';
 import 'package:fl_clash/vps2vpn/shell.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -139,6 +139,37 @@ bool _isGroupType(String type) => const {
   'relay',
 }.contains(type.toLowerCase());
 
+/// Server groups listed beside their own lines, and those lines: a group
+/// over lines alone that shares none with a smaller one (not "auto").
+@visibleForTesting
+({Set<String> servers, Set<String> folded}) vpsFoldedLines(
+  List<Group> groups,
+  Group group, {
+  String? selected,
+}) {
+  final listed = {for (final proxy in group.all) proxy.name};
+  final candidates = <(String, Set<String>)>[];
+  for (final proxy in group.all) {
+    final inner = groups.getGroup(proxy.name);
+    if (inner == null || _isPinned(proxy.name) || inner.all.length < 2) {
+      continue;
+    }
+    if (inner.all.any((line) => _isGroupType(line.type))) continue;
+    final lines = {for (final line in inner.all) line.name};
+    if (lines.every(listed.contains)) candidates.add((proxy.name, lines));
+  }
+  candidates.sort((a, b) => a.$2.length.compareTo(b.$2.length));
+  final servers = <String>{};
+  final folded = <String>{};
+  for (final (name, lines) in candidates) {
+    if (lines.any(folded.contains)) continue;
+    servers.add(name);
+    folded.addAll(lines);
+  }
+  if (servers.length < 2) return (servers: const {}, folded: const {});
+  return (servers: servers, folded: folded..remove(selected));
+}
+
 class _VpsServersPageState extends ConsumerState<VpsServersPage> {
   String? _groupName;
   bool _testing = false;
@@ -179,9 +210,15 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
       _aiOk.value = const {};
     }
     final core = ref.read(coreHandlerProvider);
+    final folded = vpsFoldedLines(
+      ref.read(currentGroupsStateProvider).value,
+      group,
+    ).folded;
     final names = [
       for (final proxy in group.all)
-        if (!_isPinned(proxy.name) && !vpsBuiltinOutbound(proxy.name))
+        if (!_isPinned(proxy.name) &&
+            !vpsBuiltinOutbound(proxy.name) &&
+            !folded.contains(proxy.name))
           proxy.name,
     ];
     _aiOk.value = {
@@ -248,13 +285,22 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     // Servers only: the smart line and other groups answer with one of
     // their members' delays, so counting them would count a server twice.
     // A group made only of groups (regions, say) counts those instead.
+    final fold = vpsFoldedLines(
+      ref.read(currentGroupsStateProvider).value,
+      group,
+      selected: ref.read(selectedProxyNameProvider(group.name)),
+    );
     final choices = [
       for (final proxy in group.all)
-        if (!vpsBuiltinOutbound(proxy.name) && !_isPinned(proxy.name)) proxy,
+        if (!vpsBuiltinOutbound(proxy.name) &&
+            !_isPinned(proxy.name) &&
+            !fold.folded.contains(proxy.name))
+          proxy,
     ];
     final servers = [
       for (final proxy in choices)
-        if (!_isGroupType(proxy.type)) proxy,
+        if (!_isGroupType(proxy.type) || fold.servers.contains(proxy.name))
+          proxy,
     ];
     final nodes = servers.isEmpty ? choices : servers;
     final ok = nodes.where((proxy) {
@@ -315,16 +361,23 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
                 Text(
                   hasProfile
                       ? tr(context, '暂无可选节点', 'No nodes to choose')
-                      : tr(context, '尚未导入订阅', 'No subscription yet'),
+                      : tr(context, '未导入订阅', 'No subscription yet'),
                   style: vpsText(p, size: 17, weight: FontWeight.w600),
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  tr(
-                    context,
-                    '导入订阅后，节点会显示在这里',
-                    'Import a subscription and its nodes show up here',
-                  ),
+                  hasProfile
+                      ? tr(
+                          context,
+                          '订阅里暂时没有可选的节点。可以到「设置」更新订阅；仍然没有时，请向管理员确认。',
+                          'The subscription has no nodes to choose yet. Update '
+                              'it in Settings; if none appear, check with the admin.',
+                        )
+                      : tr(
+                          context,
+                          '导入订阅后，节点会显示在这里',
+                          'Import a subscription and its nodes show up here',
+                        ),
                   textAlign: TextAlign.center,
                   style: vpsText(p, size: 13.5, color: p.soft),
                 ),
@@ -346,6 +399,16 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
 
     final selected = ref.watch(selectedProxyNameProvider(group.name));
     final selectable = group.type == GroupType.Selector;
+    final allGroups = ref.watch(currentGroupsStateProvider).value;
+    final (:servers, :folded) = vpsFoldedLines(
+      allGroups,
+      group,
+      selected: selected,
+    );
+    final shown = [
+      for (final proxy in group.all)
+        if (!folded.contains(proxy.name)) proxy,
+    ];
     _autoTest(group);
     final byLatency = _byLatency.value;
     final aiOk = _aiOkProfile == _profileKey(ref.watch(currentProfileProvider))
@@ -362,11 +425,11 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     // is some member's), not a server the panel says is in maintenance.
     bool recommendable(Proxy proxy) =>
         !_isPinned(proxy.name) &&
-        !_isGroupType(proxy.type) &&
+        (!_isGroupType(proxy.type) || servers.contains(proxy.name)) &&
         status[proxy.name]?.state != VpsNodeState.maintenance;
     String? fastest;
     var best = 1 << 30;
-    for (final proxy in group.all) {
+    for (final proxy in shown) {
       final d = delays[proxy.name];
       if (!recommendable(proxy) || d == null || d <= 0) continue;
       if (d < best) {
@@ -376,7 +439,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     }
     String? bestForAi;
     var bestAi = 1 << 30;
-    for (final proxy in group.all) {
+    for (final proxy in shown) {
       final d = delays[proxy.name];
       if (aiOk[proxy.name] != true ||
           !recommendable(proxy) ||
@@ -389,7 +452,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
         bestForAi = proxy.name;
       }
     }
-    final proxies = [...group.all];
+    final proxies = [...shown];
     int standing(String name) => switch (status[name]?.state) {
       VpsNodeState.maintenance => 2,
       VpsNodeState.congested => 1,
@@ -446,7 +509,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
           VpsButton(
             label: _testing
                 ? tr(context, '测速中…', 'Testing…')
-                : tr(context, '测速', 'Test speed'),
+                : tr(context, '测速', 'Test'),
             icon: VpsIcon.bolt,
             onTap: _testing ? null : () => _test(group, tell: true),
           ),
@@ -870,13 +933,25 @@ class _ProxyCard extends ConsumerWidget {
         : vpsNodeTitle(context, proxy.name);
     final rate = shown.rate;
     final using = selected && !pinned;
-    final protocol = vpsNameSaysProtocol(proxy.name, proxy.type)
+    final lines = _isGroupType(proxy.type)
+        ? ref.watch(
+            currentGroupsStateProvider.select((s) {
+              final all = s.value.getGroup(proxy.name)?.all;
+              return all == null || all.any((x) => _isGroupType(x.type))
+                  ? null
+                  : all.length;
+            }),
+          )
+        : null;
+    final protocol = lines != null
+        ? tr(context, '$lines 个节点自动切换', 'Switches among $lines nodes')
+        : vpsNameSaysProtocol(proxy.name, proxy.type)
         ? null
         : protocolLabel(context, proxy.type);
     final (delayText, delayColor) = switch (delay) {
       null => ('—', p.muted),
       0 => ('…', p.soft),
-      < 0 => (tr(context, '超时', 'Timeout'), p.muted),
+      < 0 => (tr(context, '超时', 'Timed out'), p.muted),
       < 200 => ('$delay ms', p.good),
       < 500 => ('$delay ms', p.warn),
       _ => ('$delay ms', p.soft),
@@ -1023,8 +1098,8 @@ extension on _ProxyCard {
     if (proxy.name == vpsSmartGroupName) {
       return TextSpan(
         text: selected
-            ? tr(context, '使用中 · 自动选最快', 'In use · auto')
-            : tr(context, '推荐 · 自动选最快', 'Picks the fastest'),
+            ? tr(context, '使用中 · 自动选择', 'In use · auto')
+            : tr(context, '推荐 · 自动选择', 'Picks for you'),
       );
     }
     if (proxy.name == vpsAIGroupName) {

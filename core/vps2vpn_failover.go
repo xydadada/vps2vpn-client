@@ -5,6 +5,7 @@ import (
 	"sort"
 	"sync"
 	"time"
+	"weak"
 
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/constant"
@@ -46,17 +47,27 @@ type lineGroup struct {
 	id    any
 	now   string
 	alive func(line string) bool
+	// When the load that built id finished; zero when unknown.
+	since time.Time
 }
 
 type lineMove struct {
 	group string
 	from  string
 	to    string
+	// Set: only connections opened before it, the older graph's (#302 #303).
+	before time.Time
 }
 
 type lineSeen struct {
-	id  any
-	now string
+	id    any
+	now   string
+	alive func(line string) bool
+}
+
+type leftLine struct {
+	at     time.Time
+	before time.Time
 }
 
 type lineWatch struct {
@@ -73,7 +84,7 @@ type lineWatch struct {
 	deferred map[[2]string]bool
 	// Lines each group left while they still worked, and when; only for the
 	// group instance that left them.
-	left map[string]map[string]time.Time
+	left map[string]map[string]leftLine
 }
 
 func newLineWatch(cooldown time.Duration, clock func() time.Time) *lineWatch {
@@ -83,7 +94,7 @@ func newLineWatch(cooldown time.Duration, clock func() time.Time) *lineWatch {
 		seen:     map[string]lineSeen{},
 		closed:   map[[2]string]time.Time{},
 		deferred: map[[2]string]bool{},
-		left:     map[string]map[string]time.Time{},
+		left:     map[string]map[string]leftLine{},
 	}
 }
 
@@ -110,39 +121,42 @@ func (w *lineWatch) observe(groups []lineGroup) []lineMove {
 	for _, group := range groups {
 		present[group.name] = true
 		last, known := w.seen[group.name]
-		w.seen[group.name] = lineSeen{id: group.id, now: group.now}
-		if known && last.id != group.id {
-			// A fresh fallback has fresh connections. A prior instance's
-			// cooldown must not suppress a new failover after config reload.
-			clearCooldown(group.name)
-		}
-		if !known || last.id != group.id {
+		w.seen[group.name] = lineSeen{id: group.id, now: group.now, alive: group.alive}
+		if !known {
 			delete(w.left, group.name)
 			continue
 		}
-		var downs []string
-		for line, since := range w.left[group.name] {
-			switch {
-			case line == group.now || at.Sub(since) >= lineWatchLeft:
-				delete(w.left[group.name], line)
-			case group.alive != nil && !group.alive(line):
-				delete(w.left[group.name], line)
-				downs = append(downs, line)
-			}
-		}
-		if last.now != "" && last.now != group.now {
-			if group.alive != nil && group.alive(last.now) {
-				if w.left[group.name] == nil {
-					w.left[group.name] = map[string]time.Time{}
+		downs := map[string]time.Time{}
+		if last.id != group.id {
+			moves = append(moves, w.reloaded(group, last, at, clearCooldown)...)
+		} else {
+			for line, left := range w.left[group.name] {
+				switch {
+				case line == group.now || at.Sub(left.at) >= lineWatchLeft:
+					delete(w.left[group.name], line)
+				case group.alive != nil && !group.alive(line):
+					delete(w.left[group.name], line)
+					downs[line] = left.before
 				}
-				w.left[group.name][last.now] = at
-			} else {
-				delete(w.left[group.name], last.now)
-				downs = append(downs, last.now)
+			}
+			if last.now != "" && last.now != group.now {
+				if group.alive != nil && group.alive(last.now) {
+					if w.left[group.name] == nil {
+						w.left[group.name] = map[string]leftLine{}
+					}
+					w.left[group.name][last.now] = leftLine{at: at}
+				} else {
+					delete(w.left[group.name], last.now)
+					downs[last.now] = time.Time{}
+				}
 			}
 		}
-		sort.Strings(downs)
-		for _, line := range downs {
+		lines := make([]string, 0, len(downs))
+		for line := range downs {
+			lines = append(lines, line)
+		}
+		sort.Strings(lines)
+		for _, line := range lines {
 			key := [2]string{group.name, line}
 			if closedAt, ok := w.closed[key]; ok && at.Sub(closedAt) < w.cooldown {
 				w.deferred[key] = true
@@ -150,7 +164,7 @@ func (w *lineWatch) observe(groups []lineGroup) []lineMove {
 			}
 			w.closed[key] = at
 			delete(w.deferred, key)
-			moves = append(moves, lineMove{group: group.name, from: line, to: group.now})
+			moves = append(moves, lineMove{group: group.name, from: line, to: group.now, before: downs[line]})
 		}
 	}
 	for _, group := range groups {
@@ -186,6 +200,57 @@ func (w *lineWatch) observe(groups []lineGroup) []lineMove {
 	return moves
 }
 
+// A config load closes none of the old group's connections (#303): its lines
+// it saw down are closed now, its working ones stay watched as left lines.
+func (w *lineWatch) reloaded(group lineGroup, last lineSeen, at time.Time, clearCooldown func(string)) []lineMove {
+	old := w.left[group.name]
+	delete(w.left, group.name)
+	candidates := map[string]leftLine{}
+	for line, left := range old {
+		if at.Sub(left.at) < lineWatchLeft {
+			candidates[line] = left
+		}
+	}
+	for key := range w.deferred {
+		if key[0] == group.name {
+			candidates[key[1]] = leftLine{at: at}
+		}
+	}
+	if last.now != "" {
+		candidates[last.now] = leftLine{at: at}
+	}
+	clearCooldown(group.name)
+	if group.since.IsZero() {
+		return nil
+	}
+	lines := make([]string, 0, len(candidates))
+	for line := range candidates {
+		lines = append(lines, line)
+	}
+	sort.Strings(lines)
+	var moves []lineMove
+	for _, line := range lines {
+		left := candidates[line]
+		before := group.since
+		if !left.before.IsZero() && left.before.Before(before) {
+			before = left.before
+		}
+		if last.alive == nil || !last.alive(line) {
+			w.closed[[2]string{group.name, line}] = at
+			moves = append(moves, lineMove{group: group.name, from: line, to: group.now, before: before})
+			continue
+		}
+		if line == group.now {
+			continue
+		}
+		if w.left[group.name] == nil {
+			w.left[group.name] = map[string]leftLine{}
+		}
+		w.left[group.name][line] = leftLine{at: left.at, before: before}
+	}
+	return moves
+}
+
 // A connection's chain runs from the line out through each group it passed,
 // so the group's own member is the entry just before it.
 func chainLeaves(chain []string, group, line string) bool {
@@ -199,6 +264,7 @@ func chainLeaves(chain []string, group, line string) bool {
 
 type lineConn interface {
 	chain() []string
+	start() time.Time
 	Close() error
 }
 
@@ -210,6 +276,9 @@ func closeOnMovedLines(conns []lineConn, moves []lineMove) int {
 	for _, conn := range conns {
 		chain := conn.chain()
 		for _, move := range moves {
+			if !move.before.IsZero() && !conn.start().Before(move.before) {
+				continue
+			}
 			if chainLeaves(chain, move.group, move.from) {
 				_ = conn.Close()
 				closed++
@@ -224,6 +293,8 @@ type trackerConn struct{ statistic.Tracker }
 
 func (c trackerConn) chain() []string { return c.Info().Chain }
 
+func (c trackerConn) start() time.Time { return c.Info().Start }
+
 func trackedConns() []lineConn {
 	var conns []lineConn
 	statistic.DefaultManager.Range(func(c statistic.Tracker) bool {
@@ -233,8 +304,7 @@ func trackedConns() []lineConn {
 	return conns
 }
 
-// A group the watch follows: a fallback group, or the smart line's url-test,
-// which moves to another server when the one it is on goes down.
+// A group the watch follows: any fallback or url-test group.
 type watchedGroup interface {
 	Now() string
 	Proxies() []constant.Proxy
@@ -266,6 +336,65 @@ func groupTestURL(group watchedGroup) string {
 	return view.TestURL
 }
 
+type lineGraphLoad struct {
+	groups map[any]bool
+	done   time.Time
+}
+
+func lineGraphKey(group any) any {
+	switch g := group.(type) {
+	case *outboundgroup.Fallback:
+		return weak.Make(g)
+	case *outboundgroup.URLTest:
+		return weak.Make(g)
+	}
+	return nil
+}
+
+var (
+	lineGraphMu    sync.Mutex
+	lineGraphLoads []*lineGraphLoad
+)
+
+// mihomo stamps a connection as its dial ends and takes none mid-load: before the end is the old graph.
+func beginLineGraphLoad(proxies map[string]constant.Proxy) func() {
+	load := &lineGraphLoad{groups: map[any]bool{}}
+	for _, proxy := range proxies {
+		if group, ok := asWatchedGroup(proxy); ok {
+			load.groups[lineGraphKey(group)] = true
+		}
+	}
+	lineGraphMu.Lock()
+	lineGraphLoads = append(lineGraphLoads, load)
+	if len(lineGraphLoads) > 3 {
+		lineGraphLoads = lineGraphLoads[len(lineGraphLoads)-3:]
+	}
+	lineGraphMu.Unlock()
+	return func() {
+		lineGraphMu.Lock()
+		load.done = time.Now()
+		lineGraphMu.Unlock()
+	}
+}
+
+func lineGraphSince(id any) time.Time {
+	key := lineGraphKey(id)
+	if key == nil {
+		return time.Time{}
+	}
+	lineGraphMu.Lock()
+	defer lineGraphMu.Unlock()
+	for i := len(lineGraphLoads) - 1; i >= 0; i-- {
+		if load := lineGraphLoads[i]; load.groups[key] {
+			if load.done.IsZero() {
+				return time.Now()
+			}
+			return load.done
+		}
+	}
+	return time.Time{}
+}
+
 func currentLineGroups() []lineGroup {
 	selectMu.Lock()
 	defer selectMu.Unlock()
@@ -282,9 +411,10 @@ func currentLineGroups() []lineGroup {
 			continue
 		}
 		groups = append(groups, lineGroup{
-			name: name,
-			id:   group,
-			now:  group.Now(),
+			name:  name,
+			id:    group,
+			now:   group.Now(),
+			since: lineGraphSince(group),
 			alive: func(line string) bool {
 				url := groupTestURL(group)
 				for _, proxy := range group.Proxies() {
@@ -314,6 +444,7 @@ func startLineWatch() {
 			defer ticker.Stop()
 			for range ticker.C {
 				runLineCheck(func() { checkLineMoves(lineWatchState) })
+				runLineCheck(func() { holdSmartServers(smartServerHolds) })
 			}
 		}()
 	})
@@ -352,18 +483,30 @@ func checkLineMoves(w *lineWatch) {
 	}
 }
 
+// A move of a group a load replaced since keeps to the older connections (#302).
 func filterCurrentLineMoves(groups []lineGroup, moves []lineMove) []lineMove {
 	proxies := tunnel.AllProxies()
 	unchanged := make(map[string]bool, len(groups))
+	replaced := make(map[string]time.Time, len(groups))
 	for _, group := range groups {
 		current, ok := asWatchedGroup(proxies[group.name])
 		unchanged[group.name] = ok && current == group.id
+		if ok && !unchanged[group.name] {
+			replaced[group.name] = lineGraphSince(current)
+		}
 	}
 	kept := moves[:0]
 	for _, move := range moves {
-		if unchanged[move.group] {
-			kept = append(kept, move)
+		if !unchanged[move.group] {
+			since := replaced[move.group]
+			if since.IsZero() {
+				continue
+			}
+			if move.before.IsZero() || since.Before(move.before) {
+				move.before = since
+			}
 		}
+		kept = append(kept, move)
 	}
 	return kept
 }

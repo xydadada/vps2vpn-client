@@ -11,7 +11,8 @@ void main() {
   late String bundles;
 
   File write(String path) {
-    final file = File(p.join(root.path, path));
+    // normalized: on Windows the code under test answers with backslashes only
+    final file = File(p.normalize(p.join(root.path, path)));
     file.parent.createSync(recursive: true);
     return file..writeAsStringSync('');
   }

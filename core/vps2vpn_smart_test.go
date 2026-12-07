@@ -261,11 +261,10 @@ func vpsHy2(name, server string) map[string]any {
 	return map[string]any{"name": name, "type": "hysteria2", "server": server, "port": 443, "password": "p"}
 }
 
-// Two servers: the smart line picks the faster server, with a tolerance so
-// it stays put on small changes, and inside each server its fastest line (its
-// IPv6 lines too) in one hidden group, so the exit IP only changes when the
-// whole server goes down or another is clearly faster.
-func TestVps2vpnSmartPicksTheFastestServer(t *testing.T) {
+// Two servers: inside each server its fastest line (its IPv6 lines too) in
+// one hidden group, and between servers only failover in order, so the exit
+// IP changes only when the whole server goes down.
+func TestVps2vpnSmartMovesServerOnlyOnFailure(t *testing.T) {
 	vpsOn(t)
 	raw := config.DefaultRawConfig()
 	raw.Proxy = []map[string]any{
@@ -282,8 +281,8 @@ func TestVps2vpnSmartPicksTheFastestServer(t *testing.T) {
 	vps2vpnEnhance(raw, 0)
 
 	smart := vpsGroup(raw, vpsSmartGroup)
-	if smart["type"] != "url-test" || smart["tolerance"] != vpsSmartTolerance {
-		t.Fatalf("smart = %v, want a url-test with a tolerance", smart)
+	if smart["type"] != "fallback" || smart["tolerance"] != nil {
+		t.Fatalf("smart = %v, want a fallback between servers", smart)
 	}
 	if got := smart["proxies"].([]string); !slices.Equal(got, []string{"US", "SG"}) {
 		t.Fatalf("smart members = %v, want one per server", got)
@@ -330,6 +329,36 @@ func TestVps2vpnSmartKeepsTwoMachinesApart(t *testing.T) {
 	}
 }
 
+// #296: a name with its IPv6 address, as our panel lists a server, stays one.
+func TestVps2vpnSmartKeepsTwoHostNamesApart(t *testing.T) {
+	vpsOn(t)
+	raw := config.DefaultRawConfig()
+	raw.Proxy = []map[string]any{
+		vpsReality("US · Reality", "reality-a.example.net"),
+		vpsHy2("US · Hysteria2", "hy2-b.example.org"),
+		vpsHy2("US · HY2-IPv6", "2001:db8::1"),
+	}
+	raw.ProxyGroup = []map[string]any{
+		{"name": "Proxy", "type": "select", "proxies": []any{"US · Reality"}},
+	}
+	raw.Rule = []string{"MATCH,Proxy"}
+	vps2vpnEnhance(raw, 0)
+
+	got := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string)
+	if len(got) != 2 {
+		t.Fatalf("smart members = %v, want two servers", got)
+	}
+	if us := vpsGroup(raw, got[0])["proxies"].([]string); !slices.Equal(us, []string{"US · HY2-IPv6", "US · Reality"}) {
+		t.Fatalf("first server = %v, want the first name and the IPv6 line", us)
+	}
+	if got[1] != "US · Hysteria2" {
+		t.Fatalf("second server = %q, want the other host name's line on its own", got[1])
+	}
+	if _, err := vpsParse(t, raw); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+}
+
 func TestVpsMayShareServer(t *testing.T) {
 	for _, c := range []struct {
 		a, b string
@@ -339,7 +368,10 @@ func TestVpsMayShareServer(t *testing.T) {
 		{"192.0.2.1", "2001:db8::1", true},
 		{"192.0.2.1", "[2001:db8::1]", true},
 		{"us.example.com", "192.0.2.1", true},
-		{"us.example.com", "us6.example.com", true},
+		{"us.example.com", "2001:db8::1", true},
+		{"us.example.com", "us6.example.com", false},
+		{"reality-a.example.net", "hy2-b.example.org", false},
+		{"\x00US · WG", "us.example.com", true},
 		{"192.0.2.1", "192.0.2.2", false},
 		{"2001:db8::1", "2001:DB8::2", false},
 		{"::ffff:192.0.2.1", "192.0.2.1", true},
@@ -406,7 +438,7 @@ func TestVps2vpnSmartReservesBuiltinAndPendingGroupNames(t *testing.T) {
 			vps2vpnEnhance(raw, 0)
 
 			smart := vpsGroup(raw, vpsSmartGroup)
-			if smart == nil || smart["type"] != "url-test" {
+			if smart == nil || smart["type"] != "fallback" {
 				t.Fatalf("smart group = %v", smart)
 			}
 			members := smart["proxies"].([]string)
@@ -480,11 +512,14 @@ func TestVps2vpnSmartPrefersLinesAtOneX(t *testing.T) {
 	if smart["type"] != "fallback" {
 		t.Fatalf("smart = %v, want a fallback", smart)
 	}
-	if got := smart["proxies"].([]string); !slices.Equal(got, []string{vpsCheapGroup, "TW · 5.0x"}) {
+	if got := smart["proxies"].([]string); !slices.Equal(got, []string{vpsCheapGroup, vpsDearGroup}) {
 		t.Fatalf("smart members = %v", got)
 	}
+	if got := vpsGroup(raw, vpsDearGroup)["proxies"].([]string); !slices.Equal(got, []string{"TW · 5.0x"}) {
+		t.Fatalf("dear members = %v, want its one server", got)
+	}
 	cheap := vpsGroup(raw, vpsCheapGroup)
-	if cheap["type"] != "url-test" || cheap["hidden"] != true {
+	if cheap["type"] != "fallback" || cheap["hidden"] != true {
 		t.Fatalf("cheap = %v", cheap)
 	}
 	if got := cheap["proxies"].([]string); !slices.Equal(got, []string{"SG · Reality", "JP · 1.0x · Reality"}) {
@@ -508,8 +543,8 @@ func TestVps2vpnSmartUsesDearLinesWhenAllowedOrAlone(t *testing.T) {
 	raw := vpsRatedRaw()
 	vps2vpnEnhance(raw, 0)
 	vpsSmartHighRate.Store(false)
-	if smart := vpsGroup(raw, vpsSmartGroup); smart["type"] != "url-test" || len(smart["proxies"].([]string)) != 3 {
-		t.Fatalf("allowed: smart = %v, want all three servers in one url-test", smart)
+	if smart := vpsGroup(raw, vpsSmartGroup); smart["type"] != "fallback" || len(smart["proxies"].([]string)) != 3 {
+		t.Fatalf("allowed: smart = %v, want all three servers in one fallback", smart)
 	}
 
 	raw = config.DefaultRawConfig()
@@ -522,8 +557,8 @@ func TestVps2vpnSmartUsesDearLinesWhenAllowedOrAlone(t *testing.T) {
 	}
 	raw.Rule = []string{"MATCH,Proxy"}
 	vps2vpnEnhance(raw, 0)
-	if smart := vpsGroup(raw, vpsSmartGroup); smart["type"] != "url-test" || len(smart["proxies"].([]string)) != 2 {
-		t.Fatalf("all dear: smart = %v, want both in one url-test", smart)
+	if smart := vpsGroup(raw, vpsSmartGroup); smart["type"] != "fallback" || len(smart["proxies"].([]string)) != 2 {
+		t.Fatalf("all dear: smart = %v, want both in one fallback", smart)
 	}
 }
 
@@ -553,8 +588,13 @@ func TestVps2vpnSmartPutsLinesUnderMaintenanceLast(t *testing.T) {
 	if smart["type"] != "fallback" {
 		t.Fatalf("smart = %v, want a fallback", smart)
 	}
-	if got := smart["proxies"].([]string); !slices.Equal(got, []string{"Seoul Reality", "Tokyo Reality", "Osaka"}) {
+	if got := smart["proxies"].([]string); !slices.Equal(got, []string{vpsFirstGroup, vpsBusyGroup, vpsDownGroup}) {
 		t.Fatalf("smart members = %v", got)
+	}
+	for tier, want := range map[string]string{vpsFirstGroup: "Seoul Reality", vpsBusyGroup: "Tokyo Reality", vpsDownGroup: "Osaka"} {
+		if got := vpsGroup(raw, tier)["proxies"].([]string); !slices.Equal(got, []string{want}) {
+			t.Fatalf("%s members = %v, want %s", tier, got, want)
+		}
 	}
 	ai := vpsGroup(raw, vpsAIGroup)["proxies"].([]string)
 	if ai[0] != "Seoul Reality" || ai[1] != "Tokyo Reality" || !strings.HasPrefix(ai[len(ai)-1], "Osaka") {
@@ -570,7 +610,7 @@ func TestVps2vpnSmartPutsLinesUnderMaintenanceLast(t *testing.T) {
 	vpsStoreLineStatus(nil, nil)
 	raw = vpsRatedRaw()
 	vps2vpnEnhance(raw, 0)
-	if got := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string); !slices.Equal(got, []string{vpsCheapGroup, "TW · 5.0x"}) {
+	if got := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string); !slices.Equal(got, []string{vpsCheapGroup, vpsDearGroup}) {
 		t.Fatalf("no status: smart members = %v", got)
 	}
 }
@@ -720,8 +760,11 @@ func TestVps2vpnSmartReadsOurPanelsSubscription(t *testing.T) {
 	groups := len(raw.ProxyGroup)
 	vps2vpnEnhance(raw, -1)
 
-	if got := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string); !slices.Equal(got, []string{"⚡ Tokyo", "⚡ SG ×2"}) {
-		t.Fatalf("smart members = %v, want one group per server, 2x last", got)
+	if got := vpsGroup(raw, vpsSmartGroup)["proxies"].([]string); !slices.Equal(got, []string{vpsCheapGroup, vpsDearGroup}) {
+		t.Fatalf("smart members = %v, want the 1x tier, then the 2x one", got)
+	}
+	if got := vpsGroup(raw, vpsDearGroup)["proxies"].([]string); !slices.Equal(got, []string{"⚡ SG ×2"}) {
+		t.Fatalf("dear members = %v, want the 2x server's group", got)
 	}
 	tokyo := vpsGroup(raw, "⚡ Tokyo")
 	if tokyo["type"] != "url-test" || len(tokyo["proxies"].([]string)) != 6 {
@@ -733,8 +776,8 @@ func TestVps2vpnSmartReadsOurPanelsSubscription(t *testing.T) {
 	if vpsGroup(raw, vpsSmartGroup)["lazy"] != true {
 		t.Fatal("the smart line tests lines even while nothing goes through it")
 	}
-	if len(raw.ProxyGroup) != groups+3 {
-		t.Fatalf("added %d groups, want the smart line and one per server", len(raw.ProxyGroup)-groups)
+	if len(raw.ProxyGroup) != groups+5 {
+		t.Fatalf("added %d groups, want the smart line, one per tier and one per server", len(raw.ProxyGroup)-groups)
 	}
 	if _, err := vpsParse(t, raw); err != nil {
 		t.Fatalf("parse: %v", err)
@@ -777,5 +820,60 @@ func TestVpsAIProbeStatusTellsRefusalApart(t *testing.T) {
 		if got := status.Check(code); got != want {
 			t.Errorf("status %d passes = %v, want %v", code, got, want)
 		}
+	}
+}
+
+// The old panel's "移动优化" entry is a relay port on SG2's address that exits by SG.
+func TestVps2vpnSmartKeepsARelayEntryApartFromItsHost(t *testing.T) {
+	vpsOn(t)
+	raw := config.DefaultRawConfig()
+	sg, sg2, relay := "🇸🇬 新加坡 · 2.0x", "🇸🇬 新加坡2 · 5.0x", "🇸🇬 新加坡(移动优化) · 2.0x"
+	raw.Proxy = []map[string]any{
+		vpsReality(sg+" · Reality", "192.0.2.1"), vpsHy2(sg+" · Hysteria2", "192.0.2.1"),
+		vpsReality(sg+" · Reality-IPv6", "2001:db8::1"), vpsHy2(sg+" · HY2-IPv6", "2001:db8::1"),
+		vpsReality(sg2+" · Reality", "192.0.2.2"), vpsHy2(sg2+" · Hysteria2", "192.0.2.2"),
+		vpsReality(relay+" · Reality", "192.0.2.2"), vpsHy2(relay+" · Hysteria2", "192.0.2.2"),
+	}
+	var labels []any
+	for _, label := range []string{sg, sg2, relay} {
+		labels = append(labels, label)
+	}
+	raw.ProxyGroup = []map[string]any{{"name": "节点选择", "type": "select", "proxies": labels}}
+	for _, label := range []string{sg, sg2, relay} {
+		var members []any
+		for _, p := range raw.Proxy {
+			if strings.HasPrefix(vpsName(p), label+" · ") {
+				members = append(members, vpsName(p))
+			}
+		}
+		raw.ProxyGroup = append(raw.ProxyGroup, map[string]any{"name": label, "type": "fallback", "proxies": members,
+			"url": vpsProbeURL, "hidden": true})
+	}
+	raw.Rule = []string{"MATCH,节点选择"}
+	vps2vpnEnhance(raw, -1)
+
+	for _, g := range raw.ProxyGroup {
+		name := vpsName(g)
+		if !strings.HasPrefix(name, "⚡ 🇸🇬") {
+			continue
+		}
+		var members []string
+		switch m := g["proxies"].(type) {
+		case []string:
+			members = m
+		}
+		stems := map[string]bool{}
+		for _, m := range members {
+			stems[vpsLineStem(m)] = true
+		}
+		if len(stems) != 1 {
+			t.Fatalf("%s joins lines of different servers: %v", name, members)
+		}
+	}
+	if g := vpsGroup(raw, "⚡ "+sg); g == nil || len(g["proxies"].([]string)) != 4 {
+		t.Fatalf("SG = %v, want its IPv4 and IPv6 lines together", g)
+	}
+	if _, err := vpsParse(t, raw); err != nil {
+		t.Fatalf("parse: %v", err)
 	}
 }

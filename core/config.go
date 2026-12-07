@@ -246,8 +246,11 @@ func applyConfig(params *SetupParams) error {
 	applyOptions(params.Options)
 	currentConfig = cfg
 	setProxyDefinitionCache(runningConfigPath(), raw)
+	loaded := beginLineGraphLoad(cfg.Proxies)
 	hub.ApplyConfig(cfg)
+	loaded()
 	patchSelectGroup(params.SelectedMap)
+	holdSmartServers(smartServerHolds)
 	startLineWatch()
 	startUDPCheck()
 	updateListeners(cfg)

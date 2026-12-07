@@ -97,8 +97,8 @@ as in `48 dp`, never px: a reader takes px for physical pixels and misjudges the
 `tool/` keep px. `test/lint/length_unit_test.dart` fails on a number followed by px in `lib/`
 and `test/`.
 
-CI gates formatting: `dart format --output=none --set-exit-if-changed lib test
-tool plugins` runs before `flutter analyze`.
+CI does not check formatting (verify.yaml has no `dart format` step); run `dart format --output=none
+--set-exit-if-changed lib test tool plugins` yourself before committing.
 
 These directories are excluded from analysis:
 
@@ -741,7 +741,7 @@ The project has no design library: `material_ui`, `cupertino_ui` and the SDK's
 neither package. Widgets come from `package:flutter/widgets.dart` and components, the
 `ThemeData` and the `ColorScheme` from `prism_ui`.
 
-Strings live in `arb/intl_{en,zh}.arb` — flat JSON. This fork supports English and Chinese only (see `HANDOFF.md`).
+Strings live in `arb/intl_{en,zh}.arb` — flat JSON. This fork supports English and Chinese only (decided with the user; see the server's `docs/goals.md`).
 Add a key to both current ARB files, then regenerate with
 `flutter gen-l10n`. A key missing from a locale is generated with its English text and reported as untranslated, so add
 the translation rather than leaving it out. The only metadata is in `intl_en.arb`: a message with more than one

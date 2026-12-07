@@ -443,6 +443,22 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
     }
   }
 
+  Future<void> _importFile() async {
+    final before = ref.read(profilesProvider).length;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref.read(profilesActionProvider.notifier).addProfileFormFile();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (mounted && ref.read(profilesProvider).length > before) {
+      widget.onAdded?.call();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -493,9 +509,7 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
               VpsButton(
                 label: tr(context, '本地文件', 'Local file'),
                 icon: VpsIcon.file,
-                onTap: () => ref
-                    .read(profilesActionProvider.notifier)
-                    .addProfileFormFile(),
+                onTap: _busy ? null : _importFile,
               ),
           ],
         ),

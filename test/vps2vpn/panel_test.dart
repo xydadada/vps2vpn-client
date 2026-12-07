@@ -45,6 +45,21 @@ void main() {
       );
     });
 
+    test("the old panel's Clash links an imported account keeps", () {
+      expect(
+        vpsApiBase('https://192.0.2.1:8443/sub/$_tok.yaml').toString(),
+        'https://192.0.2.1:8443/s/$_tok/api/',
+      );
+      expect(
+        vpsApiBase('http://192.0.2.1:8443/sub/$_tok.ipv4.yaml').toString(),
+        'https://192.0.2.1:8443/s/$_tok/api/',
+      );
+      expect(vpsApiBase('https://192.0.2.1:8443/sub/$_tok.conf'), isNull);
+      expect(vpsApiBase('https://192.0.2.1:8443/sub/$_tok'), isNull);
+      expect(vpsApiBase('https://192.0.2.1:8443/sub/short.yaml'), isNull);
+      expect(vpsApiBase('https://192.0.2.1:8443/x/sub/$_tok.yaml'), isNull);
+    });
+
     test('ignores links that are not vps2vpn subscriptions', () {
       expect(vpsApiBase(''), isNull);
       expect(vpsApiBase('https://example.com/sub?token=$_tok'), isNull);
@@ -80,9 +95,15 @@ void main() {
         vpsSubscriptionLink('https://1.2.3.4:43470/s/$_tok#invites'),
         'https://1.2.3.4:43470/s/$_tok',
       );
+      final pin = 'ab' * 32;
+      expect(
+        vpsSubscriptionLink('https://1.2.3.4:43470/s/$_tok/#vps2vpn-pin=$pin'),
+        'https://1.2.3.4:43470/s/$_tok#vps2vpn-pin=$pin',
+      );
       // Everything else is left alone.
       for (final other in [
         'https://1.2.3.4:43470/s/$_tok',
+        'https://1.2.3.4:43470/s/$_tok?format=clash#vps2vpn-pin=${'ab' * 32}',
         'https://1.2.3.4:43470/s/$_tok/api/',
         'https://example.com/sub/',
         'clash://install-config?url=x',
