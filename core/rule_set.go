@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -189,10 +188,28 @@ func compileRuleSet(buf []byte, allowEmpty bool) (*RuleSetInfo, []byte, error) {
 	}
 	var mrs bytes.Buffer
 	// With an in-memory writer the only failure left is that no key parsed.
-	if err := rp.ConvertToMrs([]byte(strings.Join(keys, "\n")), behavior, cp.TextRule, &mrs); err != nil {
+	if err := rp.ConvertToMrs(joinLinesBytes(keys), behavior, cp.TextRule, &mrs); err != nil {
 		return nil, nil, errRuleSetEmpty
 	}
 	return info, mrs.Bytes(), nil
+}
+
+func joinLinesBytes(lines []string) []byte {
+	if len(lines) == 0 {
+		return nil
+	}
+	total := len(lines) - 1
+	for _, line := range lines {
+		total += len(line)
+	}
+	out := make([]byte, 0, total)
+	for i, line := range lines {
+		if i > 0 {
+			out = append(out, '\n')
+		}
+		out = append(out, line...)
+	}
+	return out
 }
 
 func ruleSetInfo(format cp.RuleFormat, behavior cp.RuleBehavior) *RuleSetInfo {
@@ -200,27 +217,52 @@ func ruleSetInfo(format cp.RuleFormat, behavior cp.RuleBehavior) *RuleSetInfo {
 	return &RuleSetInfo{Behavior: strings.ToLower(behavior.String()), Format: formats[format]}
 }
 
+func mayBeYamlRuleSet(buf []byte) bool {
+	return bytes.Contains(buf, []byte("payload")) ||
+		bytes.Contains(buf, []byte("rules")) ||
+		bytes.Contains(buf, []byte("\\u")) ||
+		bytes.Contains(buf, []byte("\\x"))
+}
+
 func ruleSetEntries(buf []byte) (cp.RuleFormat, []string) {
-	var schema struct {
-		Payload *[]string `yaml:"payload"`
-		Rules   *[]string `yaml:"rules"`
-	}
-	if yaml.Unmarshal(buf, &schema) == nil && (schema.Payload != nil || schema.Rules != nil) {
-		var entries []string
-		for _, list := range []*[]string{schema.Payload, schema.Rules} {
-			if list == nil {
-				continue
+	if mayBeYamlRuleSet(buf) {
+		var schema struct {
+			Payload *[]string `yaml:"payload"`
+			Rules   *[]string `yaml:"rules"`
+		}
+		if yaml.Unmarshal(buf, &schema) == nil && (schema.Payload != nil || schema.Rules != nil) {
+			total := 0
+			if schema.Payload != nil {
+				total += len(*schema.Payload)
 			}
-			for _, entry := range *list {
-				if entry = strings.TrimSpace(entry); entry != "" {
-					entries = append(entries, entry)
+			if schema.Rules != nil {
+				total += len(*schema.Rules)
+			}
+			entries := make([]string, 0, total)
+			for _, list := range []*[]string{schema.Payload, schema.Rules} {
+				if list == nil {
+					continue
+				}
+				for _, entry := range *list {
+					if entry = strings.TrimSpace(entry); entry != "" {
+						entries = append(entries, entry)
+					}
 				}
 			}
+			return cp.YamlRule, entries
 		}
-		return cp.YamlRule, entries
 	}
-	var entries []string
-	for _, line := range strings.Split(string(buf), "\n") {
+	text := string(buf)
+	entries := make([]string, 0, bytes.Count(buf, []byte{'\n'})+1)
+	for len(text) > 0 {
+		var line string
+		if nl := strings.IndexByte(text, '\n'); nl >= 0 {
+			line = text[:nl]
+			text = text[nl+1:]
+		} else {
+			line = text
+			text = ""
+		}
 		line = strings.TrimSpace(line)
 		if line == "" || line[0] == '#' || strings.HasPrefix(line, "//") {
 			continue
@@ -234,61 +276,81 @@ func classifyRuleSet(entries []string) (cp.RuleBehavior, []string, error) {
 	if len(entries) == 0 {
 		return cp.Classical, nil, errRuleSetEmpty
 	}
-	if slices.ContainsFunc(entries, func(entry string) bool { return strings.Contains(entry, ",") }) {
-		behavior, keys := classifyClassical(entries)
-		return behavior, keys, nil
-	}
-	cidrs := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if cidr, ok := parseCIDR(entry); ok {
-			cidrs = append(cidrs, cidr)
+		if strings.IndexByte(entry, ',') >= 0 {
+			behavior, keys := classifyClassical(entries)
+			return behavior, keys, nil
 		}
 	}
-	switch len(cidrs) {
-	case 0:
-		return cp.Domain, entries, nil
-	case len(entries):
-		return cp.IPCIDR, cidrs, nil
+	var cidrs []string
+	seenDomain := false
+	for _, entry := range entries {
+		if cidr, ok := parseCIDR(entry); ok {
+			if seenDomain {
+				return cp.Classical, nil, errRuleSetMixed
+			}
+			if cidrs == nil {
+				cidrs = make([]string, 0, len(entries))
+			}
+			cidrs = append(cidrs, cidr)
+		} else {
+			if len(cidrs) > 0 {
+				return cp.Classical, nil, errRuleSetMixed
+			}
+			seenDomain = true
+		}
 	}
-	return cp.Classical, nil, errRuleSetMixed
+	if len(cidrs) == 0 {
+		return cp.Domain, entries, nil
+	}
+	return cp.IPCIDR, cidrs, nil
 }
 
 func classifyClassical(entries []string) (cp.RuleBehavior, []string) {
-	domains := make([]string, 0, len(entries))
-	cidrs := make([]string, 0, len(entries))
+	var domains []string
+	var cidrs []string
 	for _, entry := range entries {
 		ruleType, value, ok := strings.Cut(entry, ",")
-		if !ok || strings.Contains(value, ",") {
+		if !ok || strings.IndexByte(value, ',') >= 0 {
 			return cp.Classical, nil
 		}
 		value = strings.TrimSpace(value)
 		switch strings.ToUpper(strings.TrimSpace(ruleType)) {
 		case "DOMAIN":
-			if !plainDomain(value) {
+			if len(cidrs) > 0 || !plainDomain(value) {
 				return cp.Classical, nil
+			}
+			if domains == nil {
+				domains = make([]string, 0, len(entries))
 			}
 			domains = append(domains, value)
 		case "DOMAIN-SUFFIX":
-			if !plainDomain(value) {
+			if len(cidrs) > 0 || !plainDomain(value) {
 				return cp.Classical, nil
+			}
+			if domains == nil {
+				domains = make([]string, 0, len(entries))
 			}
 			domains = append(domains, "+."+value)
 		case "IP-CIDR", "IP-CIDR6":
+			if len(domains) > 0 {
+				return cp.Classical, nil
+			}
 			if _, err := netip.ParsePrefix(value); err != nil {
 				return cp.Classical, nil
+			}
+			if cidrs == nil {
+				cidrs = make([]string, 0, len(entries))
 			}
 			cidrs = append(cidrs, value)
 		default:
 			return cp.Classical, nil
 		}
 	}
-	switch {
-	case len(cidrs) == 0:
+	if len(cidrs) == 0 {
 		return cp.Domain, domains
-	case len(domains) == 0:
-		return cp.IPCIDR, cidrs
 	}
-	return cp.Classical, nil
+	return cp.IPCIDR, cidrs
 }
 
 // A domain set reads a leading dot, "+" and "*" as wildcards.
@@ -297,8 +359,18 @@ func plainDomain(value string) bool {
 }
 
 func parseCIDR(entry string) (string, bool) {
-	if _, err := netip.ParsePrefix(entry); err == nil {
-		return entry, true
+	if entry == "" {
+		return "", false
+	}
+	hasColon := strings.IndexByte(entry, ':') >= 0
+	if !hasColon && (entry[0] < '0' || entry[0] > '9') {
+		return "", false
+	}
+	if strings.IndexByte(entry, '/') >= 0 {
+		if _, err := netip.ParsePrefix(entry); err == nil {
+			return entry, true
+		}
+		return "", false
 	}
 	if addr, err := netip.ParseAddr(entry); err == nil {
 		addr = addr.WithZone("")

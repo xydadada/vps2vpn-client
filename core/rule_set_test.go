@@ -236,3 +236,53 @@ func TestHandleCompileRuleSetReportsAFailedRequest(t *testing.T) {
 		t.Fatalf("details = %v, want the status code", methodErr.Details)
 	}
 }
+
+func BenchmarkRuleSetEntriesTextDomains(b *testing.B) {
+	var sb strings.Builder
+	sb.Grow(50000 * 24)
+	for i := 0; i < 50000; i++ {
+		sb.WriteString("+.sub")
+		sb.WriteString(strings.Repeat("a", i%8+1))
+		sb.WriteString(".example.com\n")
+	}
+	buf := []byte(sb.String())
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		format, entries := ruleSetEntries(buf)
+		if format != cp.TextRule || len(entries) != 50000 {
+			b.Fatalf("got %v %d", format, len(entries))
+		}
+	}
+}
+
+func BenchmarkClassifyRuleSetDomains(b *testing.B) {
+	entries := make([]string, 50000)
+	for i := range entries {
+		entries[i] = "+.service.example.com"
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		behavior, keys, err := classifyRuleSet(entries)
+		if err != nil || behavior != cp.Domain || len(keys) != 50000 {
+			b.Fatalf("got %v %d %v", behavior, len(keys), err)
+		}
+	}
+}
+
+func BenchmarkClassifyRuleSetMixedEarly(b *testing.B) {
+	entries := make([]string, 50000)
+	entries[0] = "example.com"
+	entries[1] = "192.0.2.0/24"
+	for i := 2; i < len(entries); i++ {
+		entries[i] = "sub.example.com"
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, _, err := classifyRuleSet(entries); err != errRuleSetMixed {
+			b.Fatalf("err = %v", err)
+		}
+	}
+}
