@@ -927,9 +927,10 @@ class VpsButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
     final disabled = onTap == null;
-    final bg = filled
-        ? (disabled ? p.accent.withValues(alpha: 0.45) : p.accent)
-        : p.card;
+    // The coral of the default theme is light for white text (2.6:1 in
+    // dark); a filled button darkens it until its label reads (#398).
+    final fill = filled ? vpsReadable(p.accent, p.accentInk, 4.5) : p.card;
+    final bg = filled && disabled ? fill.withValues(alpha: 0.45) : fill;
     final fg = disabled
         ? (filled ? p.accentInk.withValues(alpha: 0.85) : p.muted)
         : (filled ? p.accentInk : p.text);

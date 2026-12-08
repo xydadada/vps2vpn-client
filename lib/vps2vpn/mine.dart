@@ -924,35 +924,44 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
                       overflow: TextOverflow.ellipsis,
                       style: vpsText(p, size: 14.5, weight: FontWeight.w600),
                     ),
-                    Text(
-                      [
-                        if (selected) tr(context, '使用中', 'In use'),
-                        if (busy)
-                          tr(context, '正在更新…', 'Updating…')
-                        else if (updated != null)
-                          tr(
-                            context,
-                            '上次更新：${_ago(context, updated)}',
-                            'Updated ${_ago(context, updated)}',
+                    // Only "in use" takes the accent; the rest is a note,
+                    // and in the accent it read like an error (#398).
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          if (selected)
+                            TextSpan(
+                              text: tr(context, '使用中', 'In use'),
+                              style: TextStyle(color: p.accent),
+                            ),
+                          TextSpan(
+                            text: [
+                              if (selected) '',
+                              if (busy)
+                                tr(context, '正在更新…', 'Updating…')
+                              else if (updated != null)
+                                tr(
+                                  context,
+                                  '上次更新：${_ago(context, updated)}',
+                                  'Updated ${_ago(context, updated)}',
+                                ),
+                              if (!busy &&
+                                  health != null &&
+                                  health.ok &&
+                                  health.changedAt != null &&
+                                  DateTime.now().difference(health.changedAt!) <
+                                      vpsNewNodeFor &&
+                                  health.added.isNotEmpty)
+                                tr(
+                                  context,
+                                  '新增 ${health.added.length} 个节点',
+                                  '${health.added.length} new nodes',
+                                ),
+                            ].join(' · '),
                           ),
-                        if (!busy &&
-                            health != null &&
-                            health.ok &&
-                            health.changedAt != null &&
-                            DateTime.now().difference(health.changedAt!) <
-                                vpsNewNodeFor &&
-                            health.added.isNotEmpty)
-                          tr(
-                            context,
-                            '新增 ${health.added.length} 个节点',
-                            '${health.added.length} new nodes',
-                          ),
-                      ].join(' · '),
-                      style: vpsText(
-                        p,
-                        size: 12.5,
-                        color: selected ? p.accent : p.soft,
+                        ],
                       ),
+                      style: vpsText(p, size: 12.5, color: p.soft),
                     ),
                   ],
                 ),
