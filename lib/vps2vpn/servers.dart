@@ -175,6 +175,12 @@ bool _isGroupType(String type) => const {
 class _VpsServersPageState extends ConsumerState<VpsServersPage> {
   String? _groupName;
   bool _testing = false;
+  // Cards hold their places while delays come in (#398): a run keeps the
+  // order it started with and sorts once at the end, and a node being
+  // retested ranks by its last result instead of dropping to the bottom.
+  List<String> _shownOrder = const [];
+  List<String>? _heldOrder;
+  final _settled = <String, int>{};
   bool _testingAi = false;
   var _aiRun = 0;
 
@@ -272,14 +278,22 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
 
   Future<void> _test(Group group, {bool tell = false}) async {
     if (_testing) return;
-    setState(() => _testing = true);
+    setState(() {
+      _testing = true;
+      _heldOrder = _shownOrder;
+    });
     try {
       await ref
           .read(proxiesActionProvider.notifier)
           .delayTest(group.all, group.testUrl);
       if (tell && mounted) _tellTested(group);
     } finally {
-      if (mounted) setState(() => _testing = false);
+      if (mounted) {
+        setState(() {
+          _testing = false;
+          _heldOrder = null;
+        });
+      }
     }
   }
 
@@ -467,6 +481,13 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
         return c != 0 ? c : order[a.name]!.compareTo(order[b.name]!);
       });
     }
+    for (final MapEntry(:key, :value) in delays.entries) {
+      if (value != null && value != 0) _settled[key] = value;
+    }
+    int? settled(String name) => switch (delays[name]) {
+      0 => _settled[name] ?? 0,
+      final d => d,
+    };
     if (byLatency) {
       // Stable sort keeps the subscription order among equals; the smart and
       // AI lines stay on top because they are choices, not servers.
@@ -477,10 +498,22 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
         if (pa != pb) return pa - pb;
         final s = standing(a.name).compareTo(standing(b.name));
         if (s != 0) return s;
-        final c = _rank(delays[a.name]).compareTo(_rank(delays[b.name]));
+        final c = _rank(settled(a.name)).compareTo(_rank(settled(b.name)));
         return c != 0 ? c : order[a.name]!.compareTo(order[b.name]!);
       });
     }
+    final held = _heldOrder;
+    if (held != null) {
+      final at = {for (final (i, name) in held.indexed) name: i};
+      final order = {for (final (i, x) in proxies.indexed) x.name: i};
+      proxies.sort((a, b) {
+        final c = (at[a.name] ?? held.length).compareTo(
+          at[b.name] ?? held.length,
+        );
+        return c != 0 ? c : order[a.name]!.compareTo(order[b.name]!);
+      });
+    }
+    _shownOrder = [for (final proxy in proxies) proxy.name];
     return VpsPage(
       title: tr(context, '节点', 'Nodes'),
       subtitle: selectable
