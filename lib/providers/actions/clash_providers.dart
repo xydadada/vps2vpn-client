@@ -25,8 +25,9 @@ class ClashProvidersAction extends _$ClashProvidersAction {
     final latest = before == null ? null : await _stored(provider.id);
     if (before != null &&
         (latest == null || latest.fileName != before.fileName)) {
+      // Awaited: callers read the cache as soon as this returns.
       if (latest?.fileName != compiled.fileName) {
-        unawaited(_clearCache(compiled));
+        await _clearCache(compiled);
       }
       return latest ?? compiled;
     }
