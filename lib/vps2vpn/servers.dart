@@ -1194,22 +1194,15 @@ class _DelayCellState extends State<_DelayCell> {
             size: 15,
             color: p.soft,
           )
-        // "2504 ms" no longer breaks onto two lines in its 52 px (#398).
-        : FittedBox(
+        : Text(
+            widget.text,
             key: ValueKey(widget.text),
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerRight,
-            child: Text(
-              widget.text,
-              maxLines: 1,
-              softWrap: false,
-              textAlign: TextAlign.right,
-              style: vpsText(
-                p,
-                size: 12.5,
-                weight: FontWeight.w600,
-                color: widget.color,
-              ),
+            textAlign: TextAlign.right,
+            style: vpsText(
+              p,
+              size: 12.5,
+              weight: FontWeight.w600,
+              color: widget.color,
             ),
           );
     return MouseRegion(
