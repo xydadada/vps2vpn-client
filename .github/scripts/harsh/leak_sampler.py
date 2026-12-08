@@ -86,7 +86,7 @@ with open(os.path.join(out, 'samples.csv'), 'w', newline='') as f:
     w.writerow(['t', 'phase', 'privateMB', 'workingMB', 'handles', 'dartUsedMB', 'dartCapMB', 'dartExtMB'])
     while True:
         p = phase()
-        if p != last or time.time() - last_profile > 1200:
+        if p != last or time.time() - last_profile > 600:
             if ws: profile(f'{int(time.time() - t0):05d}-{p}')
             last = p
             last_profile = time.time()
@@ -100,4 +100,4 @@ with open(os.path.join(out, 'samples.csv'), 'w', newline='') as f:
         f.flush()
         if p == 'done':
             break
-        time.sleep(60)
+        time.sleep(30)

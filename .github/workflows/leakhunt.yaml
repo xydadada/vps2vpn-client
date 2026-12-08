@@ -21,9 +21,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [minimized, visible]
+        scenario: [minimized, visible, hidden, toggling]
     runs-on: windows-2022
-    timeout-minutes: 240
+    timeout-minutes: 120
     steps:
       - run: git config --global core.longpaths true
       - uses: actions/checkout@v4

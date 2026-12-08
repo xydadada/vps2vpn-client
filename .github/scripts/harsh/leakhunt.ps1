@@ -1,7 +1,7 @@
 # Temporary leak hunt (not for merge): a profile build of vps2vpn, connected,
 # through idle, minimized, hidden and core-restart phases, sampling process
 # memory and the Dart VM's own heap numbers through the VM service.
-param([Parameter(Mandatory)][string]$AppExe, [string]$Out = 'leak', [ValidateSet('minimized', 'visible')][string]$Scenario = 'minimized')
+param([Parameter(Mandatory)][string]$AppExe, [string]$Out = 'leak', [ValidateSet('minimized', 'visible', 'hidden', 'toggling')][string]$Scenario = 'minimized')
 . (Join-Path $PSScriptRoot 'lib.ps1')
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
@@ -56,18 +56,19 @@ try {
     }
   }
 
-  if ($Scenario -eq 'minimized') {
-    Phase 'visible'; [LeakWin]::ShowWindow($hwnd, 9) | Out-Null; Start-Sleep 600
-    Phase 'minimized'; [LeakWin]::ShowWindow($hwnd, 6) | Out-Null; Start-Sleep 4800
-    Phase 'hidden'; [LeakWin]::ShowWindow($hwnd, 0) | Out-Null; Start-Sleep 1800
-  } else {
-    Phase 'visible'; [LeakWin]::ShowWindow($hwnd, 9) | Out-Null; Start-Sleep 7200
+  # One window state for about an hour, then a short toggle and the end.
+  Phase 'visible'; [LeakWin]::ShowWindow($hwnd, 9) | Out-Null; Start-Sleep 300
+  switch ($Scenario) {
+    'minimized' { Phase 'minimized'; [LeakWin]::ShowWindow($hwnd, 6) | Out-Null; Start-Sleep 3300 }
+    'hidden' { Phase 'hidden'; [LeakWin]::ShowWindow($hwnd, 0) | Out-Null; Start-Sleep 3300 }
+    'toggling' { Phase 'toggle'; Toggle 55 }
+    default { Phase 'visible-long'; Start-Sleep 3300 }
   }
-  Phase 'toggling'; Toggle 15
+  Phase 'toggling'; Toggle 5
   Test-Through $port 'leak late'
   Phase 'visible-end'
   [LeakWin]::ShowWindow($hwnd, 9) | Out-Null
-  Start-Sleep 300
+  Start-Sleep 120
   Phase 'done'
   Start-Sleep 70
   Test-AppAlive 'leak end'
