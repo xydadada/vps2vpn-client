@@ -1,0 +1,70 @@
+diff --git a/adapter/outboundgroup/urltest.go b/adapter/outboundgroup/urltest.go
+index 791d10f..9da8d37 100644
+--- a/adapter/outboundgroup/urltest.go
++++ b/adapter/outboundgroup/urltest.go
+@@ -5,6 +5,7 @@ import (
+ 	"encoding/json"
+ 	"errors"
+ 	"math"
++	"sync"
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/common/callback"
+@@ -23,6 +24,7 @@ type URLTestOption struct {
+ 
+ type URLTest struct {
+ 	*GroupBase
++	selectedMu     sync.RWMutex
+ 	selected       string
+ 	testUrl        string
+ 	expectedStatus string
+@@ -51,8 +53,24 @@ func (u *URLTest) Set(name string) error {
+ 	return nil
+ }
+ 
+-func (u *URLTest) ForceSet(name string) {
++func (u *URLTest) selectedName() string {
++	u.selectedMu.RLock()
++	defer u.selectedMu.RUnlock()
++	return u.selected
++}
++
++func (u *URLTest) setSelected(name string) {
++	u.selectedMu.Lock()
+ 	u.selected = name
++	u.selectedMu.Unlock()
++}
++
++func (u *URLTest) ResetFastCache() {
++	u.fastSingle.Reset()
++}
++
++func (u *URLTest) ForceSet(name string) {
++	u.setSelected(name)
+ 	u.fastSingle.Reset()
+ }
+ 
+@@ -113,12 +131,12 @@ func (u *URLTest) fast(touch bool) C.Proxy {
+ 	})
+ 	elm, _, shared := u.fastSingle.Do(func() (C.Proxy, error) {
+ 		proxies := u.GetProxies(touch)
+-		if u.selected != "" {
++		if selected := u.selectedName(); selected != "" {
+ 			for _, proxy := range proxies {
+ 				if !proxy.AliveForTestUrl(u.testUrl) {
+ 					continue
+ 				}
+-				if proxy.Name() == u.selected {
++				if proxy.Name() == selected {
+ 					u.fastNode = proxy
+ 					return proxy, nil
+ 				}
+@@ -183,7 +201,7 @@ func (u *URLTest) MarshalJSON() ([]byte, error) {
+ 		"all":            all,
+ 		"testUrl":        u.testUrl,
+ 		"expectedStatus": u.expectedStatus,
+-		"fixed":          u.selected,
++		"fixed":          u.selectedName(),
+ 		"hidden":         u.Hidden(),
+ 		"icon":           u.Icon(),
+ 		"emptyFallback":  u.EmptyFallback().Name(),

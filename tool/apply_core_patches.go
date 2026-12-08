@@ -24,6 +24,13 @@ var fallbackPatch = patchSpec{
 	after:    "c712aee4c8ee69dcfb15e674addb330bf4bed589",
 }
 
+var urltestPatch = patchSpec{
+	revision: "5b453f80dbcee6b3ecfb0415bcace24a48c88707",
+	diff:     "1c559abb553331a58a80089b8a5a20207379c898",
+	before:   "791d10f37f613ace1cadf0467240e04e487c0231",
+	after:    "9da8d3790740cfede5c5d5fa46a1d1cf2eb7b3d6",
+}
+
 var controllerPatch = patchSpec{
 	revision: "5b453f80dbcee6b3ecfb0415bcace24a48c88707",
 	diff:     "7e5d6c980ab7f5e514fde3e43ba4be8e46346442",
@@ -57,6 +64,8 @@ const controllerSource = "hub/route/server.go"
 const controllerDiff = "tool/patches/clash-meta-controller-lifecycle.patch"
 const fallbackSource = "adapter/outboundgroup/fallback.go"
 const fallbackDiff = "tool/patches/clash-meta-fallback-concurrency.patch"
+const urltestSource = "adapter/outboundgroup/urltest.go"
+const urltestDiff = "tool/patches/clash-meta-urltest-concurrency.patch"
 const websocketSource = "transport/vmess/websocket.go"
 const websocketDiff = "tool/patches/clash-meta-websocket-control-bounds.patch"
 const expectedStatusSource = "adapter/provider/patch.go"
@@ -154,6 +163,9 @@ func main() {
 		err = applyControllerPatch(root, controllerPatch)
 		if err == nil {
 			err = applyVerifiedCorePatch(root, fallbackPatch, fallbackSource, fallbackDiff)
+		}
+		if err == nil {
+			err = applyVerifiedCorePatch(root, urltestPatch, urltestSource, urltestDiff)
 		}
 		if err == nil {
 			err = applyVerifiedCorePatch(root, websocketPatch, websocketSource, websocketDiff)

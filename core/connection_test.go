@@ -4,12 +4,16 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/adapter/provider"
+	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/constant"
 	cp "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/tunnel"
@@ -276,3 +280,186 @@ func TestNetworkResetRequestRunsOncePerHostSequence(t *testing.T) {
 		t.Fatalf("bare request: %+v, resets %d", bare, shared.resets)
 	}
 }
+
+type nestedProvider struct {
+	fakeProxyProvider
+	proxies []constant.Proxy
+	onCheck func(name string)
+}
+
+func (p *nestedProvider) Proxies() []constant.Proxy { return p.proxies }
+func (p *nestedProvider) HealthCheck()              { p.onCheck(p.name) }
+
+type resettableGroupAdapter struct {
+	providerGroupAdapter
+	resets atomic.Int32
+}
+
+func (g *resettableGroupAdapter) ResetFastCache() { g.resets.Add(1) }
+
+func TestNetworkResetChecksNestedSmartGroupsBottomUp(t *testing.T) {
+	var mu sync.Mutex
+	var order []string
+	events := make(chan string, 10)
+	record := func(name string) {
+		mu.Lock()
+		order = append(order, name)
+		mu.Unlock()
+		events <- name
+	}
+
+	leafSG := &resettableGroupAdapter{providerGroupAdapter: providerGroupAdapter{
+		ProxyAdapter: outbound.NewRejectWithOption(outbound.RejectOption{Name: "SG"}),
+	}}
+	leafSG.providers = []cp.ProxyProvider{&nestedProvider{fakeProxyProvider: fakeProxyProvider{name: "SG"}, onCheck: record}}
+	sgProxy := adapter.NewProxy(leafSG)
+
+	leafUS := &resettableGroupAdapter{providerGroupAdapter: providerGroupAdapter{
+		ProxyAdapter: outbound.NewRejectWithOption(outbound.RejectOption{Name: "US"}),
+	}}
+	leafUS.providers = []cp.ProxyProvider{&nestedProvider{fakeProxyProvider: fakeProxyProvider{name: "US"}, onCheck: record}}
+	usProxy := adapter.NewProxy(leafUS)
+
+	cheapProxy := adapter.NewProxy(&providerGroupAdapter{
+		ProxyAdapter: outbound.NewRejectWithOption(outbound.RejectOption{Name: vpsCheapGroup}),
+		providers: []cp.ProxyProvider{&nestedProvider{
+			fakeProxyProvider: fakeProxyProvider{name: vpsCheapGroup},
+			proxies:           []constant.Proxy{sgProxy, usProxy},
+			onCheck:           record,
+		}},
+	})
+
+	aiProxy := adapter.NewProxy(&providerGroupAdapter{
+		ProxyAdapter: outbound.NewRejectWithOption(outbound.RejectOption{Name: vpsAIGroup}),
+		providers: []cp.ProxyProvider{&nestedProvider{
+			fakeProxyProvider: fakeProxyProvider{name: vpsAIGroup},
+			proxies:           []constant.Proxy{sgProxy},
+			onCheck:           record,
+		}},
+	})
+
+	smartProxy := adapter.NewProxy(&providerGroupAdapter{
+		ProxyAdapter: outbound.NewRejectWithOption(outbound.RejectOption{Name: vpsSmartGroup}),
+		providers: []cp.ProxyProvider{&nestedProvider{
+			fakeProxyProvider: fakeProxyProvider{name: vpsSmartGroup},
+			proxies:           []constant.Proxy{cheapProxy},
+			onCheck:           record,
+		}},
+	})
+
+	otherProxy := adapter.NewProxy(&providerGroupAdapter{
+		ProxyAdapter: outbound.NewRejectWithOption(outbound.RejectOption{Name: "Other"}),
+		providers:    []cp.ProxyProvider{&nestedProvider{fakeProxyProvider: fakeProxyProvider{name: "Other"}, onCheck: record}},
+	})
+	unrelatedProxy := adapter.NewProxy(&providerGroupAdapter{
+		ProxyAdapter: outbound.NewRejectWithOption(outbound.RejectOption{Name: "Proxy"}),
+		providers: []cp.ProxyProvider{&nestedProvider{
+			fakeProxyProvider: fakeProxyProvider{name: "Proxy"},
+			proxies:           []constant.Proxy{otherProxy},
+			onCheck:           record,
+		}},
+	})
+
+	tunnel.UpdateProxies(map[string]constant.Proxy{
+		"SG":          sgProxy,
+		"US":          usProxy,
+		vpsCheapGroup: cheapProxy,
+		vpsAIGroup:    aiProxy,
+		vpsSmartGroup: smartProxy,
+		"Other":       otherProxy,
+		"Proxy":       unrelatedProxy,
+	}, nil)
+	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+
+	handleHostNetworkChanged()
+
+	for range 5 {
+		select {
+		case <-events:
+		case <-time.After(5 * time.Second):
+			mu.Lock()
+			got := slices.Clone(order)
+			mu.Unlock()
+			t.Fatalf("timed out waiting for smart group checks; got %v", got)
+		}
+	}
+	select {
+	case extra := <-events:
+		t.Fatalf("unexpected health check %q", extra)
+	case <-time.After(80 * time.Millisecond):
+	}
+
+	mu.Lock()
+	got := slices.Clone(order)
+	mu.Unlock()
+	pos := make(map[string]int, len(got))
+	for i, name := range got {
+		pos[name] = i
+	}
+	for _, leaf := range []string{"SG", "US"} {
+		for _, mid := range []string{vpsCheapGroup, vpsAIGroup} {
+			if pos[leaf] > pos[mid] {
+				t.Fatalf("leaf %s ran after mid group %s in %v", leaf, mid, got)
+			}
+		}
+	}
+	if pos[vpsCheapGroup] > pos[vpsSmartGroup] {
+		t.Fatalf("tier group ran after smart group in %v", got)
+	}
+	if leafSG.resets.Load() != 2 || leafUS.resets.Load() != 2 {
+		t.Fatalf("leaf cache resets = %d, %d; want 2 each", leafSG.resets.Load(), leafUS.resets.Load())
+	}
+}
+
+func TestHostNetworkChangedAndResetClearUDPCheckHold(t *testing.T) {
+	raw := config.DefaultRawConfig()
+	raw.Proxy = []map[string]any{
+		vpsHy2("SG Hysteria2", "192.0.2.1"),
+		vpsReality("SG Reality", "192.0.2.1"),
+	}
+	raw.ProxyGroup = []map[string]any{
+		{"name": "SG", "type": "url-test", "proxies": []any{"SG Hysteria2", "SG Reality"},
+			"url": vpsProbeURL, "interval": 300, "tolerance": 50, "lazy": true},
+	}
+	raw.Rule = []string{"MATCH,SG"}
+	cfg, err := vpsParse(t, raw)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	tunnel.UpdateProxies(cfg.Proxies, cfg.Providers)
+	t.Cleanup(func() {
+		udpCheckState.reset()
+		tunnel.UpdateProxies(nil, nil)
+	})
+
+	_, groups := currentUDPGroups()
+	sg := groups["SG"]
+	if sg == nil {
+		t.Fatal("missing SG group")
+	}
+
+	for _, test := range []struct {
+		name string
+		call func()
+	}{
+		{"hostNetworkChanged", handleHostNetworkChanged},
+		{"resetNetwork", handleResetNetwork},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			sg.ForceSet("SG Reality")
+			udpCheckState.mu.Lock()
+			udpCheckState.groups["SG"] = &udpGroupState{id: sg, heldOn: "SG Reality", heldFrom: "SG Hysteria2"}
+			udpCheckState.mu.Unlock()
+
+			test.call()
+
+			if got := groupFixed(sg); got != "" {
+				t.Fatalf("fixed after %s = %q, want cleared", test.name, got)
+			}
+			if held := udpCheckState.reset(); len(held) != 0 {
+				t.Fatalf("udpCheckState still holds %v", held)
+			}
+		})
+	}
+}
+

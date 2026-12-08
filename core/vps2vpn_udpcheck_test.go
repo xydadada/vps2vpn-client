@@ -2,9 +2,11 @@ package core
 
 import (
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/tunnel"
 )
@@ -174,3 +176,40 @@ func TestUDPProbeURLsAndFallbackRetry(t *testing.T) {
 		t.Fatalf("custom udpProbeURLs = %v", custom)
 	}
 }
+
+func TestURLTestForceSetConcurrentReads(t *testing.T) {
+	raw := config.DefaultRawConfig()
+	raw.Proxy = []map[string]any{
+		vpsHy2("SG Hysteria2", "192.0.2.1"),
+		vpsReality("SG Reality", "192.0.2.1"),
+	}
+	raw.ProxyGroup = []map[string]any{
+		{"name": "SG", "type": "url-test", "proxies": []any{"SG Hysteria2", "SG Reality"},
+			"url": vpsProbeURL, "interval": 300, "tolerance": 50, "lazy": true},
+	}
+	raw.Rule = []string{"MATCH,SG"}
+	cfg, err := vpsParse(t, raw)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	ut := cfg.Proxies["SG"].Adapter().(*outboundgroup.URLTest)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range 100 {
+			ut.ForceSet("SG Reality")
+			ut.ForceSet("")
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 100 {
+			_ = ut.Now()
+			_, _ = ut.MarshalJSON()
+		}
+	}()
+	wg.Wait()
+}
+

@@ -1,6 +1,9 @@
 package core
 
 import (
+	"reflect"
+	"sync"
+
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/constant"
 	cp "github.com/metacubex/mihomo/constant/provider"
@@ -71,6 +74,7 @@ func handleClearDnsCache() {
 func handleNetworkChanged() {
 	handleClearDnsCache()
 	bumpRouteEpoch()
+	udpCheckNetworkChanged()
 }
 
 // A connection that went out over a network the device has left hangs until
@@ -96,7 +100,6 @@ func handleHostNetworkChanged() {
 // cannot reach is left before the traffic piles onto it.
 func handleNetworkReset() {
 	handleResetNetwork()
-	udpCheckNetworkChanged()
 	checkSmartGroups()
 }
 
@@ -104,22 +107,126 @@ type providerGroup interface {
 	Providers() []cp.ProxyProvider
 }
 
-func checkSmartGroups() {
-	// AllProxies reads under the config lock; Proxies() raced a reload (#309).
-	proxies := tunnel.AllProxies()
-	for _, name := range []string{vpsSmartGroup, vpsAIGroup} {
-		proxy, ok := proxies[name]
-		if !ok {
-			continue
+type fastCacheResetter interface {
+	ResetFastCache()
+}
+
+type groupCheck struct {
+	name  string
+	group providerGroup
+	reset fastCacheResetter
+}
+
+func smartGroupWaves(proxies map[string]constant.Proxy) [][]groupCheck {
+	height := make(map[string]int)
+	visiting := make(map[string]bool)
+	var byWave [][]groupCheck
+
+	var dfs func(name string, proxy constant.Proxy) (int, bool)
+	dfs = func(name string, proxy constant.Proxy) (int, bool) {
+		if h, done := height[name]; done {
+			return h, true
+		}
+		if visiting[name] || proxy == nil {
+			return -1, false
 		}
 		group, ok := proxy.Adapter().(providerGroup)
 		if !ok {
-			continue
+			return -1, false
 		}
+		visiting[name] = true
+		maxChild := -1
 		for _, pd := range group.Providers() {
-			safeGo("health check "+name, pd.HealthCheck)
+			for _, member := range pd.Proxies() {
+				if member == nil {
+					continue
+				}
+				child := member
+				childName := member.Name()
+				if _, isGroup := child.Adapter().(providerGroup); !isGroup {
+					if childName == "" {
+						continue
+					}
+					mapped, exists := proxies[childName]
+					if !exists {
+						continue
+					}
+					child = mapped
+				}
+				if childName == "" || visiting[childName] {
+					continue
+				}
+				if ch, childIsGroup := dfs(childName, child); childIsGroup && ch > maxChild {
+					maxChild = ch
+				}
+			}
+		}
+		delete(visiting, name)
+		h := maxChild + 1
+		height[name] = h
+		for len(byWave) <= h {
+			byWave = append(byWave, nil)
+		}
+		reset, _ := proxy.Adapter().(fastCacheResetter)
+		byWave[h] = append(byWave[h], groupCheck{name: name, group: group, reset: reset})
+		return h, true
+	}
+
+	for _, name := range []string{vpsSmartGroup, vpsAIGroup} {
+		if proxy, ok := proxies[name]; ok {
+			dfs(name, proxy)
 		}
 	}
+	return byWave
+}
+
+func providerIdentity(pd cp.ProxyProvider) (any, bool) {
+	rv := reflect.ValueOf(pd)
+	if rv.IsValid() && rv.Comparable() {
+		return pd, true
+	}
+	return nil, false
+}
+
+func checkSmartGroups() {
+	waves := smartGroupWaves(tunnel.AllProxies())
+	if len(waves) == 0 {
+		return
+	}
+	safeGo("health check smart groups", func() {
+		checked := make(map[any]struct{})
+		for _, wave := range waves {
+			for _, gc := range wave {
+				if gc.reset != nil {
+					gc.reset.ResetFastCache()
+				}
+			}
+			var wg sync.WaitGroup
+			for _, gc := range wave {
+				for _, pd := range gc.group.Providers() {
+					if id, ok := providerIdentity(pd); ok {
+						if _, done := checked[id]; done {
+							continue
+						}
+						checked[id] = struct{}{}
+					}
+					provider := pd
+					label := gc.name
+					wg.Add(1)
+					safeGo("health check "+label, func() {
+						defer wg.Done()
+						provider.HealthCheck()
+					})
+				}
+			}
+			wg.Wait()
+			for _, gc := range wave {
+				if gc.reset != nil {
+					gc.reset.ResetFastCache()
+				}
+			}
+		}
+	})
 }
 
 type networkResetter interface{ ResetNetwork() }
