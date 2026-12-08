@@ -1361,12 +1361,17 @@ class _PowerRingState extends State<_PowerRing> with TickerProviderStateMixin {
         _still ? _fill.value = 1 : _fill.animateTo(1, curve: VpsMotion.settle);
       }
     }
-    if (widget.on && !_still) {
+    // The glow breathes only while connecting. One that never stops redraws
+    // the window every frame for as long as it is open, and the UI process
+    // grew about 40 MB an hour on Windows while it did (#374).
+    if (widget.on && widget.busy && !_still) {
       if (!_breath.isAnimating) _breath.repeat(reverse: true);
     } else {
       _breath
         ..stop()
         ..value = 1;
+    }
+    if (!widget.on || _still) {
       _ripple
         ..stop()
         ..value = 0;
