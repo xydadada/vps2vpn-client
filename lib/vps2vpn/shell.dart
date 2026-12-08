@@ -112,19 +112,12 @@ class VpsShell extends StatelessWidget {
                   }
                   return Stack(
                     children: [
-                      // Pages run under the glass bar, as its acrylic
-                      // expects, and pad their end by the bar so the last
-                      // card scrolls clear of it; cut off at the bar's top
-                      // edge, a card read as broken at small sizes (#398).
-                      Positioned.fill(
-                        child: MediaQuery(
-                          data: MediaQuery.of(context).copyWith(
-                            padding: MediaQuery.paddingOf(
-                              context,
-                            ).copyWith(bottom: _barClearance),
-                          ),
-                          child: body,
-                        ),
+                      Positioned(
+                        left: 0,
+                        top: 0,
+                        right: 0,
+                        bottom: _barClearance,
+                        child: body,
                       ),
                       Positioned(
                         left: 16,
@@ -148,8 +141,8 @@ class VpsShell extends StatelessWidget {
   }
 }
 
-/// The floating bar (66 tall, 16 off the bottom) and a gap above it: the
-/// bottom padding pages get, so their last card scrolls clear of the bar.
+/// The floating bar (66 tall, 16 off the bottom) and a gap above it: pages
+/// end here, so no card is cut off under the bar.
 const _barClearance = 90.0;
 
 const _wideFrom = 760.0;
@@ -679,9 +672,8 @@ class VpsPage extends StatelessWidget {
           side,
           wide ? 30 : 18,
           side,
-          // Below 760 the floating bar's clearance comes as bottom padding.
-          (MediaQuery.sizeOf(context).width < 760 ? 10 : 36) +
-              MediaQuery.paddingOf(context).bottom,
+          // Below 760 the page already ends above the floating bar.
+          MediaQuery.sizeOf(context).width < 760 ? 10 : 36,
         );
         Widget column(Widget child) => Center(
           child: ConstrainedBox(
