@@ -87,10 +87,10 @@ void main() {
   });
 
   test('large finite billing rates are not narrowed to int64', () {
-    expect(vpsRateText(1e100), '1e+100×');
-    expect(vpsRateText(0), '0×');
-    expect(vpsRateText(2), '2×');
-    expect(vpsRateText(0.5), '0.5×');
+    expect(vpsRateText(1e100), '×1e+100');
+    expect(vpsRateText(0), '×0');
+    expect(vpsRateText(2), '×2');
+    expect(vpsRateText(0.5), '×0.5');
   });
 
   test('a node reads without its country code, its rate as ×', () {
@@ -118,9 +118,9 @@ void main() {
 
   test('large finite rates do not clamp to the integer range', () {
     final rate = double.parse('1${List.filled(100, '0').join()}');
-    expect(vpsRateText(rate), '$rate×');
-    expect(vpsRateText(5), '5×');
-    expect(vpsRateText(0.5), '0.5×');
+    expect(vpsRateText(rate), '×$rate');
+    expect(vpsRateText(5), '×5');
+    expect(vpsRateText(0.5), '×0.5');
     for (final invalid in [
       double.infinity,
       double.negativeInfinity,

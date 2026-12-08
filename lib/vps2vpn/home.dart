@@ -367,7 +367,7 @@ final _englishPlace = RegExp(
 
 final _codeHead = RegExp(r'^([A-Za-z]{2})(?:[\s_|·-]+|(?=[^\x00-\x7F]))');
 
-/// "us 洛杉矶 · 5.0x" reads "洛杉矶 · 5×": the flag already names the country.
+/// "us 洛杉矶 · 5.0x" reads "洛杉矶 · ×5": the flag already names the country.
 String vpsNodeLabel(BuildContext context, String raw) {
   final (:name, :rate) = vpsNodeTitle(context, raw);
   return rate == null ? name : '$name · ${vpsRateText(rate)}';
@@ -468,7 +468,8 @@ String _rateText(double rate) => !rate.isFinite
     ? rate.toStringAsFixed(0)
     : '$rate';
 
-String vpsRateText(double rate) => '${_rateText(rate)}×';
+/// Written as the panel writes it in group names, "×2" (#398).
+String vpsRateText(double rate) => '×${_rateText(rate)}';
 
 /// The hidden built-in GLOBAL still controls traffic in global mode.
 Group? mainGroup(List<Group> groups, {Mode mode = Mode.rule}) {
