@@ -65,7 +65,10 @@ Future<void> _tickAndAgree(WidgetTester tester) async {
 
 /// [PrismApp] mounts the [BannerHost] above its navigator, so
 /// [Dialogs.showBanner] can reach it from `navigatorKey.currentContext`.
-Future<void> _pumpBannerHost(WidgetTester tester) async {
+Future<void> _pumpBannerHost(
+  WidgetTester tester, {
+  bool stacked = false,
+}) async {
   tester.view.physicalSize = const Size(1000, 800);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -84,6 +87,7 @@ Future<void> _pumpBannerHost(WidgetTester tester) async {
       child: PrismApp(
         navigatorKey: globalState.navigatorKey,
         supportedLocales: AppLocalizations.supportedLocales,
+        stackedBanners: stacked,
         builder: (context, child) {
           globalState.measure = MeasureScope.of(context);
           return child!;
@@ -460,6 +464,36 @@ void main() {
     expect(dialogs.lastErrorBanner?.text, 'could not read it');
     expect(find.text('could not read it'), findsNothing);
     expect(find.text('copied'), findsOneWidget);
+    expect(tester.takeException(), null);
+  });
+
+  testWidgets('banners posted while no frames are drawn do not pile up', (
+    tester,
+  ) async {
+    await _pumpBannerHost(tester, stacked: true);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    addTearDown(
+      () => tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      ),
+    );
+    expect(tester.binding.framesEnabled, isFalse);
+
+    for (var i = 0; i < 12; i++) {
+      dialogs.showBanner('while hidden $i', level: BannerLevel.error);
+      await tester.binding.delayed(const Duration(seconds: 5));
+    }
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+
+    expect(find.textContaining('while hidden'), findsNothing);
+    expect(dialogs.lastErrorBanner?.text, 'while hidden 11');
+
+    dialogs.showBanner('shown again');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('shown again'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
     expect(tester.takeException(), null);
   });
 

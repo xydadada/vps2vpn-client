@@ -255,6 +255,11 @@ class Dialogs {
         return;
       }
     }
+    // BannerHost drops a banner only when its exit animation ends, which never
+    // happens without frames (hidden or minimized window), so they pile up (#374).
+    if (!WidgetsBinding.instance.framesEnabled) {
+      return;
+    }
     final context = rootNavigatorKey.currentContext;
     if (context == null) {
       return;
