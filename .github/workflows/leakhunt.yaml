@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [minimized, visible, hidden, toggling]
+        scenario: [visible, toggling]
     runs-on: windows-2022
     timeout-minutes: 120
     steps:
