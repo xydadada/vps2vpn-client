@@ -126,7 +126,7 @@ void main() {
       double.negativeInfinity,
       double.nan,
     ]) {
-      expect(vpsRateText(invalid), '?×');
+      expect(vpsRateText(invalid), '×?');
     }
   });
 
