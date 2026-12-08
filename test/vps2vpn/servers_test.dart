@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fl_clash/common/preferences.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -22,11 +24,21 @@ class _Proxies extends ProxiesAction {
   Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) async {}
 }
 
+/// A delay run that lasts until the test lets it end.
+class _HeldProxies extends _Proxies {
+  static Completer<void> run = Completer();
+
+  @override
+  Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) => run.future;
+}
+
 Future<ProviderContainer> _pumpPage(
   WidgetTester tester, {
   required List<Group> groups,
   String? selected,
   Locale locale = const Locale('en'),
+  _Proxies Function() proxies = _Proxies.new,
+  bool settle = true,
 }) async {
   const profile = Profile(
     id: 1,
@@ -42,7 +54,7 @@ Future<ProviderContainer> _pumpPage(
       for (final group in groups)
         selectedProxyNameProvider(group.name).overrideWithValue(selected),
       isStartProvider.overrideWithValue(false),
-      proxiesActionProvider.overrideWith(_Proxies.new),
+      proxiesActionProvider.overrideWith(proxies),
     ],
   );
   addTearDown(container.dispose);
@@ -57,7 +69,12 @@ Future<ProviderContainer> _pumpPage(
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+    await tester.pump();
+  }
   return container;
 }
 
@@ -199,6 +216,68 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('cards hold their places while delays come in', (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    _HeldProxies.run = Completer();
+    addTearDown(() {
+      if (!_HeldProxies.run.isCompleted) _HeldProxies.run.complete();
+    });
+    final container = await _pumpPage(
+      tester,
+      proxies: _HeldProxies.new,
+      settle: false,
+      groups: const [
+        Group(
+          name: 'Held order',
+          type: GroupType.Selector,
+          all: [
+            Proxy(name: 'Alpha', type: 'Vless'),
+            Proxy(name: 'Bravo', type: 'Vless'),
+            Proxy(name: 'Charlie', type: 'Vless'),
+          ],
+        ),
+      ],
+    );
+    final url = container.read(realTestUrlProvider());
+    Future<void> delays(Map<String, int> values) async {
+      container.read(delayDataSourceProvider.notifier).setDelays([
+        for (final MapEntry(:key, :value) in values.entries)
+          Delay(name: key, url: url, value: value),
+      ]);
+      await tester.pump();
+    }
+
+    List<String> order() {
+      final names = ['Alpha', 'Bravo', 'Charlie'];
+      return names
+        ..sort(
+          (a, b) => tester
+              .getTopLeft(find.text(a))
+              .dy
+              .compareTo(tester.getTopLeft(find.text(b)).dy),
+        );
+    }
+
+    expect(order(), ['Alpha', 'Bravo', 'Charlie']);
+    // The automatic run on opening is still going: results do not move cards.
+    await delays({'Charlie': 50, 'Bravo': 100, 'Alpha': 200});
+    expect(order(), ['Alpha', 'Bravo', 'Charlie']);
+
+    _HeldProxies.run.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(order(), ['Charlie', 'Bravo', 'Alpha']);
+
+    // Retesting the fastest keeps it on top until its new result is in.
+    await delays({'Charlie': 0});
+    expect(order(), ['Charlie', 'Bravo', 'Alpha']);
+    await delays({'Charlie': 300});
+    expect(order(), ['Bravo', 'Alpha', 'Charlie']);
+    expect(tester.takeException(), isNull);
+  });
 
   test('one to three cards per row, as before', () {
     expect(vpsNodeColumns(300), 1);
