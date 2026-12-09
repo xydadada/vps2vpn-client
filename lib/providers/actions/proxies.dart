@@ -15,10 +15,12 @@ class _DelayTestTarget {
 typedef _DelayTestBatch = ({List<Proxy> proxies, String? testUrl});
 
 class _DelayTestJob {
-  _DelayTestJob(Iterable<String> keys, this.timeout) : held = keys.toSet();
+  _DelayTestJob(Iterable<String> keys, this.timeout, {this.diagnostic = false})
+    : held = keys.toSet();
 
   final Set<String> held;
   final Duration timeout;
+  final bool diagnostic;
   final Set<String> startedOnDispatch = {};
   bool cancelled = false;
 }
@@ -431,8 +433,15 @@ class ProxiesAction extends _$ProxiesAction {
     ]);
   }
 
-  Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) async {
-    await _runDelayTests([(proxies: proxies, testUrl: testUrl)]);
+  /// A [diagnostic] test times any answer and leaves the group health alone.
+  Future<void> delayTest(
+    List<Proxy> proxies, [
+    String? testUrl,
+    bool diagnostic = false,
+  ]) async {
+    await _runDelayTests([
+      (proxies: proxies, testUrl: testUrl),
+    ], diagnostic: diagnostic);
     ref.read(sortNumProvider.notifier).add();
   }
 
@@ -505,7 +514,10 @@ class ProxiesAction extends _$ProxiesAction {
     return targets;
   }
 
-  Future<void> _runDelayTests(List<_DelayTestBatch> batches) async {
+  Future<void> _runDelayTests(
+    List<_DelayTestBatch> batches, {
+    bool diagnostic = false,
+  }) async {
     final targets = _resolveDelayTestTargets(batches);
     if (targets.isEmpty) {
       return;
@@ -514,6 +526,7 @@ class ProxiesAction extends _$ProxiesAction {
     final job = _DelayTestJob(
       targets.map((target) => target.key),
       Duration(milliseconds: ref.read(appSettingProvider).delayTestTimeout),
+      diagnostic: diagnostic,
     );
     _delayTestJobs.add(job);
     // TaskPool.run starts a task synchronously while it has an idle slot.
@@ -555,6 +568,7 @@ class ProxiesAction extends _$ProxiesAction {
           proxyName: target.proxyName,
           testUrl: target.testUrl,
           timeout: job.timeout.inMilliseconds,
+          diagnostic: job.diagnostic,
         ),
       );
       if (!job.cancelled) {

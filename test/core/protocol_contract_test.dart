@@ -326,6 +326,7 @@ void main() {
       'test-url': 'https://example.com',
       'timeout': 8000,
       'max-age': 0,
+      'diagnostic': false,
     });
     expect(handler.calls[CoreMethod.profileClearEffect], {'profile-id': 42});
     expect(handler.calls[CoreMethod.trafficCurrent], {'only-proxy': true});

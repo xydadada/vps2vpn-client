@@ -290,12 +290,17 @@ type TestDelayParams struct {
 	// this one: the newest record for the same URL, when younger than this, is
 	// answered without dialing. Zero always dials.
 	MaxAge int64 `json:"max-age,omitempty"`
+	// Diagnostic times any HTTP answer and leaves the proxy's health records,
+	// which fallback and url-test groups pick by, untouched.
+	Diagnostic bool `json:"diagnostic,omitempty"`
 }
 
 type Delay struct {
-	Url   string `json:"url"`
-	Name  string `json:"name"`
-	Value int32  `json:"value"`
+	Url    string    `json:"url"`
+	Name   string    `json:"name"`
+	Value  int32     `json:"value"`
+	Status int       `json:"status,omitempty"`
+	Kind   delayKind `json:"kind,omitempty"`
 }
 
 type Traffic struct {

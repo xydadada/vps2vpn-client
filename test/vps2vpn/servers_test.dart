@@ -21,7 +21,11 @@ class _Proxies extends ProxiesAction {
   void build() {}
 
   @override
-  Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) async {}
+  Future<void> delayTest(
+    List<Proxy> proxies, [
+    String? testUrl,
+    bool diagnostic = false,
+  ]) async {}
 }
 
 /// A delay run that lasts until the test lets it end.
@@ -29,7 +33,11 @@ class _HeldProxies extends _Proxies {
   static Completer<void> run = Completer();
 
   @override
-  Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) => run.future;
+  Future<void> delayTest(
+    List<Proxy> proxies, [
+    String? testUrl,
+    bool diagnostic = false,
+  ]) => run.future;
 }
 
 Future<ProviderContainer> _pumpPage(
