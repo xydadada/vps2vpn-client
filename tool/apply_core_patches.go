@@ -52,6 +52,13 @@ var tuicColdDialPatch = patchSpec{
 	after:    "bcd27ac730a23cc8b974b270b824baf3e645c8d4",
 }
 
+var groupDialFailuresPatch = patchSpec{
+	revision: "5b453f80dbcee6b3ecfb0415bcace24a48c88707",
+	diff:     "2cfe6d56d83611c56b7d6d05b526ff749e0f9ed7",
+	before:   "27900604d1eb056054bafad9a3fb0d58d35bf3aa",
+	after:    "fc08eb90ef7c1f8ef2f71be403deb78d736362f8",
+}
+
 const coreSubmodule = "core/Clash.Meta"
 const controllerSource = "hub/route/server.go"
 const controllerDiff = "tool/patches/clash-meta-controller-lifecycle.patch"
@@ -63,6 +70,8 @@ const expectedStatusSource = "adapter/provider/patch.go"
 const expectedStatusDiff = "tool/patches/clash-meta-provider-expected-status.patch"
 const tuicColdDialSource = "transport/tuic/v5/client.go"
 const tuicColdDialDiff = "tool/patches/clash-meta-tuic-cold-dial-cancel.patch"
+const groupDialFailuresSource = "adapter/outboundgroup/groupbase.go"
+const groupDialFailuresDiff = "tool/patches/clash-meta-group-dial-failures.patch"
 
 func gitOutput(directory string, args ...string) (string, error) {
 	command := exec.Command("git", args...)
@@ -163,6 +172,9 @@ func main() {
 		}
 		if err == nil {
 			err = applyVerifiedCorePatch(root, tuicColdDialPatch, tuicColdDialSource, tuicColdDialDiff)
+		}
+		if err == nil {
+			err = applyVerifiedCorePatch(root, groupDialFailuresPatch, groupDialFailuresSource, groupDialFailuresDiff)
 		}
 	}
 	if err != nil {
