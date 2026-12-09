@@ -1,0 +1,91 @@
+name: vps2vpn TUN measurement
+
+# #390: throughput, latency and Core CPU of the system proxy and of TUN per
+# stack x MTU x congestion control, as a table in the job summary. Measures
+# only; a default changes in lib/models/clash_config.dart only with this data.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag that carries the setup .exe
+        required: true
+        default: v1.0.39
+      run_id:
+        description: Instead of the release, test the installer a "vps2vpn Windows" run uploaded (its run id)
+        required: false
+        default: ''
+      stacks:
+        description: TUN stacks, comma-separated (gvisor, system, mixed, mips)
+        default: gvisor,system,mixed,mips
+      mtus:
+        description: MTUs, comma-separated
+        default: '1500,9000'
+      congestion:
+        description: Congestion controls for the mips stack, comma-separated (cubic, reno, bbr, bbr3)
+        default: cubic,bbr
+      rounds:
+        description: Rounds per configuration (the table shows the median)
+        default: '3'
+      outbound:
+        description: direct (the TUN path alone) or upstream (through the CI HTTP proxy)
+        type: choice
+        options: [direct, upstream]
+        default: direct
+      os:
+        description: Runner image
+        type: choice
+        options: [windows-2025, windows-2022]
+        default: windows-2025
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  measure:
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 120
+    steps:
+      - name: Checkout the test scripts
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Download vps2vpn
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          RUN_ID: ${{ inputs.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          if ($env:RUN_ID) {
+            gh run download $env:RUN_ID -R $env:REPO -n vps2vpn-windows -D build
+            if ($LASTEXITCODE) { throw "no vps2vpn-windows artifact in run $env:RUN_ID" }
+            New-Item -ItemType Directory -Force app | Out-Null
+            Get-ChildItem build -Recurse -Filter '*-windows-amd64-setup.exe' | Select-Object -First 1 | Copy-Item -Destination app
+          } else {
+            gh release download -R $env:REPO -p '*-windows-amd64-setup.exe' -D app -- $env:TAG
+          }
+
+      - name: Measure
+        shell: pwsh
+        env:
+          STACKS: ${{ inputs.stacks }}
+          MTUS: ${{ inputs.mtus }}
+          CONGESTION: ${{ inputs.congestion }}
+          ROUNDS: ${{ inputs.rounds }}
+          OUTBOUND: ${{ inputs.outbound }}
+        run: |
+          $setup = (Get-ChildItem app -Filter '*-setup.exe' | Select-Object -First 1).FullName
+          ./.github/scripts/harsh/tun-perf.ps1 -Setup $setup -Out out -Stacks $env:STACKS -Mtus $env:MTUS `
+            -Congestion $env:CONGESTION -Rounds ([int]$env:ROUNDS) -Outbound $env:OUTBOUND
+
+      - name: Upload results
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: tun-perf-${{ inputs.os }}
+          path: out
+          if-no-files-found: ignore
