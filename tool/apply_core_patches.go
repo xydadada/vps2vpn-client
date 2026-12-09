@@ -59,6 +59,13 @@ var groupDialFailuresPatch = patchSpec{
 	after:    "fc08eb90ef7c1f8ef2f71be403deb78d736362f8",
 }
 
+var queueRacePatch = patchSpec{
+	revision: "5b453f80dbcee6b3ecfb0415bcace24a48c88707",
+	diff:     "ec943f15cd47c1f0f74557d59fdf3407a8b0fb4c",
+	before:   "c328420407846b389ac3970353b013a655a0405e",
+	after:    "748f5ad35481f13d1ee1d3905aea6083938fdf11",
+}
+
 const coreSubmodule = "core/Clash.Meta"
 const controllerSource = "hub/route/server.go"
 const controllerDiff = "tool/patches/clash-meta-controller-lifecycle.patch"
@@ -72,6 +79,8 @@ const tuicColdDialSource = "transport/tuic/v5/client.go"
 const tuicColdDialDiff = "tool/patches/clash-meta-tuic-cold-dial-cancel.patch"
 const groupDialFailuresSource = "adapter/outboundgroup/groupbase.go"
 const groupDialFailuresDiff = "tool/patches/clash-meta-group-dial-failures.patch"
+const queueRaceSource = "common/queue/queue.go"
+const queueRaceDiff = "tool/patches/clash-meta-queue-race.patch"
 
 func gitOutput(directory string, args ...string) (string, error) {
 	command := exec.Command("git", args...)
@@ -175,6 +184,9 @@ func main() {
 		}
 		if err == nil {
 			err = applyVerifiedCorePatch(root, groupDialFailuresPatch, groupDialFailuresSource, groupDialFailuresDiff)
+		}
+		if err == nil {
+			err = applyVerifiedCorePatch(root, queueRacePatch, queueRaceSource, queueRaceDiff)
 		}
 	}
 	if err != nil {
