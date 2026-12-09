@@ -145,6 +145,20 @@ Run-Test 'large disks retain 64-bit filler arithmetic without touching a disk' {
   . ([scriptblock]::Create($assignment.Extent.Text))
   Assert-That ($fill -eq ([long]8GB - 150MB)) 'filler arithmetic overflowed'
 }
+Run-Test 'timing rows become a Markdown table in the job summary' {
+  . ([scriptblock]::Create((Get-Definition 'Write-SummaryTable')))
+  $saved = $env:GITHUB_STEP_SUMMARY
+  $env:GITHUB_STEP_SUMMARY = [IO.Path]::GetTempFileName()
+  try {
+    Write-SummaryTable 'Recovery' @([pscustomobject][ordered]@{ event = 'Core killed'; recoverS = 3.2; proxy = 'a|b' })
+    $text = Get-Content $env:GITHUB_STEP_SUMMARY -Raw
+    Assert-That ($text -match '\| event \| recoverS \| proxy \|') 'header row missing'
+    Assert-That ($text -match '\| Core killed \| 3\.2 \| a/b \|') 'data row missing or a pipe not escaped'
+  } finally {
+    Remove-Item $env:GITHUB_STEP_SUMMARY -ErrorAction SilentlyContinue
+    $env:GITHUB_STEP_SUMMARY = $saved
+  }
+}
 Run-Test 'all harness files parse' {
   foreach ($file in Get-ChildItem $SourceRoot -Filter '*.ps1') {
     Read-Script $file.FullName | Out-Null

@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/config.dart';
+import 'package:fl_clash/vps2vpn/ui_trace.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:rust_api/window.dart';
@@ -205,6 +206,7 @@ class Window implements WindowPort {
 
   Future<void> _showWindow() async {
     await desktopWindow.show();
+    vpsStartupMark('window-shown');
     await desktopWindow.focus();
   }
 

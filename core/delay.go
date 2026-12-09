@@ -84,15 +84,20 @@ func handleTestDelay(params *TestDelayParams) *Delay {
 	proxy := lookupProxy(params.ProxyName)
 	if proxy == nil {
 		reportMissingDelayTestProxy(params.ProxyName)
+		result.Kind = delayUnavailable
 		return result
 	}
 	if value, ok := recentDelay(proxy, url, params.MaxAge); ok {
 		result.Value = value
+		if value > 0 {
+			result.Kind = delayOK
+		}
 		return result
 	}
 
-	timeout, configured, expectedStatus := configuredTestOptions(proxy.Name(), url)
-	if !configured {
+	options := configuredTestOptions(proxy.Name(), url)
+	timeout := options.timeout
+	if timeout <= 0 {
 		timeout = timeoutFromMillis(params.Timeout, defaultDelayTestTimeout)
 	}
 	if !delayTestSlots.acquireWithin(context.Background(), timeout) {
@@ -102,11 +107,19 @@ func handleTestDelay(params *TestDelayParams) *Delay {
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	delay, err := proxy.URLTest(ctx, url, expectedStatus)
-	if err != nil {
-		delay = 0
+	// Checks that disagree on the status have no verdict right for every group.
+	if params.Diagnostic || options.statusDisagreed {
+		delay, status, err := diagnosticProbe(ctx, proxy, url)
+		result.Value, result.Kind = delayOutcome(delay, err, ctx.Err() != nil)
+		result.Status = status
+		return result
 	}
-	result.Value = delayValue(delay, ctx.Err() != nil)
+	delay, err := proxy.URLTest(ctx, url, options.expectedStatus)
+	if err == nil && delay > 0 && options.expectedStatus != nil && !proxy.AliveForTestUrl(url) {
+		result.Kind = delayStatusRejected
+		return result
+	}
+	result.Value, result.Kind = delayOutcome(delay, err, ctx.Err() != nil)
 	return result
 }
 
@@ -141,26 +154,30 @@ type expectedStatusProvider interface {
 	ExpectedStatus(url string) (utils.IntRanges[uint16], bool)
 }
 
+type testOptions struct {
+	timeout         time.Duration
+	expectedStatus  utils.IntRanges[uint16]
+	statusDisagreed bool
+}
+
 // URLTest records whether the proxy is alive for url, and fallback and url-test
 // groups pick by that record. Resolve both the longest timeout and the agreed
 // expected-status in one ProvidersSnapshot pass so concurrent delay tests do
 // not snapshot providers and scan proxy slices twice per node.
-func configuredTestOptions(name, url string) (time.Duration, bool, utils.IntRanges[uint16]) {
-	var longest time.Duration
-	var found utils.IntRanges[uint16]
+func configuredTestOptions(name, url string) testOptions {
+	var options testOptions
 	seenStatus := false
-	statusDisagreed := false
 	for _, pd := range tunnel.ProvidersSnapshot() {
 		var timeout time.Duration
 		hasTimeout := false
 		if timed, ok := pd.(testTimeoutProvider); ok {
-			if t, ok := timed.TestTimeout(url); ok && t > longest {
+			if t, ok := timed.TestTimeout(url); ok && t > options.timeout {
 				timeout, hasTimeout = t, true
 			}
 		}
 		var status utils.IntRanges[uint16]
 		hasStatus := false
-		if !statusDisagreed {
+		if !options.statusDisagreed {
 			if checked, ok := pd.(expectedStatusProvider); ok {
 				if s, ok := checked.ExpectedStatus(url); ok {
 					status, hasStatus = s, true
@@ -174,28 +191,27 @@ func configuredTestOptions(name, url string) (time.Duration, bool, utils.IntRang
 			continue
 		}
 		if hasTimeout {
-			longest = timeout
+			options.timeout = timeout
 		}
 		if hasStatus {
-			if seenStatus && !slices.Equal(status, found) {
-				found = nil
-				statusDisagreed = true
+			if seenStatus && !slices.Equal(status, options.expectedStatus) {
+				options.expectedStatus = nil
+				options.statusDisagreed = true
 			} else if !seenStatus {
-				found, seenStatus = status, true
+				options.expectedStatus, seenStatus = status, true
 			}
 		}
 	}
-	return longest, longest > 0, found
+	return options
 }
 
 // The longest stands, so no scheduled check passes a node the manual test fails.
 func configuredTestTimeout(name, url string) (time.Duration, bool) {
-	timeout, ok, _ := configuredTestOptions(name, url)
-	return timeout, ok
+	options := configuredTestOptions(name, url)
+	return options.timeout, options.timeout > 0
 }
 
 // Checks that disagree leave any status accepted: no single answer would be right for all of them.
 func configuredExpectedStatus(name, url string) utils.IntRanges[uint16] {
-	_, _, status := configuredTestOptions(name, url)
-	return status
+	return configuredTestOptions(name, url).expectedStatus
 }

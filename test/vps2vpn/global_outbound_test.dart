@@ -64,7 +64,11 @@ class _Actions extends ProxiesAction {
   @override
   void build() {}
   @override
-  Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) async {}
+  Future<void> delayTest(
+    List<Proxy> proxies, [
+    String? testUrl,
+    bool diagnostic = false,
+  ]) async {}
   @override
   Future<void> delayTestGroups(List<Group> groups) async {}
   @override

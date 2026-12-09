@@ -1,0 +1,34 @@
+diff --git a/adapter/outboundgroup/groupbase.go b/adapter/outboundgroup/groupbase.go
+index 2790060..fc08eb9 100644
+--- a/adapter/outboundgroup/groupbase.go
++++ b/adapter/outboundgroup/groupbase.go
+@@ -289,8 +289,9 @@ func (gb *GroupBase) onDialFailed(adapterType C.AdapterType, err error, fn func(
+ 			log.Debugln("ProxyGroup: %s first failed", gb.Name())
+ 			gb.failedTime = time.Now()
+ 		} else {
+-			if time.Since(gb.failedTime) > time.Duration(gb.testTimeout)*time.Millisecond {
+-				gb.failedTimes = 0
++			if time.Since(gb.failedTime) > gb.failedWindow() {
++				gb.failedTimes = 1
++				gb.failedTime = time.Now()
+ 				return
+ 			}
+ 
+@@ -303,6 +304,17 @@ func (gb *GroupBase) onDialFailed(adapterType C.AdapterType, err error, fn func(
+ 	}()
+ }
+ 
++// A dial to a blocked server fails only when C.DefaultTCPTimeout runs out, so
++// an app with one connection at a time fails once per timeout: the window
++// spans two of those, and a late failure starts a new window.
++func (gb *GroupBase) failedWindow() time.Duration {
++	window := 2*C.DefaultTCPTimeout + time.Second
++	if test := time.Duration(gb.testTimeout) * time.Millisecond; test > window {
++		return test
++	}
++	return window
++}
++
+ func (gb *GroupBase) healthCheck() {
+ 	if gb.failedTesting.Load() {
+ 		return

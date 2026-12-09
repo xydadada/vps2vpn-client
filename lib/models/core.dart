@@ -462,6 +462,9 @@ abstract class TestDelayParams with _$TestDelayParams {
     /// Milliseconds; a core check of this line and URL younger than this
     /// answers without a new dial. Zero always dials.
     @JsonKey(name: 'max-age') @Default(0) int maxAge,
+
+    /// Times any HTTP answer without writing the health groups pick by.
+    @Default(false) bool diagnostic,
   }) = _TestDelayParams;
 
   factory TestDelayParams.fromJson(Map<String, Object?> json) =>
@@ -470,8 +473,17 @@ abstract class TestDelayParams with _$TestDelayParams {
 
 @freezed
 abstract class Delay with _$Delay {
-  const factory Delay({required String name, required String url, int? value}) =
-      _Delay;
+  const factory Delay({
+    required String name,
+    required String url,
+    int? value,
+
+    /// The HTTP status a diagnostic test saw; null when not observed.
+    int? status,
+
+    /// ok, status, timeout, dns, refused, tls, unavailable or error.
+    String? kind,
+  }) = _Delay;
 
   factory Delay.fromJson(Map<String, Object?> json) => _$DelayFromJson(json);
 }

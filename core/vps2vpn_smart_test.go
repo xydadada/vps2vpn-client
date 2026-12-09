@@ -951,3 +951,20 @@ func BenchmarkVps2vpnEnhance300Proxies(b *testing.B) {
 		}
 	}
 }
+
+// Every probed group the smart line adds stays lazy, so an idle client sends no
+// health checks through the user's lines (#388).
+func TestVps2vpnEnhanceAddsOnlyLazyGroups(t *testing.T) {
+	vpsOn(t)
+	raw := vpsTestRaw("MATCH,Proxy")
+	before := len(raw.ProxyGroup)
+	vps2vpnEnhance(raw, 0)
+	if len(raw.ProxyGroup) == before {
+		t.Fatal("no groups added")
+	}
+	for _, g := range raw.ProxyGroup[before:] {
+		if _, probed := g["url"]; probed && g["lazy"] != true {
+			t.Fatalf("group %v is probed but not lazy", g["name"])
+		}
+	}
+}

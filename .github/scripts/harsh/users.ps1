@@ -112,10 +112,13 @@ param(`$result)
 `$env:FLCLASH_ACCEPT_DISCLAIMER = '1'
 `$env:VPS2VPN_IMPORT_URL = 'http://127.0.0.1:$($script:subPort)/sub.yaml'
 `$app = Start-Process '$($script:exe)' -PassThru
-Start-Sleep 40
 `$home_ = Join-Path `$env:APPDATA 'vps2vpn\vps2vpn'
 # Connect on the next start, as a user who set it to.
 `$prefs = Join-Path `$home_ 'shared_preferences.json'
+# A slow runner can take more than 40 s for the first run's import.
+`$first = [Diagnostics.Stopwatch]::StartNew()
+do { Start-Sleep 3 } while (-not ((Test-Path `$prefs) -and (Get-ChildItem (Join-Path `$home_ 'profiles') -File -ErrorAction SilentlyContinue)) -and `$first.Elapsed.TotalSeconds -lt 90)
+Start-Sleep 10
 if (Test-Path `$prefs) {
   # Only this account's copies. Start-Process -Credential adds the runner's
   # logon SID to this token, so the admin's would die too.
@@ -159,7 +162,7 @@ do {
 })
 `$r | ConvertTo-Json | Set-Content `$result -Encoding utf8
 "@
-  $app = Invoke-AsUser $credential $run 'run' 300
+  $app = Invoke-AsUser $credential $run 'run' 360
   Check ($app -and $app.running) 'second account: vps2vpn starts and keeps running'
   if ($app) {
     "second account home: $($app.home), exit code: $($app.exitCode)"

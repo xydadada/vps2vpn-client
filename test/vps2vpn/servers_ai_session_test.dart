@@ -35,7 +35,11 @@ class _Proxies extends ProxiesAction {
   void build() {}
 
   @override
-  Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) async {}
+  Future<void> delayTest(
+    List<Proxy> proxies, [
+    String? testUrl,
+    bool diagnostic = false,
+  ]) async {}
 }
 
 class _Connection extends Notifier<bool> {

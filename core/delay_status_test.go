@@ -1,8 +1,12 @@
 package core
 
 import (
+	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"syscall"
 	"testing"
 
 	"github.com/metacubex/mihomo/adapter/provider"
@@ -122,11 +126,11 @@ func TestConfiguredTestOptionsCombined(t *testing.T) {
 	)
 	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
 
-	timeout, ok, status := configuredTestOptions("node", url)
-	if !ok || timeout.Milliseconds() != 7000 {
-		t.Fatalf("timeout = (%v, %v), want (7s, true)", timeout, ok)
+	options := configuredTestOptions("node", url)
+	if options.timeout.Milliseconds() != 7000 {
+		t.Fatalf("timeout = %v, want 7s", options.timeout)
 	}
-	if got := status.String(); got != "204" {
+	if got := options.expectedStatus.String(); got != "204" {
 		t.Fatalf("status = %s, want 204", got)
 	}
 }
@@ -158,9 +162,85 @@ func BenchmarkConfiguredTestOptions(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		timeout, ok, status := configuredTestOptions(target, url)
-		if !ok || timeout == 0 || len(status) == 0 {
+		options := configuredTestOptions(target, url)
+		if options.timeout == 0 || len(options.expectedStatus) == 0 {
 			b.Fatal("unexpected empty options")
+		}
+	}
+}
+
+// A policy the check rejects reads as a failure, not as milliseconds.
+func TestTestDelayReportsAStatusTheCheckRejects(t *testing.T) {
+	url := statusServer(t, http.StatusServiceUnavailable)
+	node := namedProxy("node")
+	pd := statusCheckedProvider(t, "group", url, "204", node)
+	tunnel.UpdateProxies(map[string]constant.Proxy{"node": node}, map[string]cp.ProxyProvider{"group": pd})
+	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+
+	delay := handleTestDelay(&TestDelayParams{ProxyName: "node", TestUrl: url, Timeout: 5000})
+	if delay == nil || delay.Value != delayFailed || delay.Kind != delayStatusRejected {
+		t.Fatalf("delay = %+v, want a status rejection", delay)
+	}
+}
+
+// A diagnostic test of the checked url times a 503 but leaves the record the
+// health check made: the proxy stays down for the groups.
+func TestDiagnosticTestLeavesHealthAlone(t *testing.T) {
+	url := statusServer(t, http.StatusServiceUnavailable)
+	node := namedProxy("node")
+	pd := statusCheckedProvider(t, "group", url, "204", node)
+	tunnel.UpdateProxies(map[string]constant.Proxy{"node": node}, map[string]cp.ProxyProvider{"group": pd})
+	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+
+	s204, _ := utils.NewUnsignedRanges[uint16]("204")
+	if _, err := node.URLTest(t.Context(), url, s204); err != nil {
+		t.Fatal(err)
+	}
+	before := len(node.ExtraDelayHistories()[url].History)
+
+	delay := handleTestDelay(&TestDelayParams{ProxyName: "node", TestUrl: url, Timeout: 5000, Diagnostic: true})
+	if delay == nil || delay.Value <= 0 || delay.Status != http.StatusServiceUnavailable || delay.Kind != delayOK {
+		t.Fatalf("delay = %+v, want a positive delay with status 503", delay)
+	}
+	if node.AliveForTestUrl(url) {
+		t.Error("a diagnostic test marked the proxy alive")
+	}
+	if after := len(node.ExtraDelayHistories()[url].History); after != before {
+		t.Errorf("history grew from %d to %d records", before, after)
+	}
+}
+
+// Checks that disagree on the status get no verdict from a manual test.
+func TestTestDelayOnlyObservesWhenChecksDisagree(t *testing.T) {
+	url := statusServer(t, http.StatusOK)
+	node := namedProxy("node")
+	strict := statusCheckedProvider(t, "strict", url, "204", node)
+	loose := statusCheckedProvider(t, "loose", url, "200-299", node)
+	tunnel.UpdateProxies(map[string]constant.Proxy{"node": node}, map[string]cp.ProxyProvider{"strict": strict, "loose": loose})
+	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+
+	delay := handleTestDelay(&TestDelayParams{ProxyName: "node", TestUrl: url, Timeout: 5000})
+	if delay == nil || delay.Value <= 0 || delay.Status != http.StatusOK {
+		t.Fatalf("delay = %+v, want an observed 200", delay)
+	}
+	if len(node.ExtraDelayHistories()[url].History) != 0 {
+		t.Error("a test under disagreeing checks wrote a health record")
+	}
+}
+
+func TestDelayErrorKind(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want delayKind
+	}{
+		{context.DeadlineExceeded, delayTimeout},
+		{&net.DNSError{Err: "no such host", Name: "x.invalid"}, delayDNS},
+		{&net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, delayRefused},
+		{errors.New("remote error: tls: handshake failure"), delayTLS},
+		{errors.New("EOF"), delayError},
+	} {
+		if got := delayErrorKind(c.err); got != c.want {
+			t.Errorf("%v: got %s, want %s", c.err, got, c.want)
 		}
 	}
 }

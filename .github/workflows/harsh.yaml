@@ -14,8 +14,11 @@ on:
         required: false
         default: ''
       scenarios:
-        description: Scenarios, as a JSON list
+        description: 'Scenarios, as a JSON list (also on request: "startup", "recovery")'
         default: '["proxy-restore", "dirty", "chaos", "users", "soak", "protocols"]'
+      soak_minutes:
+        description: How long soak carries traffic (at most 300)
+        default: '25'
 
 permissions:
   contents: read
@@ -32,7 +35,7 @@ jobs:
           - {scenario: proxy-restore, os: windows-2022}
           - {scenario: dirty, os: windows-2022}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.scenario == 'soak' && 350 || 60 }}
     steps:
       - name: Checkout the test scripts
         uses: actions/checkout@v7
@@ -97,10 +100,12 @@ jobs:
           switch ($env:SCENARIO) {
             { $_ -in 'dirty', 'protocols' } { & $script -Setup $setup -Tools tools -Out out }
             'chaos' { & $script -Setup $setup -Tools tools -Out out }
+            'soak' { & $script -Setup $setup -Out out -Minutes ([math]::Min(300, [int]$env:SOAK_MINUTES)) }
             default { & $script -Setup $setup -Out out }
           }
         env:
           SCENARIO: ${{ matrix.scenario }}
+          SOAK_MINUTES: ${{ inputs.soak_minutes }}
 
       - name: Upload results
         if: always()

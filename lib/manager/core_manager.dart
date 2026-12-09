@@ -18,6 +18,7 @@ import 'package:fl_clash/vps2vpn/flags.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
 import 'package:fl_clash/vps2vpn/server_switch.dart';
 import 'package:fl_clash/vps2vpn/stale_refresh.dart';
+import 'package:fl_clash/vps2vpn/ui_trace.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:prism_ui/banner.dart';
@@ -136,6 +137,7 @@ class _CoreContainerState extends ConsumerState<CoreManager>
     // Every Core process starts without a log stream and sends every event.
     ref.listenManual(coreStatusProvider, (prev, next) {
       if (next == CoreStatus.connected && prev != CoreStatus.connected) {
+        vpsStartupMark('core-connected');
         _syncLogStream();
         _eventTopicsSent = null;
         _syncEventTopics();

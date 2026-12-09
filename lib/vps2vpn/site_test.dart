@@ -122,7 +122,7 @@ class _VpsSiteTestCardState extends ConsumerState<VpsSiteTestCard> {
         if (!mounted || run != _run || !vpsProbeStill(ref.read, ticket)) break;
         await Future.wait([
           for (final site in sites.skip(i).take(4))
-            action.delayTest([proxy], site.url),
+            action.delayTest([proxy], site.url, true),
         ]);
       }
     } finally {

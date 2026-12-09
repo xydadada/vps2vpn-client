@@ -382,3 +382,40 @@ function Get-WinHttpProxy { (& netsh winhttp show proxy | Out-String).Trim() }
 function Get-AdapterSummary {
   Get-NetAdapter -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { "$($_.Name) [$($_.InterfaceDescription)] $($_.Status)" }
 }
+
+# --- recovery and startup timing (#391, #392) ---
+# Seconds on $clock until a request is carried by vps2vpn to the CI upstream:
+# through the mixed port, or with TUN through the adapter. $null if never.
+function Wait-OnlineSeconds([Diagnostics.Stopwatch]$clock, [bool]$tun, [int]$limit, [scriptblock]$each = {}) {
+  while ($clock.Elapsed.TotalSeconds -lt $limit) {
+    & $each
+    $before = Get-UpstreamCount
+    $code = if ($tun) {
+      & curl.exe -s -o NUL -w '%{http_code}' --max-time 5 --noproxy '*' $script:probeUrl
+    } else {
+      & curl.exe -s -o NUL -w '%{http_code}' --max-time 5 -x "http://127.0.0.1:$(Get-AppPort)" $script:probeUrl
+    }
+    if ($code -eq '204' -and (Wait-Until 2 { (Get-UpstreamCount) -gt $before })) { return $clock.Elapsed.TotalSeconds }
+    Start-Sleep -Milliseconds 500
+  }
+  $null
+}
+# What the system proxy looks like now: off, ours on a live port, or stale.
+function Get-ProxyState {
+  $p = Get-WinInetProxy
+  if (-not ($p.Flags -band 2)) { return 'off' }
+  if ($p.Server -match '^127\.0\.0\.1:(\d+)$') {
+    $name = Get-ListenerName ([int]$Matches[1])
+    if ($name) { return "on $($p.Server) ($name)" }
+    return "STALE $($p.Server) (nothing listens)"
+  }
+  "foreign $($p.Server)"
+}
+function Write-SummaryTable($title, $rows) {
+  $rows = @($rows)
+  if (-not $env:GITHUB_STEP_SUMMARY -or -not $rows.Count) { return }
+  $cols = @($rows[0].PSObject.Properties.Name)
+  $md = @("### $title", '', "| $($cols -join ' | ') |", "|$(($cols | ForEach-Object { ' --- ' }) -join '|')|")
+  foreach ($r in $rows) { $md += "| $(($cols | ForEach-Object { "$($r.$_)" -replace '\|', '/' }) -join ' | ') |" }
+  ($md + '') -join "`n" | Add-Content $env:GITHUB_STEP_SUMMARY -Encoding utf8
+}

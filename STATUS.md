@@ -49,7 +49,7 @@
    ```
    gh release edit test-<版本> --tag v<版本> --target <commit> --title v<版本> --prerelease=false --latest --notes-file <说明文件>
    ```
-   说明写中英文两段，面向用户写，不写内部编号。转正后把 `e2e.yaml`、`coexist.yaml`、`harsh.yaml` 里 `tag` 的默认值改成新版本。
+   说明写中英文两段，面向用户写，不写内部编号。转正后把 `e2e.yaml`、`coexist.yaml`、`harsh.yaml`、`tun-perf.yaml` 里 `tag` 的默认值改成新版本。
 8. **告诉服务端**：版本号、commit、各次运行号，服务端会自己再验一次签名。
 
 每次发布的检查清单：源码检查通过 → SHA256 对 → 所有 `.sig` 用服务端校验器验过 → 加载标志 0 问题 → 升级测试全过 → 共存测试全过（含 TUN）→ 发布资产里每个文件都有 `.sig`。

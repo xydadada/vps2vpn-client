@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/pages/error.dart';
+import 'package:fl_clash/vps2vpn/ui_trace.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:rust_api/rust_api.dart';
@@ -16,6 +17,7 @@ import 'common/preferences_store.dart';
 import 'common/window.dart';
 
 void main() {
+  vpsStartupMark('main');
   runZonedGuarded(
     () async {
       WidgetsFlutterBinding.ensureInitialized();
@@ -39,6 +41,7 @@ void main() {
         await FlClashHttpOverrides.trustCoreRoots();
         HttpOverrides.global = FlClashHttpOverrides(container);
         request.attach(container.read);
+        vpsStartupMark('bootstrapped');
         runApp(
           UncontrolledProviderScope(
             container: container,
