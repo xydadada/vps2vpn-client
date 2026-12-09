@@ -101,7 +101,9 @@ var vpsAIDomains = []string{
 	"openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com", "sora.com",
 	"gemini.google.com", "notebooklm.google.com", "generativelanguage.googleapis.com", "aistudio.google.com",
 	"alkalimakersuite-pa.clients6.google.com", "proactivebackend-pa.googleapis.com", "ai.google.dev",
-	"deepmind.google", "perplexity.ai", "x.ai", "grok.com",
+	"deepmind.google", "perplexity.ai", "x.ai", "grok.com", "chatgptusercontent.com", "character.ai",
+	"replicate.com", "suno.com", "runwayml.com", "gemini.google", "bard.google.com", "makersuite.google.com",
+	"aisandbox-pa.googleapis.com",
 }
 
 var vpsNonAISets = map[string]bool{
@@ -347,7 +349,28 @@ func vpsDomainMatchesAINorm(payload string, isSuffix bool) bool {
 	}
 	for _, domain := range vpsAIDomains {
 		if payload == domain || hasDomainSuffix(payload, domain) ||
-			isSuffix && hasDomainSuffix(domain, payload) {
+			isSuffix && hasDomainSuffix(domain, payload) && !vpsSharedAIParent(payload) {
+			return true
+		}
+	}
+	return false
+}
+
+// A rule for a parent AI sites share with a whole company or TLD picks no route for AI.
+var vpsSharedAIParents = []string{"google.com", "googleapis.com", "clients6.google.com", "google.dev", "google"}
+
+func vpsSharedAIParent(payload string) bool {
+	return !strings.Contains(payload, ".") || slices.Contains(vpsSharedAIParents, payload)
+}
+
+func vpsKeywordPicksAI(keyword string) bool {
+	for _, parent := range vpsSharedAIParents {
+		if strings.Contains(parent, keyword) {
+			return false
+		}
+	}
+	for _, domain := range vpsAIDomains {
+		if strings.Contains(domain, keyword) {
 			return true
 		}
 	}
@@ -552,14 +575,8 @@ func vpsRoutesAIWithProviders(rules []string, ruleProviders map[string]map[strin
 				return true
 			}
 		case strings.EqualFold(kind, "DOMAIN-KEYWORD"):
-			payload := asciiLower(rawPayload)
-			if len(payload) < 3 {
-				continue
-			}
-			for _, domain := range vpsAIDomains {
-				if strings.Contains(domain, payload) {
-					return true
-				}
+			if payload := asciiLower(rawPayload); len(payload) >= 3 && vpsKeywordPicksAI(payload) {
+				return true
 			}
 		}
 	}
