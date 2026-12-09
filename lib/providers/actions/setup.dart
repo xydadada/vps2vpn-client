@@ -532,6 +532,9 @@ class SetupAction extends _$SetupAction {
       silence: silence,
       preloadInvoke: preloadInvoke,
     );
+    if (result != _SetupTaskResult.failed) {
+      vpsStartupMark('config-applied');
+    }
     return result != _SetupTaskResult.failed;
   }
 

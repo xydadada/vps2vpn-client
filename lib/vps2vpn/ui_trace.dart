@@ -15,3 +15,14 @@ void vpsUiTrace(String line) {
     );
   } catch (_) {}
 }
+
+final _startupClock = Stopwatch()..start();
+final _startupMarks = <String>{};
+
+/// Records once, in the same trace file, how long after [vpsStartupMark]
+/// first ran ('main') the app reached [segment] (#392).
+void vpsStartupMark(String segment) {
+  final path = _path;
+  if (path == null || path.isEmpty || !_startupMarks.add(segment)) return;
+  vpsUiTrace('startup $segment ${_startupClock.elapsedMilliseconds}ms');
+}

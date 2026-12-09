@@ -16,6 +16,7 @@ import 'package:fl_clash/vps2vpn/flags.dart';
 import 'package:fl_clash/vps2vpn/panel.dart' show vpsReleaseRepository;
 import 'package:fl_clash/vps2vpn/profile_health.dart';
 import 'package:fl_clash/vps2vpn/takeover.dart';
+import 'package:fl_clash/vps2vpn/ui_trace.dart';
 import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/plugins/service.dart';
 import 'package:fl_clash/providers/actions/system_exit.dart';
