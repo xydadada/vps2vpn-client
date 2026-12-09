@@ -892,7 +892,7 @@ class _GroupTab extends StatelessWidget {
       onTap: onTap,
       selected: selected,
       child: AnimatedContainer(
-        duration: VpsMotion.medium,
+        duration: vpsTime(context, VpsMotion.medium),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
         decoration: ShapeDecoration(
           color: selected ? p.thumb : const Color(0x00000000),
@@ -1223,7 +1223,10 @@ class _DelayCellState extends State<_DelayCell> {
           height: 28,
           child: Align(
             alignment: Alignment.centerRight,
-            child: AnimatedSwitcher(duration: VpsMotion.medium, child: shown),
+            child: AnimatedSwitcher(
+              duration: vpsTime(context, VpsMotion.medium),
+              child: shown,
+            ),
           ),
         ),
       ),
@@ -1270,7 +1273,7 @@ class _NodeTile extends StatelessWidget {
     final ink = selected ? p.accentInk : p.soft;
     final filled = selected && label == null;
     return AnimatedContainer(
-      duration: VpsMotion.medium,
+      duration: vpsTime(context, VpsMotion.medium),
       curve: VpsMotion.settle,
       width: 38,
       height: 38,
@@ -1302,7 +1305,7 @@ class _NodeTile extends StatelessWidget {
                   bottom: -8,
                   child: AnimatedScale(
                     scale: selected ? 1 : 0,
-                    duration: VpsMotion.medium,
+                    duration: vpsTime(context, VpsMotion.medium),
                     curve: VpsMotion.settle,
                     child: Container(
                       width: 17,
@@ -1346,7 +1349,7 @@ class _Bars extends StatelessWidget {
         for (var i = 0; i < 3; i++) ...[
           if (i > 0) const SizedBox(width: 2.5),
           AnimatedContainer(
-            duration: Duration(milliseconds: 300 + 80 * i),
+            duration: vpsTime(context, Duration(milliseconds: 300 + 80 * i)),
             curve: Curves.easeOutBack,
             width: 4,
             height: 6.0 + 4 * i,

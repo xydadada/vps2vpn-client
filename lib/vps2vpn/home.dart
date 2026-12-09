@@ -1094,7 +1094,7 @@ class _HeroState extends ConsumerState<_Hero> {
             ),
             const SizedBox(height: 14),
             AnimatedSwitcher(
-              duration: VpsMotion.medium,
+              duration: vpsTime(context, VpsMotion.medium),
               switchInCurve: VpsMotion.settle,
               switchOutCurve: VpsMotion.leave,
               transitionBuilder: (child, a) => FadeTransition(
@@ -1184,7 +1184,7 @@ class _HeroState extends ConsumerState<_Hero> {
                 left: wide ? null : 0,
                 child: TweenAnimationBuilder<Color?>(
                   tween: ColorTween(end: tone ?? p.accent),
-                  duration: const Duration(milliseconds: 700),
+                  duration: vpsTime(context, const Duration(milliseconds: 700)),
                   curve: VpsMotion.settle,
                   builder: (_, c, _) => Container(
                     width: 460,
@@ -1410,7 +1410,7 @@ class _PowerRingState extends State<_PowerRing> with TickerProviderStateMixin {
               FadeTransition(
                 opacity: _glow,
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 600),
+                  duration: vpsTime(context, const Duration(milliseconds: 600)),
                   curve: VpsMotion.settle,
                   width: s,
                   height: s,
@@ -1467,7 +1467,7 @@ class _PowerRingState extends State<_PowerRing> with TickerProviderStateMixin {
             // Face: the filled brand button invites "connect"; once
             // connected it goes quiet and the colour moves to the ring.
             AnimatedContainer(
-              duration: VpsMotion.slow,
+              duration: vpsTime(context, VpsMotion.slow),
               curve: VpsMotion.settle,
               width: s * 0.7,
               height: s * 0.7,
@@ -1842,7 +1842,7 @@ class _Stat extends StatelessWidget {
           const SizedBox(width: 10),
           TweenAnimationBuilder<double>(
             tween: Tween(end: ring),
-            duration: const Duration(milliseconds: 1100),
+            duration: vpsTime(context, const Duration(milliseconds: 1100)),
             curve: VpsMotion.settle,
             builder: (_, v, _) => CustomPaint(
               size: const Size.square(46),

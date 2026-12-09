@@ -176,7 +176,7 @@ class _VpsCheckPageState extends ConsumerState<VpsCheckPage> {
                   ),
                   const SizedBox(height: 8),
                   AnimatedSwitcher(
-                    duration: VpsMotion.medium,
+                    duration: vpsTime(context, VpsMotion.medium),
                     child: info == null && ipEntry.isLoading
                         ? const Padding(
                             padding: EdgeInsets.symmetric(vertical: 3),
@@ -404,7 +404,7 @@ class _ServiceLine extends StatelessWidget {
               ),
             ),
           AnimatedSwitcher(
-            duration: VpsMotion.medium,
+            duration: vpsTime(context, VpsMotion.medium),
             child: entry.value == null && entry.isLoading
                 ? const VpsSkeleton(width: 64, height: 26)
                 : VpsChip(

@@ -417,7 +417,7 @@ class _VpsCardState extends State<VpsCard> {
         ? p.lineHover
         : p.line;
     final box = AnimatedContainer(
-      duration: VpsMotion.fast,
+      duration: vpsTime(context, VpsMotion.fast),
       curve: VpsMotion.settle,
       padding: widget.padding,
       decoration: ShapeDecoration(
@@ -632,6 +632,12 @@ abstract final class VpsMotion {
   static const Curve leave = Curves.easeInCubic;
 }
 
+/// [d], or no time at all when the system asks for less motion (Windows
+/// "Animation effects" off, Android "Remove animations"): the new state
+/// shows at once instead of sliding or fading in.
+Duration vpsTime(BuildContext context, Duration d) =>
+    MediaQuery.disableAnimationsOf(context) ? Duration.zero : d;
+
 /// The spring every press and state change rides on: a little under-damped,
 /// so it settles with one soft overshoot, the way iOS controls do.
 final vpsSpring = SpringDescription.withDampingRatio(
@@ -662,7 +668,10 @@ class _VpsSpringScaleState extends State<VpsSpringScale>
   @override
   void didUpdateWidget(VpsSpringScale old) {
     super.didUpdateWidget(old);
-    if (old.scale != widget.scale) {
+    if (old.scale == widget.scale) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _c.value = widget.scale;
+    } else {
       _c.animateWith(
         SpringSimulation(vpsSpring, _c.value, widget.scale, _c.velocity),
       );
@@ -697,7 +706,10 @@ class VpsEnter extends StatelessWidget {
     final delay = 0.09 * index.clamp(0, 8);
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
-      duration: Duration(milliseconds: 520 + 50 * index.clamp(0, 8)),
+      duration: vpsTime(
+        context,
+        Duration(milliseconds: 520 + 50 * index.clamp(0, 8)),
+      ),
       curve: Interval(delay.clamp(0.0, 0.5), 1, curve: VpsMotion.settle),
       builder: (_, v, child) => Opacity(
         opacity: v,
@@ -874,7 +886,7 @@ class VpsRollingText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AnimatedSwitcher(
-      duration: VpsMotion.medium,
+      duration: vpsTime(context, VpsMotion.medium),
       switchInCurve: VpsMotion.settle,
       switchOutCurve: VpsMotion.leave,
       layoutBuilder: (current, previous) => Stack(
@@ -1050,7 +1062,7 @@ class _VpsFieldState extends State<VpsField> {
       mainAxisSize: MainAxisSize.min,
       children: [
         AnimatedContainer(
-          duration: VpsMotion.fast,
+          duration: vpsTime(context, VpsMotion.fast),
           curve: VpsMotion.settle,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: ShapeDecoration(
@@ -1164,7 +1176,7 @@ class VpsSwitch extends StatelessWidget {
       onTap: () => onChanged(!value),
       toggled: value,
       child: AnimatedContainer(
-        duration: VpsMotion.medium,
+        duration: vpsTime(context, VpsMotion.medium),
         curve: VpsMotion.settle,
         width: 40,
         height: 24,
@@ -1176,7 +1188,7 @@ class VpsSwitch extends StatelessWidget {
           ),
         ),
         child: AnimatedAlign(
-          duration: VpsMotion.medium,
+          duration: vpsTime(context, VpsMotion.medium),
           curve: VpsMotion.settle,
           alignment: value ? Alignment.centerRight : Alignment.centerLeft,
           child: Container(
@@ -1235,7 +1247,7 @@ class VpsSegmented<T> extends StatelessWidget {
           child: Stack(
             children: [
               AnimatedPositioned(
-                duration: VpsMotion.medium,
+                duration: vpsTime(context, VpsMotion.medium),
                 curve: VpsMotion.settle,
                 left: w * index,
                 top: 0,
@@ -1396,7 +1408,7 @@ class VpsChip extends StatelessWidget {
     final c = color ?? p.accent;
     if (tinted) {
       return AnimatedContainer(
-        duration: VpsMotion.slow,
+        duration: vpsTime(context, VpsMotion.slow),
         curve: VpsMotion.settle,
         padding: const EdgeInsets.fromLTRB(10, 5, 12, 5),
         decoration: ShapeDecoration(
@@ -1955,7 +1967,7 @@ class VpsBackdrop extends StatelessWidget {
         valueListenable: vpsAmbient,
         builder: (context, tone, child) => TweenAnimationBuilder<Color?>(
           tween: ColorTween(end: tone ?? p.accent),
-          duration: const Duration(milliseconds: 900),
+          duration: vpsTime(context, const Duration(milliseconds: 900)),
           curve: VpsMotion.settle,
           builder: (context, c, child) {
             final color = c ?? p.accent;
