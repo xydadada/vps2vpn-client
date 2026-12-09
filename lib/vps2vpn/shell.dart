@@ -83,7 +83,7 @@ class VpsShell extends StatelessWidget {
                 valueListenable: vpsTab,
                 builder: (context, tab, _) {
                   final body = AnimatedSwitcher(
-                    duration: VpsMotion.medium,
+                    duration: vpsTime(context, VpsMotion.medium),
                     switchInCurve: VpsMotion.settle,
                     // Pages fill the area and start at the top, short or long.
                     layoutBuilder: (current, previous) => Stack(
@@ -379,7 +379,7 @@ class _SideStatus extends ConsumerWidget {
             Row(
               children: [
                 AnimatedContainer(
-                  duration: VpsMotion.medium,
+                  duration: vpsTime(context, VpsMotion.medium),
                   width: 8,
                   height: 8,
                   decoration: BoxDecoration(
@@ -416,7 +416,7 @@ class _SideStatus extends ConsumerWidget {
               ),
             ],
             AnimatedSize(
-              duration: VpsMotion.medium,
+              duration: vpsTime(context, VpsMotion.medium),
               curve: VpsMotion.settle,
               alignment: Alignment.topLeft,
               child: on
@@ -490,7 +490,7 @@ class _TabFillState extends State<_TabFill> {
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: AnimatedContainer(
-        duration: VpsMotion.fast,
+        duration: vpsTime(context, VpsMotion.fast),
         curve: VpsMotion.settle,
         padding: widget.padding,
         decoration: ShapeDecoration(

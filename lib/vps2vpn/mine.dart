@@ -501,7 +501,7 @@ class _LegalLineState extends State<_LegalLine> {
             child: Text(tr(context, '许可信息', 'Licenses'), style: style),
           ),
           AnimatedSize(
-            duration: VpsMotion.medium,
+            duration: vpsTime(context, VpsMotion.medium),
             alignment: Alignment.topCenter,
             child: _open
                 ? Padding(
@@ -728,7 +728,7 @@ class VpsAccentPicker extends ConsumerWidget {
                 .read(themeSettingProvider.notifier)
                 .update((s) => s.copyWith(primaryColor: value)),
             child: AnimatedContainer(
-              duration: VpsMotion.medium,
+              duration: vpsTime(context, VpsMotion.medium),
               curve: VpsMotion.settle,
               width: 30,
               height: 30,
@@ -894,7 +894,7 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
           Row(
             children: [
               AnimatedContainer(
-                duration: VpsMotion.medium,
+                duration: vpsTime(context, VpsMotion.medium),
                 width: 34,
                 height: 34,
                 alignment: Alignment.center,

@@ -265,7 +265,7 @@ class _SiteRowState extends State<_SiteRow> {
                 ignoring: !shown,
                 child: AnimatedOpacity(
                   opacity: shown ? 1 : 0,
-                  duration: VpsMotion.fast,
+                  duration: vpsTime(context, VpsMotion.fast),
                   child: VpsPressable(
                     onTap: widget.onRemove,
                     semanticLabel: tr(
