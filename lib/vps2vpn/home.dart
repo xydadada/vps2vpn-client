@@ -817,8 +817,8 @@ class _HeroState extends ConsumerState<_Hero> {
             Text(
               tr(
                 context,
-                '从会员中心复制链接，或选择文件。',
-                'Paste a link from your member page or open a file.',
+                '粘贴服务商提供的链接，或选择文件。',
+                'Paste the link from your provider or open a file.',
               ),
               style: vpsText(p, size: 14, color: p.soft, height: 1.45),
             ),
