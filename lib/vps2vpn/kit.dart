@@ -932,12 +932,14 @@ class VpsButton extends StatelessWidget {
     required this.onTap,
     this.icon,
     this.filled = false,
+    this.stretch = false,
   });
 
   final String label;
   final VoidCallback? onTap;
   final VpsIcon? icon;
   final bool filled;
+  final bool stretch;
 
   @override
   Widget build(BuildContext context) {
@@ -953,7 +955,11 @@ class VpsButton extends StatelessWidget {
     return VpsPressable(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        constraints: stretch ? const BoxConstraints(minHeight: 48) : null,
+        padding: EdgeInsets.symmetric(
+          horizontal: stretch ? 8 : 16,
+          vertical: 10,
+        ),
         decoration: ShapeDecoration(
           color: bg,
           shape: RoundedSuperellipseBorder(
@@ -963,7 +969,10 @@ class VpsButton extends StatelessWidget {
           shadows: filled ? const [] : p.raise,
         ),
         child: Row(
-          mainAxisSize: MainAxisSize.min,
+          mainAxisSize: stretch ? MainAxisSize.max : MainAxisSize.min,
+          mainAxisAlignment: stretch
+              ? MainAxisAlignment.center
+              : MainAxisAlignment.start,
           children: [
             if (icon != null) ...[
               VpsIconView(icon!, size: 16, color: fg),

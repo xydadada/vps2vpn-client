@@ -7,6 +7,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/routed_probe.dart';
 import 'package:fl_clash/providers/service_status.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/vps2vpn/clipboard_import.dart';
 import 'package:fl_clash/vps2vpn/devices.dart';
 import 'package:fl_clash/vps2vpn/home.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
@@ -45,6 +46,64 @@ class _Removed extends VpsRemoved {
 }
 
 void main() {
+  for (final language in ['en', 'zh']) {
+    testWidgets('one first-use import on a narrow phone ($language)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final container = ProviderContainer(
+        overrides: [
+          profilesProvider.overrideWith(() => TestProfiles([])),
+          outboundIpProbeProvider.overrideWith(_Ips.new),
+          serviceStatusProvider.overrideWith(_Services.new),
+          vpsRemovedProvider.overrideWith(_Removed.new),
+          vpsMemberProvider.overrideWith((ref) async => null),
+          localIpProvider.overrideWithValue(null),
+        ],
+      );
+      addTearDown(container.dispose);
+      globalState.container = container;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: TestApp(locale: Locale(language), child: const VpsHomePage()),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      final submit = find.text(language == 'en' ? 'Import' : '导入');
+      expect(submit, findsOneWidget);
+      expect(
+        tester.widget<VpsImportField>(find.byType(VpsImportField)).withFile,
+        isTrue,
+      );
+      expect(find.text(language == 'en' ? 'Speed' : '实时速度'), findsNothing);
+      expect(find.text(language == 'en' ? 'Proxy mode' : '代理模式'), findsNothing);
+      expect(tester.getBottomRight(submit).dy, lessThan(550));
+      final field = find.byType(EditableText);
+      await tester.enterText(field, 'invalid');
+      await tester.tap(submit);
+      await tester.pump();
+      expect(tester.widget<EditableText>(field).controller.text, 'invalid');
+      expect(tester.takeException(), isNull);
+      tester.platformDispatcher.textScaleFactorTestValue = 1;
+      container.read(profilesProvider.notifier).put(_profile);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(VpsImportField), findsNothing);
+      expect(find.text(language == 'en' ? 'Connect' : '连接'), findsOneWidget);
+      expect(find.text(language == 'en' ? 'Speed' : '实时速度'), findsOneWidget);
+      await container.read(profilesProvider.notifier).del(_profile.id);
+      await tester.pump();
+      expect(submit, findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets('the uptime tick rebuilds the uptime chip, not the hero', (
     tester,
   ) async {

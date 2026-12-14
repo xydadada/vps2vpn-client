@@ -530,21 +530,34 @@ class VpsHomePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final firstUse =
+        VpsImportField.compactLayout(context) &&
+        ref.watch(profilesProvider.select((s) => s.isEmpty));
+    final header = <Widget>[
+      const VpsTakeoverNotice(),
+      const VpsUpdateNotice(),
+      const VpsDeviceRemovedNotice(),
+      const VpsFeedbackNotice(),
+      const VpsSubscriptionNotice(),
+      const VpsServerSwitchNotice(),
+      // Android would announce every read of the clipboard.
+      if (!Platform.isAndroid) const VpsClipboardOffer(),
+      _Hero(firstUse: firstUse),
+    ];
+    if (firstUse) {
+      return VpsPage(
+        title: tr(context, '导入订阅', 'Add subscription'),
+        action: const VpsLogo(size: 32),
+        children: header,
+      );
+    }
     final p = VpsPalette.of(context);
     final mode = ref.watch(patchClashConfigProvider.select((s) => s.mode));
     final tun = ref.watch(patchClashConfigProvider.select((s) => s.tun.enable));
     return VpsPage(
       title: tr(context, '概览', 'Overview'),
       children: [
-        const VpsTakeoverNotice(),
-        const VpsUpdateNotice(),
-        const VpsDeviceRemovedNotice(),
-        const VpsFeedbackNotice(),
-        const VpsSubscriptionNotice(),
-        const VpsServerSwitchNotice(),
-        // Android would announce every read of the clipboard.
-        if (!Platform.isAndroid) const VpsClipboardOffer(),
-        const _Hero(),
+        ...header,
         const SizedBox(height: 16),
         const _Stats(),
         const SizedBox(height: 16),
@@ -559,9 +572,15 @@ class VpsHomePage extends ConsumerWidget {
                     children: [
                       VpsIconView(VpsIcon.globe, size: 17, color: p.soft),
                       const SizedBox(width: 10),
-                      Text(
-                        tr(context, '代理模式', 'Proxy mode'),
-                        style: vpsText(p, size: 14.5, weight: FontWeight.w600),
+                      Flexible(
+                        child: Text(
+                          tr(context, '代理模式', 'Proxy mode'),
+                          style: vpsText(
+                            p,
+                            size: 14.5,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
                       ),
                       const SizedBox(width: 8),
                       VpsInfoTip(
@@ -596,9 +615,15 @@ class VpsHomePage extends ConsumerWidget {
                     children: [
                       VpsIconView(VpsIcon.shield, size: 17, color: p.soft),
                       const SizedBox(width: 10),
-                      Text(
-                        tr(context, '接管方式', 'Takeover method'),
-                        style: vpsText(p, size: 14.5, weight: FontWeight.w600),
+                      Flexible(
+                        child: Text(
+                          tr(context, '接管方式', 'Takeover method'),
+                          style: vpsText(
+                            p,
+                            size: 14.5,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
                       ),
                       const SizedBox(width: 8),
                       VpsInfoTip(
@@ -648,7 +673,9 @@ class VpsHomePage extends ConsumerWidget {
 }
 
 class _Hero extends ConsumerStatefulWidget {
-  const _Hero();
+  const _Hero({required this.firstUse});
+
+  final bool firstUse;
 
   @override
   ConsumerState<_Hero> createState() => _HeroState();
@@ -782,6 +809,25 @@ class _HeroState extends ConsumerState<_Hero> {
     final suspended = isStart && ref.watch(suspendProvider);
     final on = isStart && !suspended;
     final hasProfile = ref.watch(profilesProvider.select((s) => s.isNotEmpty));
+    if (widget.firstUse) {
+      return VpsCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              tr(
+                context,
+                '从会员中心复制链接，或选择文件。',
+                'Paste a link from your member page or open a file.',
+              ),
+              style: vpsText(p, size: 14, color: p.soft, height: 1.45),
+            ),
+            const SizedBox(height: 20),
+            VpsImportField(key: _importField, withFile: true),
+          ],
+        ),
+      );
+    }
     final info = _exit.steady(
       ref
           .watch(
@@ -1973,7 +2019,7 @@ class _Stat extends StatelessWidget {
             padding: const EdgeInsets.only(top: 2),
             child: Text(
               foot!,
-              maxLines: 1,
+              maxLines: curveStrip && spark == null ? null : 1,
               overflow: TextOverflow.ellipsis,
               style: vpsText(p, size: 11.5, color: p.muted, tabular: true),
             ),

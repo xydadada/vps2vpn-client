@@ -148,42 +148,46 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
       appSettingProvider.select((s) => s.advancedMode),
     );
     final smart = ref.watch(appSettingProvider.select((s) => s.smartLines));
+    final compact = VpsImportField.compactLayout(context);
 
     return VpsPage(
       title: tr(context, '设置', 'Settings'),
-      subtitle: tr(
-        context,
-        '订阅、外观与偏好',
-        'Subscriptions, appearance and preferences',
-      ),
+      subtitle: compact
+          ? null
+          : tr(
+              context,
+              '订阅、外观与偏好',
+              'Subscriptions, appearance and preferences',
+            ),
       children: [
-        VpsSectionTitle(
-          tr(context, '订阅', 'Subscriptions'),
-          // One subscription has its own refresh on its card.
-          trailing: remoteProfiles < 2
-              ? null
-              : VpsPressable(
-                  onTap: _updating ? null : () => _updateProfiles(profiles),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      VpsIconView(VpsIcon.refresh, size: 15, color: p.accent),
-                      const SizedBox(width: 5),
-                      Text(
-                        _updating
-                            ? context.appLocalizations.loading
-                            : tr(context, '全部更新', 'Update all'),
-                        style: vpsText(
-                          p,
-                          size: 13,
-                          weight: FontWeight.w600,
-                          color: p.accent,
+        if (!compact || profiles.isNotEmpty)
+          VpsSectionTitle(
+            tr(context, '订阅', 'Subscriptions'),
+            // One subscription has its own refresh on its card.
+            trailing: remoteProfiles < 2
+                ? null
+                : VpsPressable(
+                    onTap: _updating ? null : () => _updateProfiles(profiles),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        VpsIconView(VpsIcon.refresh, size: 15, color: p.accent),
+                        const SizedBox(width: 5),
+                        Text(
+                          _updating
+                              ? context.appLocalizations.loading
+                              : tr(context, '全部更新', 'Update all'),
+                          style: vpsText(
+                            p,
+                            size: 13,
+                            weight: FontWeight.w600,
+                            color: p.accent,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-        ),
+          ),
         const VpsAccountCard(),
         for (final profile in profiles)
           Padding(
@@ -209,16 +213,18 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
                     : tr(context, '导入更多订阅', 'Import another'),
                 style: vpsText(p, size: 14.5, weight: FontWeight.w600),
               ),
-              const SizedBox(height: 4),
-              Text(
-                tr(
-                  context,
-                  '粘贴或输入订阅链接后点击「导入」，也可以导入本地配置文件',
-                  'Paste or type the link, then ${vpsClick()} "Import"; or import '
-                      'a local config file',
+              if (!compact) ...[
+                const SizedBox(height: 4),
+                Text(
+                  tr(
+                    context,
+                    '粘贴或输入订阅链接后点击「导入」，也可以导入本地配置文件',
+                    'Paste or type the link, then ${vpsClick()} "Import"; or import '
+                        'a local config file',
+                  ),
+                  style: vpsText(p, size: 13, color: p.soft),
                 ),
-                style: vpsText(p, size: 13, color: p.soft),
-              ),
+              ],
               const SizedBox(height: 14),
               // Added: the next step is connecting, which lives on Home.
               VpsImportField(
