@@ -37,8 +37,16 @@ const vpsTabCheck = 2;
 const vpsTabClaude = 3;
 const vpsTabMe = 4;
 
-class VpsShell extends StatelessWidget {
+class VpsShell extends StatefulWidget {
   const VpsShell({super.key});
+
+  @override
+  State<VpsShell> createState() => _VpsShellState();
+}
+
+class _VpsShellState extends State<VpsShell> {
+  // Move the existing page between the sidebar and bottom bar layouts.
+  final _bodyKey = GlobalKey();
 
   /// Ctrl+1 to Ctrl+5 (⌘ on macOS) open the pages in the sidebar's order.
   static final _shortcuts = <ShortcutActivator, VoidCallback>{
@@ -83,6 +91,7 @@ class VpsShell extends StatelessWidget {
                 valueListenable: vpsTab,
                 builder: (context, tab, _) {
                   final body = AnimatedSwitcher(
+                    key: _bodyKey,
                     duration: vpsTime(context, VpsMotion.medium),
                     switchInCurve: VpsMotion.settle,
                     // Pages fill the area and start at the top, short or long.
