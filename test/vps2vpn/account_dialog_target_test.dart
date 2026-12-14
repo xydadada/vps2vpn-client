@@ -414,7 +414,7 @@ void main() {
       await tester.pumpAndSettle();
       final input = find.byType(TextField);
       final valid = '${'字' * 999}🙂';
-      final tooLong = '${valid}字';
+      final tooLong = '字$valid';
       final oldSend = _dialogButton(tester, 'Send').onPressed!;
       await tester.enterText(input, tooLong);
       await tester.pumpAndSettle();
@@ -423,6 +423,11 @@ void main() {
       oldSend();
       await tester.pump();
       expect(outbox.sent, isEmpty);
+      final combining = '${'字' * 999}e\u0301';
+      await tester.enterText(input, combining);
+      await tester.pumpAndSettle();
+      expect(find.text('1001/1000'), findsOneWidget);
+      expect(_dialogButton(tester, 'Send').onPressed, isNull);
       await tester.enterText(input, valid);
       await tester.pumpAndSettle();
       expect(find.text('1000/1000'), findsOneWidget);
