@@ -18,6 +18,52 @@ Group _group(String name, List<String> members) => Group(
 );
 
 void main() {
+  test(
+    'only asks for unique leaves in group order, even with cycles',
+    () async {
+      final asked = <String>[];
+      final lines = await vpsCollectWatchedLines(
+        [
+          _group(vpsSmartGroupName, ['US', 'SG', 'US']),
+          _group('SG', [
+            'sg-hy2',
+            'US',
+            vpsSmartGroupName,
+          ]).copyWith(testUrl: 'https://192.0.2.1/check'),
+          _group('US', ['us-hy2', 'sg-hy2', 'US']),
+          _group('Other', ['sg-tuic']),
+        ],
+        define: (name) async {
+          asked.add(name);
+          return _define(name);
+        },
+      );
+
+      expect(asked, ['sg-hy2', 'us-hy2']);
+      expect(lines!.map((line) => line.name), asked);
+      expect(lines.first.testUrl, 'https://192.0.2.1/check');
+    },
+  );
+
+  test('falls back after the selected tree yields no lines', () async {
+    final asked = <String>[];
+    final lines = await vpsCollectWatchedLines(
+      [
+        _group('Proxy', ['Auto']),
+        _group('Auto', ['Proxy']),
+        _group('Spare', ['us-hy2']),
+        _group('Other', ['sg-tuic']),
+      ],
+      define: (name) async {
+        asked.add(name);
+        return _define(name);
+      },
+    );
+
+    expect(asked, ['us-hy2']);
+    expect(lines!.single.name, 'us-hy2');
+  });
+
   test('under the smart line every server group it lists is watched', () async {
     final lines = await vpsCollectWatchedLines([
       _group(vpsSmartGroupName, ['SG', 'US']),
