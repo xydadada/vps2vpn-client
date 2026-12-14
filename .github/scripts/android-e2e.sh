@@ -65,7 +65,12 @@ through_vpn() {
   before=$(wc -l < "$log")
   # Keep stdin open until toybox nc has read the reply. Only our CI upstream answers this documentation address.
   reply=$(timeout 20 adb shell "{ printf 'GET /android-check HTTP/1.1\r\nHost: 192.0.2.1:18081\r\nConnection: close\r\n\r\n'; sleep 4; } | nc -w 15 192.0.2.1 18081" 2>&1 | tr -d '\r')
-  check 'grep -Fx "HTTP/1.1 204 No Content" <<< "$reply" && grep -Fx "X-Check: android-upstream" <<< "$reply"' "$1: the phone received the upstream 204 and marker"
+  if grep -Fxq 'HTTP/1.1 204 No Content' <<< "$reply" && grep -Fxq 'X-Check: android-upstream' <<< "$reply"; then
+    echo "PASS  $1: the phone received the upstream 204 and marker"
+  else
+    echo "FAIL  $1: missing upstream 204 or marker"
+    fails=$((fails + 1))
+  fi
   check 'tail -n "+$((before + 1))" "$log" | grep -Fx "GET /android-check" > /dev/null' "$1: the upstream received the full request through the VPN"
 }
 # tun0 and the like; the emulator always has an unrelated tunl0.
