@@ -352,19 +352,46 @@ void main() {
   group('against a local panel', () {
     late HttpServer server;
     final posts = <(String?, Object?)>[];
+    final memberQueries = <String>[];
+    var legacyPanel = false;
     var meStatus = HttpStatus.ok;
     var reportBody = '{"ok":true}';
 
     setUp(() async {
       posts.clear();
+      memberQueries.clear();
+      legacyPanel = false;
       meStatus = HttpStatus.ok;
       reportBody = '{"ok":true}';
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((req) async {
         final path = req.uri.path;
         if (path == '/s/$_tok/api/me' && req.method == 'GET') {
+          memberQueries.add(req.uri.query);
           req.response.statusCode = meStatus;
-          req.response.write(jsonEncode({'name': 'Ann', 'enabled': true}));
+          req.response.write(
+            jsonEncode({
+              'name': 'Ann',
+              'enabled': true,
+              'quota_gb': 20,
+              'quota_eff': 0,
+              'config_version': '0123456789abcdef',
+              'features': {'feedback': true, 'node_status': true},
+              'feedback_replies': ['4:123'],
+              'nodes': [
+                {
+                  'group': 'SG',
+                  'names': ['sg-hy2'],
+                },
+              ],
+              if (legacyPanel) ...{
+                'history': [
+                  {'up': 1, 'down': 2},
+                ],
+                'online': {'count': 1},
+              },
+            }),
+          );
         } else if (path == '/s/$_tok/api/feedback' && req.method == 'GET') {
           posts.add(('GET feedback', req.uri.query));
           req.response.write(
@@ -450,11 +477,21 @@ void main() {
       expect(VpsMember.fromJson({}).feedbackSeenVersions, isFalse);
     });
 
-    test('fetches the member', () async {
-      final r = await fetchMember(base());
-      expect(r!.member!.name, 'Ann');
-      expect(r.linkChanged, isFalse);
-    });
+    for (final legacy in [false, true]) {
+      test('requests a compact poll (legacy response $legacy)', () async {
+        legacyPanel = legacy;
+        final result = await fetchMember(base());
+        expect(memberQueries, ['part=client']);
+        expect(result!.linkChanged, isFalse);
+        final member = result.member!;
+        expect(member.name, 'Ann');
+        expect(member.unlimited, isFalse);
+        expect(member.quotaGb, 0);
+        expect(member.configVersion, '0123456789abcdef');
+        expect(member.feedbackReplies, ['4:123']);
+        expect(member.nodes!.single.names, ['sg-hy2']);
+      });
+    }
 
     test('a 404 over plain HTTP does not mean the link was replaced', () async {
       meStatus = HttpStatus.notFound;
@@ -768,10 +805,10 @@ proxies:
     expect(vpsPanelRoutes(base.resolve('me'), 7890), [7890, null]);
     expect(vpsPanelRoutes(base, null), [null]);
     // Another panel keeps its own.
-    expect(
-      vpsPanelRoutes(Uri.parse('https://panel.example/s/t/api/'), 7890),
-      [null, 7890],
-    );
+    expect(vpsPanelRoutes(Uri.parse('https://panel.example/s/t/api/'), 7890), [
+      null,
+      7890,
+    ]);
     vpsPanelRouteAnswered(base, viaProxy: false);
     expect(vpsPanelRoutes(base, 7890), [null, 7890]);
   });
