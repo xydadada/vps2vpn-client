@@ -30,7 +30,7 @@ proxy-groups:
 rules:
   - MATCH,Proxy
 EOF
-python3 -I "$HERE/coexist_upstream.py" "$log" 18080 &
+python3 -I "$HERE/coexist_upstream.py" "$log" 18080 --android-check &
 up=$!
 python3 -I -m http.server --bind 127.0.0.1 --directory "$work/sub" 18000 > "$OUT/sub-server.log" 2>&1 &
 sub=$!
@@ -63,10 +63,10 @@ through_vpn() {
   local before reply
   # shellcheck disable=SC2034  # read inside the eval of check()
   before=$(wc -l < "$log")
-  reply=$(adb shell "printf 'GET /generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nConnection: close\r\n\r\n' | nc -w 15 www.gstatic.com 80" 2>&1 | head -1)
-  sleep 2
-  check '[[ "$reply" == *" 204"* ]]' "$1: a request from the phone answers 204 (got: ${reply%%$'\r'})"
-  check 'tail -n "+$((before + 1))" "$log" | grep -Ex "(GET|CONNECT) www\.gstatic\.com:80" > /dev/null' "$1: the test host went through the CI upstream proxy"
+  # Keep stdin open until toybox nc has read the reply. Only our CI upstream answers this documentation address.
+  reply=$(timeout 20 adb shell "{ printf 'GET /android-check HTTP/1.1\r\nHost: 192.0.2.1:18081\r\nConnection: close\r\n\r\n'; sleep 4; } | nc -w 15 192.0.2.1 18081" 2>&1 | tr -d '\r')
+  check 'grep -Fx "HTTP/1.1 204 No Content" <<< "$reply" && grep -Fx "X-Check: android-upstream" <<< "$reply"' "$1: the phone received the upstream 204 and marker"
+  check 'tail -n "+$((before + 1))" "$log" | grep -Fx "GET /android-check" > /dev/null' "$1: the upstream received the full request through the VPN"
 }
 # tun0 and the like; the emulator always has an unrelated tunl0.
 vpn_up() { timeout 8 adb shell ip -o link 2>/dev/null | grep -qE '^[0-9]+: tun[0-9]+[:@]'; }
