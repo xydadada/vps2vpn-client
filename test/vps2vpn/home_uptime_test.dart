@@ -10,6 +10,7 @@ import 'package:fl_clash/state.dart';
 import 'package:fl_clash/vps2vpn/clipboard_import.dart';
 import 'package:fl_clash/vps2vpn/devices.dart';
 import 'package:fl_clash/vps2vpn/home.dart';
+import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
 import 'package:fl_clash/vps2vpn/shell.dart';
 import 'package:fl_clash/vps2vpn/tun_ready.dart';
@@ -77,8 +78,8 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     final field = find.byType(EditableText);
     await tester.enterText(field, 'https://example.invalid/sub/partial');
-    for (final width in [720.0, 580.0, 1080.0]) {
-      tester.view.physicalSize = Size(width, 720);
+    for (final width in [720.0, 580.0, 364.0, 1080.0]) {
+      tester.view.physicalSize = Size(width, width == 364 ? 350 : 720);
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(
@@ -87,6 +88,14 @@ void main() {
       );
       expect(find.text('Import'), findsOneWidget);
       expect(find.text('Speed'), findsNothing);
+      if (width == 364) {
+        final bottom = tester
+            .getBottomRight(find.widgetWithText(VpsButton, 'File'))
+            .dy;
+        expect(bottom, lessThan(350 - 82));
+        expect(find.text('Paste').hitTestable(), findsOneWidget);
+        expect(find.text('File').hitTestable(), findsOneWidget);
+      }
       expect(
         find.text('Proxy mode'),
         width < 600 ? findsNothing : findsOneWidget,
@@ -153,7 +162,16 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(VpsImportField), findsNothing);
       expect(find.text(language == 'en' ? 'Connect' : '连接'), findsOneWidget);
-      expect(find.text(language == 'en' ? 'Speed' : '实时速度'), findsOneWidget);
+      final speed = find.text(language == 'en' ? 'Speed' : '实时速度');
+      final mode = find.text(language == 'en' ? 'Proxy mode' : '代理模式');
+      expect(speed, findsNothing);
+      expect(tester.getBottomRight(mode).dy, lessThan(550));
+      container.read(runTimeProvider.notifier).value = 1200;
+      await tester.pump();
+      expect(speed, findsOneWidget);
+      container.read(runTimeProvider.notifier).value = null;
+      await tester.pump();
+      expect(speed, findsNothing);
       await container.read(profilesProvider.notifier).del(_profile.id);
       await tester.pump();
       expect(submit, findsOneWidget);
