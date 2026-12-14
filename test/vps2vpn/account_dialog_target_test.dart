@@ -60,8 +60,25 @@ typedef _Call = ({Uri base, String path, Map<String, Object?>? body});
 
 class _Outbox extends VpsFeedbackOutbox {
   final sent = <Uri>[];
+  final notes = <String>[];
   final replyBases = <Uri>[];
-  final reply = Completer<List<VpsFeedbackItem>?>();
+  var reply = Completer<List<VpsFeedbackItem>?>();
+  final receipts = <int, DateTime?>{};
+  final reads = <int>[];
+
+  @override
+  Future<bool> seen(
+    Uri base,
+    List<int> ids, {
+    Map<int, DateTime> shownAt = const {},
+  }) async {
+    reads.addAll(ids);
+    for (final id in ids) {
+      receipts[id] = shownAt[id];
+    }
+    return true;
+  }
+
   Completer<VpsFeedbackAnswer>? pendingSend;
 
   @override
@@ -77,6 +94,7 @@ class _Outbox extends VpsFeedbackOutbox {
     VpsFeedbackPost? post,
   ]) async {
     sent.add(base);
+    notes.add(body['text'] as String? ?? '');
     return pendingSend?.future ??
         Future.value((
           outcome: VpsFeedbackOutcome.rateLimited,
@@ -110,6 +128,8 @@ Future<ProviderContainer> _host(
             name: 'Example account',
             enabled: true,
             feedback: true,
+            feedbackReceipts: true,
+            feedbackSeenVersions: true,
             devices: true,
           ),
         ),
@@ -358,6 +378,127 @@ void main() {
     await tester.pumpAndSettle();
     await closed;
   });
+
+  for (final outcome in [
+    VpsFeedbackOutcome.sent,
+    VpsFeedbackOutcome.unreachable,
+  ]) {
+    testWidgets('newer edits survive a completed $outcome submission', (
+      tester,
+    ) async {
+      final outbox = _Outbox()..pendingSend = Completer<VpsFeedbackAnswer>();
+      await _host(tester, calls: [], outbox: outbox);
+      final closed = vpsShowFeedback();
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'first draft');
+      await tester.tap(find.text('Send'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'newer draft');
+      outbox.pendingSend!.complete((outcome: outcome, id: 1, retryAfter: null));
+      await tester.pumpAndSettle();
+      expect(find.text('newer draft'), findsOneWidget);
+      expect(find.textContaining('newer edits'), findsOneWidget);
+      expect(outbox.sent, hasLength(1));
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      await closed;
+    });
+  }
+
+  testWidgets(
+    'the panel limit counts Unicode code points and preserves excess text',
+    (tester) async {
+      final outbox = _Outbox();
+      await _host(tester, calls: [], outbox: outbox);
+      final closed = vpsShowFeedback();
+      await tester.pumpAndSettle();
+      final input = find.byType(TextField);
+      final valid = '${'字' * 999}🙂';
+      final tooLong = '字$valid';
+      final oldSend = _dialogButton(tester, 'Send').onPressed!;
+      await tester.enterText(input, tooLong);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(input).controller!.text, tooLong);
+      expect(_dialogButton(tester, 'Send').onPressed, isNull);
+      oldSend();
+      await tester.pump();
+      expect(outbox.sent, isEmpty);
+      final combining = '${'字' * 999}e\u0301';
+      await tester.enterText(input, combining);
+      await tester.pumpAndSettle();
+      expect(find.text('1001/1000'), findsOneWidget);
+      expect(_dialogButton(tester, 'Send').onPressed, isNull);
+      await tester.enterText(input, valid);
+      await tester.pumpAndSettle();
+      expect(find.text('1000/1000'), findsOneWidget);
+      await tester.tap(find.text('Send'));
+      await tester.pumpAndSettle();
+      expect(outbox.notes, [valid]);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      await closed;
+    },
+  );
+
+  testWidgets('loading older notes can be retried without losing a draft', (
+    tester,
+  ) async {
+    final outbox = _Outbox();
+    await _host(tester, calls: [], outbox: outbox);
+    final closed = vpsShowFeedback();
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'keep this draft');
+    outbox.reply.complete(null);
+    await tester.pumpAndSettle();
+    outbox.reply = Completer<List<VpsFeedbackItem>?>();
+    await tester.ensureVisible(find.text('Try again'));
+    await tester.tap(find.text('Try again'));
+    await tester.pump();
+    outbox.reply.complete([const VpsFeedbackItem(id: 2, text: 'Older note')]);
+    await tester.pumpAndSettle();
+    expect(outbox.replyBases, hasLength(2));
+    expect(find.textContaining('Older note'), findsOneWidget);
+    expect(find.text('keep this draft'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    await closed;
+  });
+
+  testWidgets(
+    'reply receipts follow actual scrolling and retain their version',
+    (tester) async {
+      final outbox = _Outbox();
+      await _host(tester, calls: [], outbox: outbox);
+      final closed = vpsShowFeedback();
+      await tester.pumpAndSettle();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final at = DateTime.utc(2026);
+      outbox.reply.complete([
+        for (var i = 1; i <= 10; i++)
+          VpsFeedbackItem(
+            id: i,
+            text: 'Question $i\nmore context\nmore details',
+            answer: 'Reply $i',
+            unread: i == 9 ? false : null,
+            answeredAt: at,
+          ),
+      ]);
+      await tester.pumpAndSettle();
+      expect(outbox.receipts.containsKey(10), isFalse);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.ensureVisible(find.textContaining('Reply 10'));
+      await tester.pumpAndSettle();
+      expect(outbox.receipts.containsKey(10), isFalse);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(outbox.receipts[10], at);
+      expect(outbox.receipts.containsKey(9), isFalse);
+      expect(outbox.reads.where((id) => id == 10), hasLength(1));
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      await closed;
+    },
+  );
 
   testWidgets('late feedback completion does not close the changed dialog', (
     tester,

@@ -1055,6 +1055,7 @@ class VpsFeedbackItem {
     this.done = false,
     this.answer = '',
     this.answeredAt,
+    this.unread,
   });
 
   final int id;
@@ -1063,6 +1064,7 @@ class VpsFeedbackItem {
   final bool done;
   final String answer;
   final DateTime? answeredAt;
+  final bool? unread;
 
   static List<VpsFeedbackItem>? listFromJson(Object? json) {
     if (json is! Map || json['items'] is! List) return null;
@@ -1076,6 +1078,7 @@ class VpsFeedbackItem {
             done: item['status'] == 'done',
             answer: '${item['answer'] ?? ''}',
             answeredAt: _panelTimestamp(item['answered_at']),
+            unread: item['unread'] is bool ? item['unread'] as bool : null,
           ),
     ];
   }
