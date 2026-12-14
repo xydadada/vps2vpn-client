@@ -347,6 +347,9 @@ String? vpsLinkProblem(BuildContext context, String text) {
 /// "Paste from clipboard" (which only fills the box). Long links wrap, so
 /// the whole link stays visible.
 class VpsImportField extends ConsumerStatefulWidget {
+  static bool compactLayout(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < 600;
+
   const VpsImportField({
     super.key,
     this.onAdded,
@@ -459,8 +462,31 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
     }
   }
 
+  Widget _actions({required bool compact, required List<Widget> children}) {
+    if (!compact) {
+      return Wrap(spacing: 10, runSpacing: 10, children: children);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 10,
+      children: [
+        children.first,
+        Row(
+          spacing: 10,
+          children: [
+            for (final action in children.skip(1)) Expanded(child: action),
+          ],
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final compact =
+        widget.withFile &&
+        widget.replace == null &&
+        VpsImportField.compactLayout(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -476,18 +502,19 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
           onChanged: (_) {
             if (_error != null) setState(() => _error = null);
           },
-          hint: tr(
-            context,
-            '粘贴或输入订阅链接',
-            'Paste or type your subscription link',
-          ),
+          hint: compact
+              ? tr(context, '订阅链接', 'Subscription link')
+              : tr(
+                  context,
+                  '粘贴或输入订阅链接',
+                  'Paste or type your subscription link',
+                ),
           error: _error,
           errorMaxLines: 3,
         ),
         const SizedBox(height: 12),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
+        _actions(
+          compact: compact,
           children: [
             VpsButton(
               label: widget.replace != null
@@ -498,16 +525,23 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
                   ? tr(context, '导入中…', 'Importing…')
                   : tr(context, '导入', 'Import'),
               filled: true,
+              stretch: compact,
               onTap: _busy ? null : _import,
             ),
             VpsButton(
-              label: tr(context, '从剪贴板粘贴', 'Paste from clipboard'),
+              stretch: compact,
+              label: compact
+                  ? context.appLocalizations.paste
+                  : tr(context, '从剪贴板粘贴', 'Paste from clipboard'),
               icon: VpsIcon.paste,
               onTap: _busy ? null : _paste,
             ),
             if (widget.withFile && widget.replace == null)
               VpsButton(
-                label: tr(context, '本地文件', 'Local file'),
+                stretch: compact,
+                label: compact
+                    ? context.appLocalizations.file
+                    : tr(context, '本地文件', 'Local file'),
                 icon: VpsIcon.file,
                 onTap: _busy ? null : _importFile,
               ),
