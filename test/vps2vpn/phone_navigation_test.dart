@@ -53,6 +53,8 @@ void main() {
   ) async {
     tester.view.padding = const FakeViewPadding(bottom: 24);
     await _openSettings(tester, const Size(280, 780));
+    final home = tester.widget<Text>(find.text('Home'));
+    expect(home.semanticsLabel, 'Overview');
     final nodes = find.ancestor(
       of: find.text('Nodes'),
       matching: find.byType(VpsPressable),
