@@ -717,8 +717,6 @@ class VpsAccentPicker extends ConsumerWidget {
     );
     final system = ref.watch(dynamicColorProvider).accentColor;
     return Wrap(
-      spacing: 10,
-      runSpacing: 10,
       children: [
         for (final (value, zh, en) in vpsThemeColors)
           VpsPressable(
@@ -727,40 +725,45 @@ class VpsAccentPicker extends ConsumerWidget {
             onTap: () => ref
                 .read(themeSettingProvider.notifier)
                 .update((s) => s.copyWith(primaryColor: value)),
-            child: AnimatedContainer(
-              duration: vpsTime(context, VpsMotion.medium),
-              curve: VpsMotion.settle,
-              width: 30,
-              height: 30,
-              padding: const EdgeInsets.all(3),
-              decoration: ShapeDecoration(
-                shape: CircleBorder(
-                  side: BorderSide(
-                    color: value == current ? p.text : const Color(0x00000000),
-                    width: 2,
+            child: Padding(
+              padding: const EdgeInsets.all(5),
+              child: AnimatedContainer(
+                duration: vpsTime(context, VpsMotion.medium),
+                curve: VpsMotion.settle,
+                width: 30,
+                height: 30,
+                padding: const EdgeInsets.all(3),
+                decoration: ShapeDecoration(
+                  shape: CircleBorder(
+                    side: BorderSide(
+                      color: value == current
+                          ? p.text
+                          : const Color(0x00000000),
+                      width: 2,
+                    ),
                   ),
                 ),
-              ),
-              child: DecoratedBox(
-                decoration: ShapeDecoration(
-                  color: value == null ? null : Color(value),
-                  gradient: value == null ? _rainbow : null,
-                  shape: const CircleBorder(),
-                ),
-                child: value == null
-                    ? Center(
-                        child: Container(
-                          width: 10,
-                          height: 10,
-                          decoration: ShapeDecoration(
-                            color: system,
-                            shape: CircleBorder(
-                              side: BorderSide(color: p.card, width: 1.5),
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: value == null ? null : Color(value),
+                    gradient: value == null ? _rainbow : null,
+                    shape: const CircleBorder(),
+                  ),
+                  child: value == null
+                      ? Center(
+                          child: Container(
+                            width: 10,
+                            height: 10,
+                            decoration: ShapeDecoration(
+                              color: system,
+                              shape: CircleBorder(
+                                side: BorderSide(color: p.card, width: 1.5),
+                              ),
                             ),
                           ),
-                        ),
-                      )
-                    : null,
+                        )
+                      : null,
+                ),
               ),
             ),
           ),
@@ -974,7 +977,7 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
                     selected: _qr,
                     semanticLabel: tr(context, '手机扫码导入', 'Scan with a phone'),
                     child: Padding(
-                      padding: const EdgeInsets.all(8),
+                      padding: const EdgeInsets.all(12),
                       child: VpsIconView(
                         VpsIcon.qr,
                         size: 18,
@@ -987,7 +990,7 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
                   onTap: busy ? null : onUpdate,
                   semanticLabel: context.appLocalizations.update,
                   child: Padding(
-                    padding: const EdgeInsets.all(8),
+                    padding: const EdgeInsets.all(12),
                     child: VpsIconView(
                       VpsIcon.refresh,
                       size: 18,

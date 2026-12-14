@@ -586,7 +586,9 @@ class _VpsPressableState extends State<VpsPressable> {
           onTapDown: enabled ? (_) => setState(() => _down = true) : null,
           onTapCancel: enabled ? () => setState(() => _down = false) : null,
           onTapUp: enabled ? (_) => setState(() => _down = false) : null,
-          onTap: enabled ? _activate : null,
+          // A busy control still owns its tap. Letting it pass through would
+          // select the enclosing profile or node instead. Drags still scroll.
+          onTap: _activate,
           child: DecoratedBox(
             position: DecorationPosition.foreground,
             decoration: ShapeDecoration(
@@ -598,7 +600,9 @@ class _VpsPressableState extends State<VpsPressable> {
               ),
             ),
             child: VpsSpringScale(
-              scale: enabled && _down ? 0.97 : (enabled && _hover ? 1.006 : 1),
+              scale: enabled && _down
+                  ? (widget.toggled == null ? 0.97 : 0.99)
+                  : (enabled && _hover ? 1.006 : 1),
               child: widget.child,
             ),
           ),
@@ -1164,47 +1168,68 @@ class _VpsFadingScrollState extends State<VpsFadingScroll> {
 
 /// A smooth custom switch.
 class VpsSwitch extends StatelessWidget {
-  const VpsSwitch({super.key, required this.value, required this.onChanged});
+  const VpsSwitch({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.label,
+  });
+
+  final Widget? label;
 
   final bool value;
   final ValueChanged<bool> onChanged;
 
-  @override
-  Widget build(BuildContext context) {
-    final p = VpsPalette.of(context);
-    return VpsPressable(
+  Widget _control(Widget child) => MergeSemantics(
+    child: VpsPressable(
       onTap: () => onChanged(!value),
       toggled: value,
-      child: AnimatedContainer(
+      child: child,
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => _control(
+    Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (label != null) Expanded(child: label!),
+        SizedBox.square(dimension: 44, child: Center(child: _track(context))),
+      ],
+    ),
+  );
+
+  Widget _track(BuildContext context) {
+    final p = VpsPalette.of(context);
+    return AnimatedContainer(
+      duration: vpsTime(context, VpsMotion.medium),
+      curve: VpsMotion.settle,
+      width: 40,
+      height: 24,
+      padding: const EdgeInsets.all(2.5),
+      decoration: ShapeDecoration(
+        color: value ? p.accent : p.toggleOff,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(VpsRadius.pill),
+        ),
+      ),
+      child: AnimatedAlign(
         duration: vpsTime(context, VpsMotion.medium),
         curve: VpsMotion.settle,
-        width: 40,
-        height: 24,
-        padding: const EdgeInsets.all(2.5),
-        decoration: ShapeDecoration(
-          color: value ? p.accent : p.toggleOff,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(VpsRadius.pill),
-          ),
-        ),
-        child: AnimatedAlign(
-          duration: vpsTime(context, VpsMotion.medium),
-          curve: VpsMotion.settle,
-          alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-          child: Container(
-            width: 19,
-            height: 19,
-            decoration: const BoxDecoration(
-              color: Color(0xFFFFFFFF),
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: Color(0x33000000),
-                  blurRadius: 4,
-                  offset: Offset(0, 1),
-                ),
-              ],
-            ),
+        alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+        child: Container(
+          width: 19,
+          height: 19,
+          decoration: const BoxDecoration(
+            color: Color(0xFFFFFFFF),
+            shape: BoxShape.circle,
+            boxShadow: [
+              BoxShadow(
+                color: Color(0x33000000),
+                blurRadius: 4,
+                offset: Offset(0, 1),
+              ),
+            ],
           ),
         ),
       ),
@@ -1233,83 +1258,86 @@ class VpsSegmented<T> extends StatelessWidget {
     final index = math.max(0, items.indexOf(value));
     return LayoutBuilder(
       builder: (context, c) {
-        final w = (c.maxWidth - 8) / items.length;
-        return Container(
-          height: 40,
-          padding: const EdgeInsets.all(4),
-          decoration: ShapeDecoration(
-            color: p.track,
-            shape: RoundedSuperellipseBorder(
-              borderRadius: BorderRadius.circular(VpsRadius.medium),
-              side: BorderSide(color: p.line),
+        // Only the thumb is inset. Each option owns its share of the full track.
+        const inset = 5.0;
+        final w = (c.maxWidth - 2 * inset) / items.length;
+        return SizedBox(
+          height: 44,
+          child: DecoratedBox(
+            decoration: ShapeDecoration(
+              color: p.track,
+              shape: RoundedSuperellipseBorder(
+                borderRadius: BorderRadius.circular(VpsRadius.medium),
+                side: BorderSide(color: p.line),
+              ),
             ),
-          ),
-          child: Stack(
-            children: [
-              AnimatedPositioned(
-                duration: vpsTime(context, VpsMotion.medium),
-                curve: VpsMotion.settle,
-                left: w * index,
-                top: 0,
-                bottom: 0,
-                width: w,
-                child: Container(
-                  decoration: ShapeDecoration(
-                    color: p.thumb,
-                    shape: RoundedSuperellipseBorder(
-                      borderRadius: BorderRadius.circular(VpsRadius.small),
-                      side: p.dark
-                          ? const BorderSide(color: Color(0x0FFFFFFF))
-                          : BorderSide.none,
+            child: Stack(
+              children: [
+                AnimatedPositioned(
+                  duration: vpsTime(context, VpsMotion.medium),
+                  curve: VpsMotion.settle,
+                  left: inset + w * index,
+                  top: inset,
+                  bottom: inset,
+                  width: w,
+                  child: Container(
+                    decoration: ShapeDecoration(
+                      color: p.thumb,
+                      shape: RoundedSuperellipseBorder(
+                        borderRadius: BorderRadius.circular(VpsRadius.small),
+                        side: p.dark
+                            ? const BorderSide(color: Color(0x0FFFFFFF))
+                            : BorderSide.none,
+                      ),
+                      shadows: p.dark
+                          ? const [
+                              BoxShadow(
+                                color: Color(0x66000000),
+                                blurRadius: 6,
+                                offset: Offset(0, 2),
+                              ),
+                            ]
+                          : const [
+                              BoxShadow(
+                                color: Color(0x14101828),
+                                blurRadius: 3,
+                                offset: Offset(0, 1),
+                              ),
+                              BoxShadow(
+                                color: Color(0x0A101828),
+                                blurRadius: 8,
+                                offset: Offset(0, 2),
+                              ),
+                            ],
                     ),
-                    shadows: p.dark
-                        ? const [
-                            BoxShadow(
-                              color: Color(0x66000000),
-                              blurRadius: 6,
-                              offset: Offset(0, 2),
-                            ),
-                          ]
-                        : const [
-                            BoxShadow(
-                              color: Color(0x14101828),
-                              blurRadius: 3,
-                              offset: Offset(0, 1),
-                            ),
-                            BoxShadow(
-                              color: Color(0x0A101828),
-                              blurRadius: 8,
-                              offset: Offset(0, 2),
-                            ),
-                          ],
                   ),
                 ),
-              ),
-              Row(
-                children: [
-                  for (final item in items)
-                    Expanded(
-                      child: VpsPressable(
-                        onTap: () => onChanged(item),
-                        selected: item == value,
-                        child: Center(
-                          child: Text(
-                            labelOf(item),
-                            style: vpsText(
-                              p,
-                              size: 13.5,
-                              weight: item == value
-                                  ? FontWeight.w600
-                                  : FontWeight.w500,
-                              color: item == value ? p.text : p.soft,
+                Row(
+                  children: [
+                    for (final item in items)
+                      Expanded(
+                        child: VpsPressable(
+                          onTap: () => onChanged(item),
+                          selected: item == value,
+                          child: Center(
+                            child: Text(
+                              labelOf(item),
+                              style: vpsText(
+                                p,
+                                size: 13.5,
+                                weight: item == value
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: item == value ? p.text : p.soft,
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -2079,6 +2107,9 @@ class VpsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
+    final toggle = onTap == null && trailing is VpsSwitch
+        ? trailing as VpsSwitch
+        : null;
     final row = LayoutBuilder(
       builder: (context, constraints) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),
@@ -2120,7 +2151,6 @@ class VpsRow extends StatelessWidget {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 6),
                         VpsInfoTip(info!),
                       ],
                     ),
@@ -2135,6 +2165,7 @@ class VpsRow extends StatelessWidget {
                 ],
               ),
             ),
+            if (toggle != null) const SizedBox(width: 12),
             (trailing == null
                     ? null
                     : ConstrainedBox(
@@ -2144,7 +2175,7 @@ class VpsRow extends StatelessWidget {
                             (constraints.maxWidth - 48) / 2,
                           ),
                         ),
-                        child: trailing,
+                        child: toggle?._track(context) ?? trailing,
                       )) ??
                 (onTap != null
                     ? VpsIconView(VpsIcon.chevron, size: 18, color: p.muted)
@@ -2154,7 +2185,7 @@ class VpsRow extends StatelessWidget {
       ),
     );
     if (onTap == null) {
-      return trailing is VpsSwitch ? MergeSemantics(child: row) : row;
+      return toggle?._control(row) ?? row;
     }
     return VpsPressable(onTap: onTap!, child: row);
   }
@@ -2227,22 +2258,25 @@ class VpsInfoTip extends StatelessWidget {
       ignorePointer: true,
       child: MouseRegion(
         cursor: SystemMouseCursors.help,
-        child: Container(
-          width: 17,
-          height: 17,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(color: p.muted, width: 1.2),
-          ),
-          child: Text(
-            '?',
-            style: vpsText(
-              p,
-              size: 10.5,
-              weight: FontWeight.w600,
-              color: p.soft,
-              height: 1,
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Container(
+            width: 17,
+            height: 17,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: p.muted, width: 1.2),
+            ),
+            child: Text(
+              '?',
+              style: vpsText(
+                p,
+                size: 10.5,
+                weight: FontWeight.w600,
+                color: p.soft,
+                height: 1,
+              ),
             ),
           ),
         ),
