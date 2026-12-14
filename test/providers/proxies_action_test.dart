@@ -111,6 +111,94 @@ void main() {
   }
 
   group('updateGroups', () {
+    ProxiesData result(String name) => ProxiesData(
+      all: [name],
+      proxies: {
+        name: <String, dynamic>{
+          'name': name,
+          'type': 'Selector',
+          'now': 'HK-01',
+          'all': ['HK-01'],
+        },
+        'HK-01': <String, dynamic>{'name': 'HK-01', 'type': 'ss'},
+      },
+    );
+
+    test('a slower refresh cannot replace newer groups', () async {
+      final old = Completer<ProxiesData>();
+      var calls = 0;
+      when(core.getProxies).thenAnswer((_) async {
+        return calls++ == 0 ? old.future : result('New');
+      });
+      final container = buildContainer(profile: _selectedProfile('HK-00'));
+      final action = actionOf(container);
+      final first = action.updateGroups();
+      await action.updateGroups();
+      expect(container.read(groupsProvider).single.name, 'New');
+      old.complete(result('Old'));
+      await first;
+      expect(container.read(groupsProvider).single.name, 'New');
+    });
+
+    test(
+      'returning to a profile does not revive an old group refresh',
+      () async {
+        final old = Completer<ProxiesData>();
+        when(core.getProxies).thenAnswer((_) => old.future);
+        final container = buildContainer(profile: _selectedProfile('HK-00'));
+        final first = actionOf(container).updateGroups();
+        container.read(currentProfileIdProvider.notifier).value = 2;
+        container.read(currentProfileIdProvider.notifier).value = 1;
+        old.complete(result('Old'));
+        await first;
+        expect(container.read(groupsProvider), isEmpty);
+      },
+    );
+
+    test('a stale failure neither retries nor clears a newer list', () async {
+      final old = Completer<ProxiesData>();
+      var calls = 0;
+      when(core.getProxies).thenAnswer((_) async {
+        if (calls++ == 0) return old.future;
+        if (calls == 2) return result('New');
+        throw StateError('stale retry');
+      });
+      final container = buildContainer();
+      final action = actionOf(container);
+      final first = action.updateGroups();
+      await action.updateGroups();
+      old.completeError(StateError('stale failure'));
+      await first;
+      expect(calls, 2);
+      expect(container.read(groupsProvider).single.name, 'New');
+    });
+
+    test('a queued refresh cannot run after a profile switch', () async {
+      final container = buildContainer(profile: _selectedProfile('HK-00'));
+      when(core.getProxies).thenAnswer((_) async => result('Old'));
+      actionOf(container).updateGroupsDebounce();
+      container.read(currentProfileIdProvider.notifier).value = 2;
+      debouncer.flush(FunctionTag.updateGroups);
+      await Future<void>.delayed(Duration.zero);
+      verifyNever(core.getProxies);
+    });
+
+    test('losing the core preserves the last completed list', () async {
+      final old = Completer<ProxiesData>();
+      when(core.getProxies).thenAnswer((_) => old.future);
+      final container = buildContainer();
+      container.read(coreStatusProvider.notifier).value = CoreStatus.connected;
+      container.read(groupsProvider.notifier).value = [
+        _group('Visible', const []),
+      ];
+      final first = actionOf(container).updateGroups();
+      container.read(coreStatusProvider.notifier).value =
+          CoreStatus.disconnected;
+      old.complete(result('Old'));
+      await first;
+      expect(container.read(groupsProvider).single.name, 'Visible');
+    });
+
     test('publishes the groups derived from core proxy data', () async {
       when(core.getProxies).thenAnswer(
         (_) async => ProxiesData(
