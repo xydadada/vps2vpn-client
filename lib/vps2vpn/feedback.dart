@@ -16,6 +16,7 @@ import 'package:fl_clash/vps2vpn/home.dart' show vpsMainGroupProvider;
 import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
 import 'package:fl_clash/vps2vpn/probe_session.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -557,7 +558,13 @@ class _FeedbackDialog extends ConsumerStatefulWidget {
   ConsumerState<_FeedbackDialog> createState() => _FeedbackDialogState();
 }
 
-class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
+class _FeedbackDialogState extends ConsumerState<_FeedbackDialog>
+    with WidgetsBindingObserver {
+  final _waiting = <VpsFeedbackItem, GlobalKey>{};
+  final _inFlight = <VpsFeedbackItem>{};
+  bool _scheduled = false;
+  bool _versions = false;
+  String? _notice;
   final _text = TextEditingController();
   var _withSteps = true;
   var _withLog = true;
@@ -590,6 +597,7 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _profile = ref.read(currentProfileProvider);
     if (_profile case final profile?) {
       _source = ref.read(profilesProvider.notifier).sourceIdentity(profile.id);
@@ -629,13 +637,14 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
     }
   }
 
-  void _loadReplies() {
+  void _loadReplies({bool retry = false}) {
     final base = _base;
-    if (base == null || _replies != null) return;
+    if (base == null || !_isCurrent || (_replies != null && !retry)) return;
     final outbox = ref.read(vpsFeedbackOutboxProvider.notifier);
-    final peek =
-        ref.read(vpsMemberNowProvider).value?.member?.feedbackReceipts == true;
-    unawaited(_offerRefused(outbox, base));
+    final member = ref.read(vpsMemberNowProvider).value?.member;
+    final peek = member?.feedbackReceipts == true;
+    _versions = member?.feedbackSeenVersions == true;
+    if (!retry) unawaited(_offerRefused(outbox, base));
     _replies = () async {
       final items = await outbox.replies(base, peek: peek);
       if (!_isCurrent || items == null) return items;
@@ -643,31 +652,90 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
         ref.invalidate(vpsMemberProvider);
         return items;
       }
-      // Read only once on screen: a lost answer leaves the replies unread.
-      WidgetsBinding.instance.addPostFrameCallback((_) async {
-        if (!_isCurrent) return;
-        final shown = [
-          for (final item in items)
-            if (item.answer.isNotEmpty) item,
-        ];
-        final versions =
-            ref.read(vpsMemberNowProvider).value?.member?.feedbackSeenVersions ==
-            true;
-        await outbox.seen(
-          base,
-          [for (final item in shown) item.id],
-          shownAt: versions
-              ? {
-                  for (final item in shown)
-                    if (item.answeredAt case final at?) item.id: at,
-                }
-              : const {},
-        );
-        if (_isCurrent) ref.invalidate(vpsMemberProvider);
-      });
+      for (final item in items) {
+        if (item.answer.isNotEmpty &&
+            item.unread != false &&
+            (!_versions || item.answeredAt != null)) {
+          _waiting[item] = GlobalKey();
+        }
+      }
       return items;
     }();
   }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _waiting.isNotEmpty) {
+      _scheduleReceipts();
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
+  }
+
+  void _scheduleReceipts() {
+    if (_scheduled || _waiting.isEmpty) return;
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      if (!_isCurrent ||
+          ModalRoute.of(context)?.isCurrent == false ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
+      final shown = _waiting.keys.where(_answerVisible).toList();
+      if (shown.isNotEmpty) unawaited(_markRead(shown));
+    });
+  }
+
+  bool _answerVisible(VpsFeedbackItem item) {
+    if (_inFlight.contains(item)) return false;
+    final target = _waiting[item]?.currentContext;
+    final box = target?.findRenderObject();
+    if (target == null || box is! RenderBox || !box.hasSize || !box.attached) {
+      return false;
+    }
+    final position = Scrollable.of(target).position;
+    final top =
+        RenderAbstractViewport.of(box).getOffsetToReveal(box, 0).offset -
+        position.pixels;
+    final visible =
+        min(top + box.size.height, position.viewportDimension) - max(top, 0.0);
+    return visible > 0 &&
+        visible >= min(box.size.height, position.viewportDimension) / 4;
+  }
+
+  Future<void> _markRead(List<VpsFeedbackItem> shown) async {
+    final outbox = ref.read(vpsFeedbackOutboxProvider.notifier);
+    _inFlight.addAll(shown);
+    try {
+      final ok = await outbox.seen(
+        _base!,
+        [for (final item in shown) item.id],
+        shownAt: _versions
+            ? {for (final item in shown) item.id: item.answeredAt!}
+            : const {},
+      );
+      if (!_isCurrent || !ok) return;
+    } catch (_) {
+      return;
+    } finally {
+      _inFlight.removeAll(shown);
+    }
+    for (final item in shown) {
+      _waiting.remove(item);
+    }
+    ref.invalidate(vpsMemberProvider);
+  }
+
+  Widget _replyScroll({required Widget child}) =>
+      NotificationListener<Notification>(
+        onNotification: (n) {
+          if (n is ScrollNotification || n is ScrollMetricsNotification) {
+            _scheduleReceipts();
+          }
+          return false;
+        },
+        child: VpsFadingScroll(child: child),
+      );
 
   /// A note the panel refused earlier comes back into the box, to fix or copy.
   Future<void> _offerRefused(VpsFeedbackOutbox outbox, Uri base) async {
@@ -688,6 +756,7 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _text.dispose();
     super.dispose();
   }
@@ -704,9 +773,11 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
 
   Future<void> _send() async {
     final base = _base;
-    if (base == null || _sending || !_isCurrent || _off) return;
+    if (base == null || _sending || !_isCurrent || _off || _empty) return;
+    final submitted = (_text.text, _withSteps, _withLog);
     setState(() {
       _sending = true;
+      _notice = null;
       _error = null;
     });
     final answer = await ref
@@ -723,6 +794,24 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
       // sent, or queued as a new note: the earlier copy is no longer needed
       _refused = null;
       unawaited(ref.read(vpsFeedbackOutboxProvider.notifier).discard(refused));
+    }
+    final queued = answer.outcome == VpsFeedbackOutcome.unreachable && kept;
+    if ((queued || answer.outcome == VpsFeedbackOutcome.sent) &&
+        submitted != (_text.text, _withSteps, _withLog)) {
+      setState(() {
+        _notice = queued
+            ? tr(
+                context,
+                '上一条反馈已保存，联网后会自动发送。新修改的内容还没发送。',
+                'The earlier note is queued. Your newer edits have not been sent.',
+              )
+            : tr(
+                context,
+                '上一条反馈已发送。新修改的内容还没发送。',
+                'The earlier note was sent. Your newer edits have not been sent.',
+              );
+      });
+      return;
     }
     switch (answer.outcome) {
       case VpsFeedbackOutcome.sent:
@@ -871,7 +960,7 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
       ],
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520, maxHeight: 520),
-        child: VpsFadingScroll(
+        child: _replyScroll(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -919,6 +1008,14 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
                   errorMaxLines: 3,
                 ),
               ),
+              if (_notice case final notice?)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    notice,
+                    style: vpsText(p, size: 13, color: p.soft),
+                  ),
+                ),
               _check(
                 p,
                 tr(context, '附带检测结果', 'Include the check results'),
@@ -962,8 +1059,36 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
                 FutureBuilder<List<VpsFeedbackItem>?>(
                   future: _replies,
                   builder: (context, snap) {
-                    final items = snap.data ?? const [];
+                    if (snap.connectionState != ConnectionState.done) {
+                      return Text(
+                        tr(context, '正在加载最近的反馈…', 'Loading recent notes…'),
+                        style: vpsText(p, size: 12.5, color: p.soft),
+                      );
+                    }
+                    final items = snap.data;
+                    if (items == null) {
+                      return Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        children: [
+                          Text(
+                            tr(
+                              context,
+                              '最近的反馈加载失败',
+                              'Could not load recent notes',
+                            ),
+                            style: vpsText(p, size: 12.5, color: p.soft),
+                          ),
+                          TextButton(
+                            onPressed: () =>
+                                setState(() => _loadReplies(retry: true)),
+                            child: Text(tr(context, '重试', 'Try again')),
+                          ),
+                        ],
+                      );
+                    }
                     if (items.isEmpty) return const SizedBox.shrink();
+                    _scheduleReceipts();
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -972,21 +1097,37 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
                           tr(context, '最近的反馈', 'Recent notes'),
                           style: vpsText(p, size: 13, weight: FontWeight.w600),
                         ),
-                        for (final item in items)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: Text(
-                              item.answer.isEmpty
-                                  ? '${item.text}\n${item.done ? tr(context, '已处理', 'Done') : tr(context, '等待回复', 'Waiting')}'
-                                  : '${item.text}\n${tr(context, '回复', 'Answer')}：${item.answer}',
+                        for (final item in items) ...[
+                          const SizedBox(height: 8),
+                          if (item.text.isNotEmpty)
+                            Text(
+                              item.text,
                               style: vpsText(
                                 p,
                                 size: 12.5,
-                                color: item.answer.isEmpty ? p.soft : p.text,
+                                color: p.soft,
                                 height: 1.45,
                               ),
                             ),
+                          Text(
+                            item.answer.isEmpty
+                                ? item.done
+                                      ? tr(context, '已处理', 'Done')
+                                      : tr(context, '等待回复', 'Waiting')
+                                : tr(
+                                    context,
+                                    '回复：${item.answer}',
+                                    'Answer: ${item.answer}',
+                                  ),
+                            key: _waiting[item],
+                            style: vpsText(
+                              p,
+                              size: 12.5,
+                              color: item.answer.isEmpty ? p.soft : p.text,
+                              height: 1.45,
+                            ),
                           ),
+                        ],
                       ],
                     );
                   },
