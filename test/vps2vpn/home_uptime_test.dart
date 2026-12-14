@@ -11,6 +11,7 @@ import 'package:fl_clash/vps2vpn/clipboard_import.dart';
 import 'package:fl_clash/vps2vpn/devices.dart';
 import 'package:fl_clash/vps2vpn/home.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
+import 'package:fl_clash/vps2vpn/shell.dart';
 import 'package:fl_clash/vps2vpn/tun_ready.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -46,6 +47,54 @@ class _Removed extends VpsRemoved {
 }
 
 void main() {
+  testWidgets('keep the first link when switching navigation layouts', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1080, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final container = ProviderContainer(
+      overrides: [
+        profilesProvider.overrideWith(TestProfiles.new),
+        outboundIpProbeProvider.overrideWith(_Ips.new),
+        serviceStatusProvider.overrideWith(_Services.new),
+        vpsRemovedProvider.overrideWith(_Removed.new),
+        vpsMemberProvider.overrideWith((ref) async => null),
+        localIpProvider.overrideWithValue(null),
+      ],
+    );
+    addTearDown(container.dispose);
+    globalState.container = container;
+    final previousTab = vpsTab.value;
+    addTearDown(() => vpsTab.value = previousTab);
+    vpsTab.value = vpsTabHome;
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const TestApp(locale: Locale('en'), child: VpsShell()),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    final field = find.byType(EditableText);
+    await tester.enterText(field, 'https://example.invalid/sub/partial');
+    for (final width in [720.0, 580.0, 1080.0]) {
+      tester.view.physicalSize = Size(width, 720);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        tester.widget<EditableText>(field).controller.text,
+        endsWith('/partial'),
+      );
+      expect(find.text('Import'), findsOneWidget);
+      expect(find.text('Speed'), findsNothing);
+      expect(
+        find.text('Proxy mode'),
+        width < 600 ? findsNothing : findsOneWidget,
+      );
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final language in ['en', 'zh']) {
     testWidgets('one first-use import on a narrow phone ($language)', (
       tester,
@@ -90,6 +139,15 @@ void main() {
       expect(tester.widget<EditableText>(field).controller.text, 'invalid');
       expect(tester.takeException(), isNull);
       tester.platformDispatcher.textScaleFactorTestValue = 1;
+      tester.view.physicalSize = const Size(1080, 720);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(submit, findsOneWidget);
+      expect(tester.widget<EditableText>(field).controller.text, 'invalid');
+      expect(find.text(language == 'en' ? 'Speed' : '实时速度'), findsNothing);
+      tester.view.physicalSize = const Size(320, 640);
+      await tester.pump();
+      expect(tester.widget<EditableText>(field).controller.text, 'invalid');
       container.read(profilesProvider.notifier).put(_profile);
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
