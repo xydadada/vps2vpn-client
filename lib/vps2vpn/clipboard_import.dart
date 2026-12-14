@@ -297,8 +297,10 @@ class _VpsClipboardOfferState extends ConsumerState<VpsClipboardOffer> {
                       ? tr(context, '导入中…', 'Importing…')
                       : replaces
                       ? tr(context, '替换', 'Replace')
+                      : first
+                      ? tr(context, '导入剪贴板中的订阅', 'Import from clipboard')
                       : tr(context, '导入', 'Import'),
-                  filled: true,
+                  filled: !first,
                   onTap: _busy ? null : _import,
                 ),
               ],
@@ -378,19 +380,6 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
     _controller.dispose();
     _focus.dispose();
     super.dispose();
-  }
-
-  /// Imports what is in the box; an empty box is filled from the clipboard
-  /// first, for the user to check and confirm.
-  Future<void> submitOrFill() async {
-    if (_busy) return;
-    if (_controller.text.trim().isEmpty) {
-      await _paste();
-      if (!mounted) return;
-      _focus.requestFocus();
-      return;
-    }
-    await _import();
   }
 
   Future<void> _paste() async {
