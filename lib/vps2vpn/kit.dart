@@ -994,6 +994,7 @@ class VpsField extends StatefulWidget {
     super.key,
     required this.controller,
     this.focusNode,
+    this.readOnly = false,
     this.hint,
     this.error,
     this.errorMaxLines = 2,
@@ -1007,6 +1008,7 @@ class VpsField extends StatefulWidget {
 
   final TextEditingController controller;
   final FocusNode? focusNode;
+  final bool readOnly;
   final String? hint;
   final String? error;
   final int errorMaxLines;
@@ -1085,6 +1087,7 @@ class _VpsFieldState extends State<VpsField> {
           child: TextField(
             controller: widget.controller,
             focusNode: _focus,
+            readOnly: widget.readOnly,
             keyboardType: widget.keyboardType,
             textInputAction: widget.textInputAction,
             autocorrect: false,

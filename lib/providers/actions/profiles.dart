@@ -215,7 +215,8 @@ class ProfilesAction extends _$ProfilesAction {
   /// An explicit new link or key: the other edits are kept at once, while
   /// the new source is only saved together with content fetched from it, so
   /// a link that brings nothing usable leaves the old link and its YAML.
-  Future<void> changeProfileSource(
+  /// Returns false if the download was discarded.
+  Future<bool> changeProfileSource(
     Profile profile, {
     bool showLoading = false,
   }) => _updateProfile(profile, showLoading: showLoading, sourceEdit: true);
@@ -293,11 +294,15 @@ class ProfilesAction extends _$ProfilesAction {
         checkSource();
         final Profile updated;
         try {
-          updated = await target.update(
-            validate: _validateProfile,
-          );
+          updated = await target.update(validate: _validateProfile);
         } catch (e) {
-          health.failed(target.id, e, vpsUpdateErrorText(e));
+          final saved = ref.read(profilesProvider).getProfile(target.id);
+          if (!(sourceEdit && sourceChanged) &&
+              saved != null &&
+              saved.url == target.url &&
+              saved.ageSecretKey == target.ageSecretKey) {
+            health.failed(target.id, e, vpsUpdateErrorText(e));
+          }
           rethrow;
         }
         checkSource();
@@ -367,9 +372,7 @@ class ProfilesAction extends _$ProfilesAction {
       if (target == null || !await target.waitsForFirstDownload) {
         return target;
       }
-      final updated = await target.update(
-        validate: _validateProfile,
-      );
+      final updated = await target.update(validate: _validateProfile);
       final latest = ref.read(profilesProvider).getProfile(target.id);
       if (latest == null ||
           latest.url != target.url ||
@@ -397,10 +400,7 @@ class ProfilesAction extends _$ProfilesAction {
       tag: LoadingTag.profiles,
       () => _withAgeSecretKey(
         Profile.normal(label: platformFile.name),
-        (profile) => profile.saveFile(
-          bytes,
-          validate: _validateProfile,
-        ),
+        (profile) => profile.saveFile(bytes, validate: _validateProfile),
       ),
       title: currentAppLocalizations.addProfile,
     );
@@ -612,9 +612,7 @@ class ProfilesAction extends _$ProfilesAction {
   }
 
   Future<Profile> _download(Profile profile) {
-    return profile.update(
-      validate: _validateProfile,
-    );
+    return profile.update(validate: _validateProfile);
   }
 
   Future<Profile> _withAgeSecretKey(

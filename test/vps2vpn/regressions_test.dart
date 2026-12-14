@@ -131,6 +131,28 @@ class FailingFirstProfileAction extends ProfilesAction {
   }
 }
 
+class _Replacement extends ProfilesAction {
+  final requests = <Completer<void>>[];
+
+  @override
+  Future<bool> changeProfileSource(
+    Profile profile, {
+    bool showLoading = false,
+  }) async {
+    final keys = ref.read(updatingKeysProvider.notifier);
+    final operation = keys.start(profile.updatingKey);
+    final request = Completer<void>();
+    requests.add(request);
+    try {
+      await request.future;
+      ref.read(profilesProvider.notifier).put(profile);
+      return true;
+    } finally {
+      keys.stop(profile.updatingKey, operation);
+    }
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -315,6 +337,81 @@ void main() {
     },
   );
 
+  testWidgets('a slow replacement keeps the link for retry or cancellation', (
+    tester,
+  ) async {
+    final action = _Replacement();
+    final container = ProviderContainer(
+      overrides: [
+        profilesProvider.overrideWith(() => TestProfiles([profile])),
+        profilesActionProvider.overrideWith(() => action),
+        vpsMemberProvider.overrideWith((ref) async => null),
+        localIpProvider.overrideWithValue(null),
+        vpsProfileHealthProvider.overrideWith(
+          () => _Health({1: const VpsProfileHealth(ok: false)}),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    globalState.container = container;
+    tester.view.physicalSize = const Size(1000, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const TestApp(locale: Locale('en'), child: VpsMePage()),
+      ),
+    );
+    await tester.pump();
+    final form = find.byWidgetPredicate(
+      (w) => w is VpsImportField && w.replace != null,
+    );
+    final field = find.descendant(
+      of: form,
+      matching: find.byType(EditableText),
+    );
+    const link = 'https://192.0.2.1/sub';
+    await tester.tap(find.text('Replace link'));
+    await tester.pump();
+    await tester.enterText(field, link);
+    await tester.tap(find.text('Replace'));
+    await tester.pump();
+    expect(find.text('Replacing…'), findsOneWidget);
+    expect(tester.widget<EditableText>(field).readOnly, isTrue);
+    expect(
+      tester.widget<VpsButton>(find.widgetWithText(VpsButton, 'Cancel')).onTap,
+      isNull,
+    );
+    expect(tester.widget<EditableText>(field).controller.text, link);
+    action.requests.single.completeError(const SocketException('offline'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(field).readOnly, isFalse);
+    expect(tester.widget<EditableText>(field).controller.text, link);
+    expect(
+      tester
+          .widget<VpsField>(
+            find.descendant(of: form, matching: find.byType(VpsField)),
+          )
+          .error,
+      isNotEmpty,
+    );
+    expect(container.read(profilesProvider).single.url, profile.url);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    expect(form, findsNothing);
+    await tester.tap(find.text('Replace link'));
+    await tester.pump();
+    await tester.enterText(field, link);
+    await tester.tap(find.text('Replace'));
+    await tester.pump();
+    action.requests.last.complete();
+    await tester.pumpAndSettle();
+    expect(container.read(profilesProvider).single.url, link);
+    expect(form, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('an inline replacement stays with its subscription on reorder', (
     tester,
   ) async {
@@ -379,6 +476,9 @@ void main() {
       tester.widget<EditableText>(field).controller.text,
       'https://replacement.invalid/sub',
     );
+    profiles.put(profile.copyWith(url: 'https://192.0.2.2/other'));
+    await tester.pump();
+    expect(replacement, findsNothing);
     expect(tester.takeException(), isNull);
   });
 
