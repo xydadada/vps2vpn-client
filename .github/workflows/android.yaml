@@ -265,7 +265,7 @@ jobs:
           # lost the phone half a minute after the VPN came up, with logcat
           # cut off at once, as after a kernel panic.
           emulator-options: -no-window -gpu ${{ matrix.gpu }} -no-snapshot -noaudio -no-boot-anim -show-kernel
-          script: bash .github/scripts/android-e2e.sh "$(ls apk/*.apk | head -1)" android-e2e "com.vps2vpn.client${{ inputs.development && '.dev' || '' }}"
+          script: timeout -k 15s 10m bash .github/scripts/android-e2e.sh "$(ls apk/*.apk | head -1)" android-e2e "com.vps2vpn.client${{ inputs.development && '.dev' || '' }}"
 
       - name: Upload results
         if: always()
