@@ -1220,7 +1220,7 @@ class _DelayCellState extends State<_DelayCell> {
         semanticLabel: tr(context, '重测这个节点', 'Test this node again'),
         child: SizedBox(
           width: 52,
-          height: 28,
+          height: 44,
           child: Align(
             alignment: Alignment.centerRight,
             child: AnimatedSwitcher(
