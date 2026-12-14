@@ -60,6 +60,7 @@ typedef _Call = ({Uri base, String path, Map<String, Object?>? body});
 
 class _Outbox extends VpsFeedbackOutbox {
   final sent = <Uri>[];
+  final notes = <String>[];
   final replyBases = <Uri>[];
   var reply = Completer<List<VpsFeedbackItem>?>();
   final receipts = <int, DateTime?>{};
@@ -93,6 +94,7 @@ class _Outbox extends VpsFeedbackOutbox {
     VpsFeedbackPost? post,
   ]) async {
     sent.add(base);
+    notes.add(body['text'] as String? ?? '');
     return pendingSend?.future ??
         Future.value((
           outcome: VpsFeedbackOutcome.rateLimited,
@@ -402,6 +404,36 @@ void main() {
       await closed;
     });
   }
+
+  testWidgets(
+    'the panel limit counts Unicode code points and preserves excess text',
+    (tester) async {
+      final outbox = _Outbox();
+      await _host(tester, calls: [], outbox: outbox);
+      final closed = vpsShowFeedback();
+      await tester.pumpAndSettle();
+      final input = find.byType(TextField);
+      final valid = '${'字' * 999}🙂';
+      final tooLong = '${valid}字';
+      final oldSend = _dialogButton(tester, 'Send').onPressed!;
+      await tester.enterText(input, tooLong);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(input).controller!.text, tooLong);
+      expect(_dialogButton(tester, 'Send').onPressed, isNull);
+      oldSend();
+      await tester.pump();
+      expect(outbox.sent, isEmpty);
+      await tester.enterText(input, valid);
+      await tester.pumpAndSettle();
+      expect(find.text('1000/1000'), findsOneWidget);
+      await tester.tap(find.text('Send'));
+      await tester.pumpAndSettle();
+      expect(outbox.notes, [valid]);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      await closed;
+    },
+  );
 
   testWidgets('loading older notes can be retried without losing a draft', (
     tester,

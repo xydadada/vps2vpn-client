@@ -72,7 +72,7 @@ String vpsMaskSecrets(String text) {
 
 typedef VpsFeedbackStep = ({String id, bool ok, String detail});
 
-const _maxText = 4000;
+const _maxText = 1000;
 const _maxLogBytes = 60 * 1024;
 
 String _tailBytes(String text, int maxBytes) {
@@ -96,8 +96,7 @@ Map<String, Object?> vpsFeedbackBody({
   final note = vpsMaskSecrets(text.trim());
   final masked = _tailBytes(vpsMaskSecrets(log.trim()), _maxLogBytes);
   return {
-    if (note.isNotEmpty)
-      'text': note.length > _maxText ? note.substring(0, _maxText) : note,
+    if (note.isNotEmpty) 'text': note,
     if (steps.isNotEmpty)
       'diagnosis': {
         'steps': [
@@ -768,12 +767,28 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog>
     log: _withLog ? _log : '',
   );
 
+  // The panel counts Unicode code points. Masking can also lengthen a short value.
+  int get _noteLength {
+    final text = _text.text.trim();
+    final count = text.runes.length;
+    return count > _maxText
+        ? count
+        : max(count, vpsMaskSecrets(text).runes.length);
+  }
+
   bool get _empty =>
       _text.text.trim().isEmpty && !_withSteps && (!_withLog || _log.isEmpty);
 
   Future<void> _send() async {
     final base = _base;
-    if (base == null || _sending || !_isCurrent || _off || _empty) return;
+    if (base == null ||
+        _sending ||
+        !_isCurrent ||
+        _off ||
+        _empty ||
+        _noteLength > _maxText) {
+      return;
+    }
     final submitted = (_text.text, _withSteps, _withLog);
     setState(() {
       _sending = true;
@@ -929,6 +944,8 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog>
   Widget build(BuildContext context) {
     ref.watch(currentProfileProvider.select((p) => (p?.id, p?.url)));
     final current = _isCurrent;
+    final count = current && !_off ? _noteLength : null;
+    final tooLong = count != null && count > _maxText;
     final p = VpsPalette.of(context);
     return AlertDialog(
       title: tr(context, '反馈问题', 'Feedback'),
@@ -950,7 +967,7 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog>
           ),
         ] else
           TextButton(
-            onPressed: _sending || _empty ? null : _send,
+            onPressed: _sending || _empty || tooLong ? null : _send,
             child: Text(
               _sending
                   ? tr(context, '发送中…', 'Sending…')
@@ -996,15 +1013,21 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog>
                 controller: _text,
                 minLines: 3,
                 maxLines: 6,
-                maxLength: _maxText,
-                onChanged: (_) => setState(() {}),
+                onChanged: (_) => setState(() => _notice = null),
                 decoration: InputDecoration(
                   hintText: tr(
                     context,
                     '例如：今晚 9 点后一直无法连接，换节点也不行',
                     'E.g. no connection since 9 pm, other nodes too',
                   ),
-                  errorText: _error,
+                  counterText: count == null ? null : '$count/$_maxText',
+                  errorText: tooLong
+                      ? tr(
+                          context,
+                          '请将反馈缩短到 $_maxText 个字符以内。内容已保留。',
+                          'Shorten this note to $_maxText characters. Your draft is kept.',
+                        )
+                      : _error,
                   errorMaxLines: 3,
                 ),
               ),
