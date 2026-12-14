@@ -7,6 +7,10 @@ name: vps2vpn Android
 on:
   workflow_dispatch:
     inputs:
+      development:
+        description: 'Build a separate .dev package with the Android debug key for emulator checks only'
+        type: boolean
+        default: false
       publish:
         description: 'Sign the APK for updates and upload it as the pre-release test-android-<version>'
         type: boolean
@@ -58,8 +62,10 @@ jobs:
         env:
           EXPERIMENT: ${{ inputs.experiment }}
           PUBLISH: ${{ inputs.publish }}
+          DEVELOPMENT: ${{ inputs.development }}
         run: |
           set -euo pipefail
+          if [ "$DEVELOPMENT" = true ] && [ "$PUBLISH" = true ]; then echo 'a development APK cannot be published' >&2; exit 1; fi
           if [ "$EXPERIMENT" != none ] && [ "$PUBLISH" = true ]; then echo 'an experiment is never published' >&2; exit 1; fi
           bash .github/scripts/android-experiment.sh "$EXPERIMENT"
 
@@ -123,6 +129,7 @@ jobs:
           echo "$CA_BUNDLE_SHA256  $bundle" | sha256sum -c -
 
       - name: Release signing key
+        if: ${{ !inputs.development }}
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -146,12 +153,8 @@ jobs:
       - name: Package
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
-          VPS2VPN_RELEASE_SIGNING: required
-        run: |
-          show() { ls -l android/app/keystore.jks || true; echo "local.properties keys: $(cut -d= -f1 android/local.properties 2>/dev/null | paste -sd' ')"; }
-          show
-          dart tool/package.dart android --arch universal --env stable -v
-          show
+          VPS2VPN_RELEASE_SIGNING: ${{ inputs.development && 'development' || 'required' }}
+        run: dart tool/package.dart android --arch universal --env stable -v
 
       - name: Name the APK for the panel
         id: name
@@ -161,12 +164,13 @@ jobs:
           apk=$(find dist -name '*.apk' | head -1)
           [ -n "$apk" ] || { echo 'no APK in dist/' >&2; exit 1; }
           mkdir -p release
-          cp "$apk" "release/vps2vpn-$ver-android-universal.apk"
+          cp "$apk" "release/vps2vpn-$ver-android-universal${{ inputs.development && '-dev' || '' }}.apk"
           echo "VERSION=$ver" >> "$GITHUB_ENV"
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           ls -l release
 
       - name: Check the APK signature
+        if: ${{ !inputs.development }}
         run: |
           set -euo pipefail
           apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
@@ -175,12 +179,23 @@ jobs:
           grep -q 'CN=vps2vpn' <<< "$out" \
             || { echo 'the APK is not signed with the vps2vpn release key' >&2; printf '%s\n' "$out" | head -20 >&2; exit 1; }
 
+      - name: Check the development APK
+        if: inputs.development
+        run: |
+          set -euo pipefail
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          apk="release/vps2vpn-$VERSION-android-universal-dev.apk"
+          "$tools/apksigner" verify "$apk"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='com.vps2vpn.client.dev'" "$RUNNER_TEMP/badging.txt"
+          sha256sum "$apk"
+
       - name: Remove the signing key
         if: always()
         run: rm -f android/app/keystore.jks android/local.properties
 
       - name: Sign and upload the pre-release
-        if: ${{ inputs.publish }}
+        if: ${{ inputs.publish && !inputs.development }}
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
@@ -250,7 +265,7 @@ jobs:
           # lost the phone half a minute after the VPN came up, with logcat
           # cut off at once, as after a kernel panic.
           emulator-options: -no-window -gpu ${{ matrix.gpu }} -no-snapshot -noaudio -no-boot-anim -show-kernel
-          script: bash .github/scripts/android-e2e.sh "$(ls apk/*.apk | head -1)" android-e2e
+          script: bash .github/scripts/android-e2e.sh "$(ls apk/*.apk | head -1)" android-e2e "com.vps2vpn.client${{ inputs.development && '.dev' || '' }}"
 
       - name: Upload results
         if: always()
