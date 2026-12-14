@@ -120,6 +120,7 @@ class ApplicationState extends ConsumerState<Application> {
 
   void _initLink() {
     linkManager.initAppLinksListen((raw) async {
+      if (!mounted) return;
       unawaited(window?.show());
       // A member centre address imports as its subscription.
       final url = vpsSubscriptionLink(raw);
@@ -130,8 +131,9 @@ class ApplicationState extends ConsumerState<Application> {
       // The member centre opens the app each time it is visited from a new
       // browser: a subscription already here is shown, not imported twice.
       final have = vpsProfileWithLink(ref.read(profilesProvider), url);
+      final selected = ref.read(currentProfileIdProvider);
       if (have != null) {
-        if (ref.read(currentProfileIdProvider) == have.id) {
+        if (selected == have.id) {
           dialogs.showBanner(
             tr(
               '这个订阅已经在 vps2vpn 里了，无需再导入。',
@@ -150,16 +152,21 @@ class ApplicationState extends ConsumerState<Application> {
             ),
           ),
         );
-        if (use == true && mounted) {
+        if (use == true &&
+            mounted &&
+            ref.read(currentProfileIdProvider) == selected &&
+            vpsProfileWithLink(ref.read(profilesProvider), url)?.id ==
+                have.id) {
           ref.read(currentProfileIdProvider.notifier).value = have.id;
         }
         return;
       }
-      if (!mounted) return;
       // A new link for the subscription whose link was changed on the
       // panel replaces that one, as from the clipboard.
       final stale = vpsLinkReplaces(ref, url);
       if (stale != null) {
+        final owner = ref.read(profilesProvider.notifier);
+        final source = owner.sourceIdentity(stale.id);
         final replace = await dialogs.showMessage(
           title: tr('更换订阅链接', 'Replace subscription link'),
           confirmText: tr('替换', 'Replace'),
@@ -170,13 +177,19 @@ class ApplicationState extends ConsumerState<Application> {
             ),
           ),
         );
-        if (replace != true || !mounted) return;
+        if (replace != true ||
+            !mounted ||
+            !identical(owner.sourceIdentity(stale.id), source) ||
+            vpsLinkReplaces(ref, url)?.id != stale.id ||
+            vpsProfileWithLink(ref.read(profilesProvider), url) != null) {
+          return;
+        }
         final failure = await vpsReplaceProfileLink(
           ProviderScope.containerOf(context, listen: false),
           stale,
           url,
         );
-        if (failure != null) {
+        if (mounted && failure != null) {
           dialogs.showBanner(failure, level: BannerLevel.error);
         }
         return;
@@ -208,10 +221,13 @@ class ApplicationState extends ConsumerState<Application> {
           ],
         ),
       );
-      if (res != true) return;
-      unawaited(
-        ref.read(profilesActionProvider.notifier).addProfileFromLink(url),
-      );
+      if (res != true ||
+          !mounted ||
+          ref.read(currentProfileIdProvider) != selected ||
+          vpsProfileWithLink(ref.read(profilesProvider), url) != null) {
+        return;
+      }
+      await ref.read(profilesActionProvider.notifier).addProfileFromLink(url);
     });
   }
 
