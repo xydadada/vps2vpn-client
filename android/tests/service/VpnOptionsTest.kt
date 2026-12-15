@@ -100,6 +100,35 @@ class ToCIDRTest {
 
 class RouteAddressTest {
     @Test
+    fun `only an unconfigured plan installs defaults for both families`() {
+        val installed = mutableListOf<Pair<Int, Int>>()
+        for (ipv6 in listOf(false, true)) {
+            optionsWithRoutes(emptyList()).installRoutes(ipv6) { address, prefix ->
+                installed.add(address.address.size to prefix)
+            }
+        }
+        assertEquals(listOf(4 to 0, 16 to 0), installed)
+        optionsWithRoutes(listOf("2001:db8::/32")).installRoutes(false) { _, _ ->
+            error("excluded IPv4 must remain excluded")
+        }
+    }
+
+    @Test
+    fun `a rejected explicit route never retries with a wider prefix`() {
+        val attempted = mutableListOf<Int>()
+        assertThrows(IllegalArgumentException::class.java) {
+            optionsWithRoutes(listOf("192.0.2.0/24")).installRoutes(false) { _, prefix ->
+                attempted.add(prefix)
+                throw IllegalArgumentException("route refused")
+            }
+        }
+        assertEquals(listOf(24), attempted)
+        assertThrows(IllegalArgumentException::class.java) {
+            optionsWithRoutes(listOf("bad")).installRoutes(false) { _, _ -> error("unexpected route") }
+        }
+    }
+
+    @Test
     fun `splits a mixed route list by address family`() {
         val options = optionsWithRoutes(
             listOf("192.168.1.0/24", "fd00::/8", "10.0.0.0/8", "2000::/3"),

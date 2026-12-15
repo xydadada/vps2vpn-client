@@ -208,6 +208,7 @@ SharedState sharedState(Ref ref) {
   final currentProfileName = currentProfile.label;
   final selectedMap = currentProfile.selectedMap;
   final onlyStatisticsProxy = appSetting.onlyStatisticsProxy;
+  final vpn = ref.watch(vpnOptionsProvider);
   return SharedState(
     currentProfileName: currentProfileName,
     onlyStatisticsProxy: onlyStatisticsProxy,
@@ -220,7 +221,7 @@ SharedState sharedState(Ref ref) {
       selectedMap: selectedMap,
       options: ref.watch(coreOptionsProvider),
     ),
-    vpnOptions: ref.watch(vpnOptionsProvider).value,
+    vpnOptions: vpn.hasError ? null : vpn.value,
   );
 }
 
