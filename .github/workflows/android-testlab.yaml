@@ -108,6 +108,11 @@ jobs:
           gcloud firebase test android models list --project "$PROJECT" \
             --filter='form=PHYSICAL' --format=json > models.json
           jq -r '.[] | [.id, .name, (.supportedVersionIds | join(","))] | @tsv' models.json
+      - name: Read project-wide Test Lab usage without submitting a test
+        if: inputs.preview == 'check'
+        run: |
+          python3 -m pip install --quiet 'google-auth[requests]>=2.35,<3'
+          python3 -I .github/testlab/activity.py
       - name: Confirm that project billing is disabled
         if: inputs.preview != 'build'
         run: python3 -I .github/testlab/unbilled.py
