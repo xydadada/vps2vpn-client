@@ -88,11 +88,10 @@ class VpsShell extends StatelessWidget {
                   final body = AnimatedSwitcher(
                     duration: vpsTime(context, VpsMotion.medium),
                     switchInCurve: VpsMotion.settle,
-                    // Pages fill the area and start at the top, short or long.
-                    layoutBuilder: (current, previous) => Stack(
-                      fit: StackFit.expand,
-                      children: [...previous, ?current],
-                    ),
+                    // Cross-fading two pages superimposes their headings and
+                    // text. Only the incoming page slides and fades in.
+                    layoutBuilder: (current, _) =>
+                        SizedBox.expand(child: current),
                     transitionBuilder: (child, a) => FadeTransition(
                       opacity: a,
                       child: SlideTransition(
@@ -114,27 +113,14 @@ class VpsShell extends StatelessWidget {
                     );
                   }
                   final margin = c.maxWidth < 360 ? 8.0 : 16.0;
-                  return Stack(
+                  // Give the page its own scroll viewport. No buttons or
+                  // half-lines can show through or below the navigation.
+                  return Column(
                     children: [
-                      // Pages run under the glass bar, as its acrylic
-                      // expects, and pad their end by the bar so the last
-                      // card scrolls clear of it; cut off at the bar's top
-                      // edge, a card read as broken at small sizes (#398).
-                      Positioned.fill(
-                        child: MediaQuery(
-                          data: MediaQuery.of(context).copyWith(
-                            padding: MediaQuery.paddingOf(context).copyWith(
-                              bottom: keyboard > 0 ? 0 : _barClearance,
-                            ),
-                          ),
-                          child: body,
-                        ),
-                      ),
+                      Expanded(child: ClipRect(child: body)),
                       if (keyboard == 0)
-                        Positioned(
-                          left: margin,
-                          right: margin,
-                          bottom: 16,
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(margin, 6, margin, 8),
                           child: _BottomNav(tab: tab),
                         ),
                     ],
@@ -152,10 +138,6 @@ class VpsShell extends StatelessWidget {
     );
   }
 }
-
-/// The floating bar (66 tall, 16 off the bottom) and a gap above it: the
-/// bottom padding pages get, so their last card scrolls clear of the bar.
-const _barClearance = 90.0;
 
 const _wideFrom = 760.0;
 const _sideWidth = 224.0;
@@ -598,34 +580,15 @@ class _BottomNav extends StatelessWidget {
       borderRadius: BorderRadius.circular(VpsRadius.large),
       side: BorderSide(color: p.line),
     );
-    // Acrylic, as Fluent and iOS do for a bar floating over content: the
-    // page scrolls by underneath, blurred.
-    return DecoratedBox(
+    return Container(
+      height: 66,
+      padding: const EdgeInsets.all(6),
       decoration: ShapeDecoration(
+        color: p.card,
         shape: shape,
-        shadows: [
-          BoxShadow(
-            color: const Color(0xFF000000).withValues(alpha: 0.22),
-            blurRadius: 28,
-            offset: const Offset(0, 10),
-          ),
-        ],
+        shadows: p.raise,
       ),
-      child: ClipRSuperellipse(
-        borderRadius: BorderRadius.circular(VpsRadius.large),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-          child: Container(
-            height: 66,
-            padding: const EdgeInsets.all(6),
-            decoration: ShapeDecoration(
-              color: p.card.withValues(alpha: p.dark ? 0.72 : 0.78),
-              shape: shape,
-            ),
-            child: _bar(context, p),
-          ),
-        ),
-      ),
+      child: _bar(context, p),
     );
   }
 
@@ -686,8 +649,7 @@ class _BottomNav extends StatelessWidget {
   }
 }
 
-/// Page frame: big title, optional action, scrolling body with room for the
-/// floating tab bar on narrow windows.
+/// Page frame with a title, optional actions and a scrolling body.
 class VpsPage extends StatelessWidget {
   const VpsPage({
     super.key,
@@ -715,9 +677,14 @@ class VpsPage extends StatelessWidget {
       builder: (context, c) {
         final wide = c.maxWidth >= 600;
         final side = wide ? 36.0 : 16.0;
-        // Narrow, the actions keep the title's row and the subtitle runs the
-        // full width under both.
-        final under = !wide && action != null && subtitle != null;
+        // A Wrap inside a Row gets unbounded width. Move text actions
+        // below the title when there is little room for both.
+        final separate =
+            action != null &&
+            subtitle != null &&
+            (c.maxWidth < 380 ||
+                (!wide && MediaQuery.textScalerOf(context).scale(14) > 16));
+        final under = !wide && !separate && action != null && subtitle != null;
         final note = subtitle == null
             ? null
             : Padding(
@@ -731,7 +698,6 @@ class VpsPage extends StatelessWidget {
           side,
           wide ? 30 : 18,
           side,
-          // Below 760 the floating bar's clearance comes as bottom padding.
           (MediaQuery.sizeOf(context).width < 760 ? 10 : 36) +
               MediaQuery.paddingOf(context).bottom,
         );
@@ -767,9 +733,13 @@ class VpsPage extends StatelessWidget {
                       ],
                     ),
                   ),
-                  ?action,
+                  if (!separate) ?action,
                 ],
               ),
+              if (separate) ...[
+                const SizedBox(height: 10),
+                Align(alignment: Alignment.centerLeft, child: action),
+              ],
               if (under) ?note,
               const SizedBox(height: 22),
               const VpsErrorNotice(),
