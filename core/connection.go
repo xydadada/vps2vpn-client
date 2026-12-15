@@ -97,6 +97,7 @@ func handleHostNetworkChanged() {
 func handleNetworkReset() {
 	handleResetNetwork()
 	udpCheckNetworkChanged()
+	udpStallNetworkChanged()
 	checkSmartGroups()
 }
 
