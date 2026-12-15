@@ -1,5 +1,6 @@
 """Read-only project-wide Test Lab activity. Never emit account or history IDs."""
 import os
+import sys
 import time
 from urllib.parse import quote
 
@@ -41,6 +42,15 @@ def quotas(session, project):
                 print('Test Lab quota:', metric['metric'], limit.get('unit'), values)
 
 
+def require_unused(count, recent, unfinished):
+    # One device, 6 min, no flaky reruns. The first run fits both daily grants:
+    # https://firebase.google.com/docs/test-lab/usage-quotas-pricing
+    # Refuse even an empty project so a missing history cannot look like unused quota.
+    if count <= 0 or recent or unfinished:
+        sys.exit('Could not confirm an idle project. No phone requested.')
+    print('No Test Lab execution in progress or completed in the last 48 hours.')
+
+
 def main():
     import google.auth
     from google.auth.transport.requests import AuthorizedSession
@@ -51,7 +61,11 @@ def main():
             quotas(session, project)
         except RuntimeError as error:
             print(error)
-        activity(session, project, time.time())
+        counts = activity(session, project, time.time())
+        if sys.argv[1:] == ['--require-unused']:
+            require_unused(*counts)
+        elif sys.argv[1:]:
+            sys.exit('Unknown activity check.')
 
 
 if __name__ == '__main__':

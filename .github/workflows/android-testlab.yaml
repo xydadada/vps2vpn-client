@@ -3,15 +3,15 @@ name: vps2vpn Android on real phones
 # Firebase Test Lab (project in vars.GCP_PROJECT_ID, keyless sign-in through
 # workload identity). The emulator froze once the app's VPN came up, on every
 # API and stack, while a bare tunnel did not; this asks real phones.
-# The subscription comes from secrets.TESTLAB_SUB_URL (a test account on the
-# test server) and is handed over hex-encoded; nothing prints it.
+# The release check uses the existing test account. Preview modes use only
+# the on-device fixture. No real subscription is passed to a preview test.
 on:
   workflow_dispatch:
     inputs:
       preview:
         type: choice
-        description: Developer APK tests on unbilled projects (check only lists physical models and billing status)
-        options: [disabled, check, build, run]
+        description: Developer APK. check reads usage, build uses no phone, run requires unbilled, first-free requires no activity in 48h
+        options: [disabled, check, build, run, first-free]
         default: disabled
       development_run:
         description: 'For preview build/run: completed Android workflow run with a development APK'
@@ -32,7 +32,10 @@ permissions:
 
 jobs:
   preview:
-    if: inputs.preview == 'build' || inputs.preview == 'check' || inputs.preview == 'run'
+    if: inputs.preview == 'build' || inputs.preview == 'check' || inputs.preview == 'run' || inputs.preview == 'first-free'
+    concurrency:
+      group: android-physical-preview
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: read
@@ -50,6 +53,8 @@ jobs:
         with:
           sparse-checkout: .github/testlab
           persist-credentials: false
+      - name: Test the project checks
+        run: python3 -I .github/testlab/project_check_test.py
       - name: Verify the source run and the exact development APK
         if: inputs.preview != 'check'
         env:
@@ -108,18 +113,25 @@ jobs:
           gcloud firebase test android models list --project "$PROJECT" \
             --filter='form=PHYSICAL' --format=json > models.json
           jq -r '.[] | [.id, .name, (.supportedVersionIds | join(","))] | @tsv' models.json
-      - name: Read project-wide Test Lab usage without submitting a test
-        if: inputs.preview == 'check'
+      - name: Read project-wide usage and require idle history for the first free run
+        if: inputs.preview == 'check' || inputs.preview == 'first-free'
+        env:
+          PREVIEW: ${{ inputs.preview }}
         run: |
           python3 -m venv "$RUNNER_TEMP/query"
           "$RUNNER_TEMP/query/bin/python" -m pip install --quiet 'google-auth[requests]>=2.35,<3'
-          "$RUNNER_TEMP/query/bin/python" -I .github/testlab/activity.py
-      - name: Confirm that project billing is disabled
-        if: inputs.preview != 'build'
+          args=()
+          if [[ "$PREVIEW" == first-free ]]; then
+            [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]
+            args+=(--require-unused)
+          fi
+          "$RUNNER_TEMP/query/bin/python" -I .github/testlab/activity.py "${args[@]}"
+      - name: Confirm that project billing is disabled for unbilled-only mode
+        if: inputs.preview == 'run' || inputs.preview == 'check'
         run: python3 -I .github/testlab/unbilled.py
       - name: Check one physical device with the on-device fixture
         id: phone
-        if: inputs.preview == 'run'
+        if: inputs.preview == 'run' || inputs.preview == 'first-free'
         env:
           DEVICE: ${{ inputs.devices }}
         run: |
