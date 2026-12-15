@@ -129,6 +129,41 @@ void main() {
     await preferences.rebind();
   });
 
+  testWidgets('large node badges wrap clear of the retest control', (
+    tester,
+  ) async {
+    final core = _Core();
+    final page = await _pumpPage(tester, core);
+    final container = page.container;
+    container.read(delayDataSourceProvider.notifier).setDelays([
+      Delay(
+        name: 'Fixture 1',
+        url: container.read(realTestUrlProvider()),
+        value: 12,
+      ),
+    ]);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Test AI'));
+    await tester.pumpAndSettle();
+    core.pending.single.complete(_available);
+    await tester.pumpAndSettle();
+
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final width in [664.0, 364.0]) {
+      tester.view.physicalSize = Size(width, 800);
+      await tester.pumpAndSettle();
+      final speed = find.text('12 ms');
+      final fastest = tester.getRect(find.text('Fastest'));
+      final best = tester.getRect(find.text('Best for AI'));
+      expect(fastest.overlaps(best), isFalse);
+      expect(fastest.right, lessThan(tester.getTopLeft(speed).dx));
+      expect(best.right, lessThan(tester.getTopLeft(speed).dx));
+      expect(speed.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   for (final oldError in [false, true]) {
     testWidgets(
       'a disposed profile check cannot replace the new profile result (error: $oldError)',
