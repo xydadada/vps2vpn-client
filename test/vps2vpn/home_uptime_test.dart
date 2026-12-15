@@ -32,6 +32,16 @@ class _Ips extends OutboundIpProbe {
   void unwatch(String target) {}
 }
 
+class _Exit extends _Ips {
+  @override
+  RoutedProbeState<String, IpInfo> build() => const RoutedProbeState({
+    routedOutbound: ProbeEntry(
+      phase: ProbePhase.fresh,
+      value: IpInfo(ip: '192.0.2.7', countryCode: 'US'),
+    ),
+  });
+}
+
 class _Services extends ServiceStatus {
   @override
   RoutedProbeState<ServiceTarget, ServiceCheck> build() =>
@@ -178,6 +188,54 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });
+  }
+
+  for (final started in [false, true]) {
+    testWidgets(
+      'short window keeps the connection heading above the tabs ($started)',
+      (tester) async {
+        tester.view.physicalSize = const Size(364, 350);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final container = ProviderContainer(
+          overrides: [
+            profilesProvider.overrideWith(() => TestProfiles([_profile])),
+            currentProfileProvider.overrideWithValue(_profile),
+            isStartProvider.overrideWithValue(started),
+            outboundIpProbeProvider.overrideWith(_Exit.new),
+            serviceStatusProvider.overrideWith(_Services.new),
+            vpsRemovedProvider.overrideWith(_Removed.new),
+            vpsMemberProvider.overrideWith((ref) async => null),
+            localIpProvider.overrideWithValue(null),
+          ],
+        );
+        addTearDown(container.dispose);
+        globalState.container = container;
+        final previousTab = vpsTab.value;
+        addTearDown(() => vpsTab.value = previousTab);
+        vpsTab.value = vpsTabHome;
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const TestApp(locale: Locale('en'), child: VpsShell()),
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        final title = find.text(started ? 'United States' : 'Ready');
+        final power = find.text(started ? 'Disconnect' : 'Connect');
+        expect(tester.getBottomRight(title).dy, lessThan(350 - 82));
+        expect(tester.getBottomRight(power).dy, lessThan(350 - 82));
+        expect(power.hitTestable(), findsOneWidget);
+        tester.view.physicalSize = const Size(364, 720);
+        await tester.pump();
+        expect(
+          tester.getCenter(title).dy,
+          greaterThan(tester.getBottomRight(power).dy),
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
   }
 
   testWidgets('the uptime tick rebuilds the uptime chip, not the hero', (
