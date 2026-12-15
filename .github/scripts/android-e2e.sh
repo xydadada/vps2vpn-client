@@ -114,7 +114,7 @@ echo "screen: $(screen)"
 # A successful adb input does not mean Flutter handled it. Read the actual
 # checkbox and button again, and do not send the deep link into the disclaimer.
 for _ in $(seq 1 10); do
-  action=wait
+  action='wait'
   if snapshot=$(dump); then
     read -r action x y < <(python3 -I "$HERE/android_tap.py" --first-run "$PKG" <<< "$snapshot")
     case "$action" in
