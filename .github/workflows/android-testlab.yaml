@@ -8,6 +8,11 @@ name: vps2vpn Android on real phones
 on:
   workflow_dispatch:
     inputs:
+      preview:
+        type: choice
+        description: Developer APK tests on unbilled projects (check only lists physical models and billing status)
+        options: [disabled, check]
+        default: disabled
       tag:
         description: Pre-release holding the Android APK
         default: test-android-1.0.26
@@ -20,7 +25,36 @@ permissions:
   id-token: write
 
 jobs:
+  preview:
+    if: inputs.preview == 'check'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      PROJECT: ${{ vars.GCP_PROJECT_ID }}
+    steps:
+      - name: Mask the project
+        run: |
+          test -n "$PROJECT"
+          echo "::add-mask::$PROJECT"
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/testlab
+          persist-credentials: false
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_TESTLAB_SA }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: List physical phones without scheduling a test
+        run: |
+          gcloud firebase test android models list --project "$PROJECT" \
+            --filter='form=PHYSICAL' --format='table(id,brand,name,supportedVersionIds.list())'
+      - name: Confirm that project billing is disabled
+        run: python3 -I .github/testlab/unbilled.py
+
   testlab:
+    if: inputs.preview == 'disabled' || inputs.preview == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
