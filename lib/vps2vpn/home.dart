@@ -1292,12 +1292,12 @@ class _HeroState extends ConsumerState<_Hero> {
                         : Column(
                             children: [
                               button,
-                              const SizedBox(height: 18),
+                              SizedBox(height: on ? 18 : 10),
                               head,
                             ],
                           ),
                     if (short) ...details,
-                    if (on || !short) meta,
+                    if (on || wide) meta,
                   ],
                 ),
               ),
