@@ -121,12 +121,43 @@ class _VpsShellState extends State<VpsShell> {
                       ],
                     );
                   }
+                  final background = VpsPalette.of(context).bg;
                   final margin = c.maxWidth < 360 ? 8.0 : 16.0;
                   // Give the page its own scroll viewport. No buttons or
                   // half-lines can show through or below the navigation.
                   return Column(
                     children: [
-                      Expanded(child: ClipRect(child: body)),
+                      Expanded(
+                        child: ClipRect(
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              body,
+                              if (keyboard == 0)
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  bottom: 0,
+                                  height: 18,
+                                  child: IgnorePointer(
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: [
+                                            background.withValues(alpha: 0),
+                                            background,
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
                       if (keyboard == 0)
                         Padding(
                           padding: EdgeInsets.fromLTRB(margin, 6, margin, 8),
@@ -712,7 +743,7 @@ class VpsPage extends StatelessWidget {
               ? 8
               : 18,
           side,
-          (MediaQuery.sizeOf(context).width < 760 ? 10 : 36) +
+          (MediaQuery.sizeOf(context).width < _wideFrom ? 24 : 36) +
               MediaQuery.paddingOf(context).bottom,
         );
         Widget column(Widget child) => Center(
