@@ -8,6 +8,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/vps2vpn/servers.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -123,6 +124,16 @@ Future<({ProviderContainer container, ValueNotifier<bool> shown})> _pumpPage(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() async {
+    // Use the shipped font widths. The square test font overflows the
+    // independent page actions before this test reaches the node card.
+    final font = FontLoader('Inter');
+    for (final weight in ['Regular', 'Medium', 'SemiBold']) {
+      font.addFont(rootBundle.load('assets/fonts/Inter-$weight.ttf'));
+    }
+    await font.load();
+  });
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
