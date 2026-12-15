@@ -1099,13 +1099,24 @@ class _HeroState extends ConsumerState<_Hero> {
     return LayoutBuilder(
       builder: (context, c) {
         final wide = c.maxWidth >= 640;
+        // In the shortest window a vertical stack puts the heading behind
+        // the tabs. Leave the explanation full width, including error text.
+        final short =
+            !wide &&
+            c.maxWidth >= 288 &&
+            MediaQuery.sizeOf(context).height < 480;
+        final sideBySide = wide || short;
         // Breathing and spinning repaint the ring alone.
         final button = RepaintBoundary(
           child: _PowerRing(
             on: on,
             busy: connecting,
             tone: tone ?? p.good,
-            size: wide ? 148 : 132,
+            size: short
+                ? 112
+                : wide
+                ? 148
+                : 132,
             off: removed,
             label: connecting && !tunWaiting
                 ? tr(context, '连接中…', 'Connecting…')
@@ -1117,8 +1128,24 @@ class _HeroState extends ConsumerState<_Hero> {
             onTap: connecting && !tunWaiting ? null : _toggle,
           ),
         );
+        final details = <Widget>[
+          const SizedBox(height: 8),
+          Text(
+            sub,
+            textAlign: sideBySide ? TextAlign.start : TextAlign.center,
+            style: vpsText(p, size: 13.5, color: p.muted, height: 1.5),
+          ),
+          if (portal) ...[
+            const SizedBox(height: 12),
+            VpsButton(
+              label: tr(context, '断开并打开登录页', 'Disconnect and sign in'),
+              filled: true,
+              onTap: _openLogin,
+            ),
+          ],
+        ];
         final head = Column(
-          crossAxisAlignment: wide
+          crossAxisAlignment: sideBySide
               ? CrossAxisAlignment.start
               : CrossAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
@@ -1129,7 +1156,7 @@ class _HeroState extends ConsumerState<_Hero> {
               tinted: true,
               beat: on && (delay ?? 0) > 0 ? delay : null,
             ),
-            const SizedBox(height: 14),
+            SizedBox(height: short ? 8 : 14),
             AnimatedSwitcher(
               duration: vpsTime(context, VpsMotion.medium),
               switchInCurve: VpsMotion.settle,
@@ -1138,7 +1165,9 @@ class _HeroState extends ConsumerState<_Hero> {
                 opacity: a,
                 child: ScaleTransition(
                   scale: Tween(begin: 0.96, end: 1.0).animate(a),
-                  alignment: wide ? Alignment.centerLeft : Alignment.center,
+                  alignment: sideBySide
+                      ? Alignment.centerLeft
+                      : Alignment.center,
                   child: child,
                 ),
               ),
@@ -1146,18 +1175,27 @@ class _HeroState extends ConsumerState<_Hero> {
                 key: ValueKey(title),
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (on && info != null) ...[
-                    VpsFlag(info.countryCode, size: 30),
-                    const SizedBox(width: 12),
+                  if (on &&
+                      info != null &&
+                      (!short ||
+                          c.maxWidth >= 340 ||
+                          MediaQuery.textScalerOf(context).scale(21) <=
+                              24)) ...[
+                    VpsFlag(info.countryCode, size: short ? 21 : 30),
+                    SizedBox(width: short ? 6 : 12),
                   ],
                   Flexible(
                     child: Text(
                       title,
-                      maxLines: 1,
+                      maxLines: short ? 3 : 1,
                       overflow: TextOverflow.ellipsis,
                       style: vpsText(
                         p,
-                        size: wide ? 36 : 28,
+                        size: short
+                            ? 20
+                            : wide
+                            ? 36
+                            : 28,
                         weight: FontWeight.w600,
                         spacing: -1.1,
                         height: 1.15,
@@ -1167,20 +1205,7 @@ class _HeroState extends ConsumerState<_Hero> {
                 ],
               ),
             ),
-            const SizedBox(height: 8),
-            Text(
-              sub,
-              textAlign: wide ? TextAlign.start : TextAlign.center,
-              style: vpsText(p, size: 13.5, color: p.muted, height: 1.5),
-            ),
-            if (portal) ...[
-              const SizedBox(height: 12),
-              VpsButton(
-                label: tr(context, '断开并打开登录页', 'Disconnect and sign in'),
-                filled: true,
-                onTap: _openLogin,
-              ),
-            ],
+            if (!short) ...details,
           ],
         );
         // The details as quiet capsules: latency coloured by how fast it is,
@@ -1188,11 +1213,13 @@ class _HeroState extends ConsumerState<_Hero> {
         final meta = Padding(
           padding: const EdgeInsets.only(top: 22),
           child: Align(
-            alignment: wide ? Alignment.centerLeft : Alignment.center,
+            alignment: sideBySide ? Alignment.centerLeft : Alignment.center,
             child: Wrap(
               spacing: 8,
               runSpacing: 8,
-              alignment: wide ? WrapAlignment.start : WrapAlignment.center,
+              alignment: sideBySide
+                  ? WrapAlignment.start
+                  : WrapAlignment.center,
               children: [
                 ?latencyChip,
                 if (on && info != null && line != null)
@@ -1216,9 +1243,9 @@ class _HeroState extends ConsumerState<_Hero> {
             children: [
               // The state's light pooled behind the button.
               Positioned(
-                right: wide ? -110 : null,
+                right: sideBySide ? -110 : null,
                 top: -130,
-                left: wide ? null : 0,
+                left: sideBySide ? null : 0,
                 child: TweenAnimationBuilder<Color?>(
                   tween: ColorTween(end: tone ?? p.accent),
                   duration: vpsTime(context, const Duration(milliseconds: 700)),
@@ -1241,19 +1268,24 @@ class _HeroState extends ConsumerState<_Hero> {
                 ),
               ),
               Padding(
-                padding: EdgeInsets.fromLTRB(
-                  wide ? 32 : 22,
-                  wide ? 28 : 22,
-                  wide ? 32 : 22,
-                  wide ? 24 : 20,
-                ),
+                padding: short
+                    ? const EdgeInsets.all(14)
+                    : EdgeInsets.fromLTRB(
+                        wide ? 32 : 22,
+                        wide ? 28 : 22,
+                        wide ? 32 : 22,
+                        wide ? 24 : 20,
+                      ),
                 child: Column(
+                  crossAxisAlignment: short
+                      ? CrossAxisAlignment.stretch
+                      : CrossAxisAlignment.center,
                   children: [
-                    wide
+                    sideBySide
                         ? Row(
                             children: [
                               Expanded(child: head),
-                              const SizedBox(width: 24),
+                              SizedBox(width: short ? 10 : 24),
                               button,
                             ],
                           )
@@ -1264,7 +1296,8 @@ class _HeroState extends ConsumerState<_Hero> {
                               head,
                             ],
                           ),
-                    meta,
+                    if (short) ...details,
+                    if (on || !short) meta,
                   ],
                 ),
               ),
@@ -1548,17 +1581,23 @@ class _PowerRingState extends State<_PowerRing> with TickerProviderStateMixin {
                     ),
                   ),
                   SizedBox(height: s * 0.03),
-                  Text(
-                    widget.label,
-                    style: vpsText(
-                      p,
-                      size: 13,
-                      weight: FontWeight.w600,
-                      color: widget.on
-                          ? p.text
-                          : off
-                          ? p.muted
-                          : p.accentInk,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        widget.label,
+                        style: vpsText(
+                          p,
+                          size: 13,
+                          weight: FontWeight.w600,
+                          color: widget.on
+                              ? p.text
+                              : off
+                              ? p.muted
+                              : p.accentInk,
+                        ),
+                      ),
                     ),
                   ),
                 ],
