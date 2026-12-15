@@ -13,15 +13,15 @@ import (
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
-// UDP cut off. Some networks drop every packet of a QUIC connection after half a
-// minute or two (a campus network, 2026-12-15: ~100 Hysteria 2 connections a day
-// ended by the server's idle timeout). A fresh connection passes the delay and
-// goodput checks, so the app hangs until quic-go's 30 s idle timeout, again and
-// again. When a QUIC line in use sends and hears nothing for a few of its own
-// measured delays, the line and the server's best TCP line are probed at once;
-// silent QUIC beside a TCP line that answers holds the group on TCP (closing the
-// stuck connections), for a time that doubles each time it recurs soon after.
-// A hand pick ends a hold; a network change lets it go but keeps the backoff.
+// UDP cut off. A network can stop passing a QUIC connection mid-way (a NAT or
+// firewall that drops a UDP flow after a while, a path whose MTU shrinks, #224)
+// while a fresh connection still passes the delay and goodput checks, so the app
+// hangs until quic-go's 30 s idle timeout, again and again. When a QUIC line in
+// use sends and hears nothing for a few of its own measured delays, the line and
+// the server's best TCP line are probed at once; silent QUIC beside a TCP line
+// that answers holds the group on TCP (closing the stuck connections), for a time
+// that doubles each time it recurs soon after. A hand pick ends a hold; a network
+// change lets it go but keeps the backoff.
 const (
 	udpStallWaitDelays  = 4
 	udpStallMinWait     = 2 * time.Second
