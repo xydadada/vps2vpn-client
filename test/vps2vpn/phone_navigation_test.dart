@@ -67,6 +67,71 @@ void main() {
     expect(vpsTab.value, vpsTabServers);
   });
 
+  testWidgets('content and system insets leave an exclusive area for tabs', (
+    tester,
+  ) async {
+    tester.view.padding = const FakeViewPadding(top: 24, bottom: 24);
+    await _openSettings(tester, const Size(320, 640));
+    final page = find.byType(VpsPage);
+    final nav = find.ancestor(
+      of: find.text('Nodes'),
+      matching: find.byType(VpsPressable),
+    );
+    expect(tester.getBottomLeft(page).dy, lessThan(tester.getTopLeft(nav).dy));
+    expect(tester.getBottomLeft(nav).dy, lessThanOrEqualTo(640 - 24));
+    await tester.tap(nav);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(page, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('large text gives page actions the available width', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    globalState.container = container;
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const TestApp(
+          locale: Locale('en'),
+          child: VpsPage(
+            title: 'Nodes',
+            subtitle: 'Click to switch',
+            action: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                VpsButton(
+                  label: 'Testing AI…',
+                  icon: VpsIcon.sparkle,
+                  onTap: null,
+                ),
+                VpsButton(label: 'Testing…', icon: VpsIcon.bolt, onTap: null),
+              ],
+            ),
+            children: [],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('Testing AI…')).dy,
+      greaterThan(tester.getBottomLeft(find.text('Click to switch')).dy),
+    );
+    expect(tester.getBottomRight(find.text('Testing…')).dx, lessThan(320));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the keyboard leaves the import editor visible and focused', (
     tester,
   ) async {
