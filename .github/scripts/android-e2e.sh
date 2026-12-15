@@ -111,11 +111,24 @@ front
 sleep 15
 shot first-start
 echo "screen: $(screen)"
-# The disclaimer's Agree stays disabled until its statement is ticked.
-if wait_tap 'I have read and understand this statement|我已阅读并理解此声明' 5; then
-  sleep 1
-  wait_tap '^(agree|同意)$' 5 || echo 'no agree button after the tick'
-  sleep 5
+# A successful adb input does not mean Flutter handled it. Read the actual
+# checkbox and button again, and do not send the deep link into the disclaimer.
+for _ in $(seq 1 10); do
+  action=wait
+  if snapshot=$(dump); then
+    read -r action x y < <(python3 -I "$HERE/android_tap.py" --first-run "$PKG" <<< "$snapshot")
+    case "$action" in
+      home) break ;;
+      tick|agree) timeout -k 3 8 adb shell input tap "$x" "$y" ;;
+    esac
+  fi
+  sleep 2
+done
+if [ "$action" != home ]; then
+  shot first-run-stalled
+  dump > "$OUT/first-run-stalled.xml"
+  echo "FAIL  first start did not reach the import form (last action: $action)"
+  exit 1
 fi
 check 'timeout -k 3 10 adb shell pidof "$PKG" > /dev/null' 'the app is running after the first start'
 shot after-disclaimer
