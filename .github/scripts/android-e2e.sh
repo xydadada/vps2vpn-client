@@ -156,11 +156,21 @@ device=$!
 for round in 1 2 3; do
   wait_tap '^(connect|连接|tap to connect|点击连接|启动|start)$' 8 || { echo 'FAIL  no connect button found'; exit 1; }
   for _ in $(seq 1 15); do vpn_up && break; sleep 2; done
-  check vpn_up "round $round: the VPN is up"
-  if [ "$fails" -gt 0 ]; then break; fi
-  if ! timeout -k 3 5 adb get-state > /dev/null 2>&1; then
-    echo "the emulator went away during round $round; see host-watch.log and host-report.txt"
+  # A stopped guest cannot answer an interface query. Keep that failure
+  # separate from a responsive device on which the VPN did not come up.
+  if ! timeout -k 3 5 adb shell echo ok 2>/dev/null | tr -d '\r' | grep -Fxq ok; then
+    echo "FAIL  round $round: emulator stopped responding while waiting for the VPN"
+    if grep -F "Established by $PKG on tun" "$OUT/logcat.txt" >/dev/null; then
+      echo 'Android recorded a tunnel during this test. This is not proof of traffic.'
+    fi
+    tail -n 4 "$OUT/host-watch.log"
     fails=$((fails + 1))
+    break
+  fi
+  check vpn_up "round $round: the VPN is up"
+  if [ "$fails" -gt 0 ]; then
+    shot "vpn-missing-$round"
+    dump > "$OUT/vpn-missing-$round.xml"
     break
   fi
   # Check the data path before collecting UI evidence on a slow emulator.

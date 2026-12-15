@@ -12,12 +12,20 @@ on:
       api:
         description: 'Emulator API level'
         default: '34'
+      development_run:
+        description: 'Optional android.yaml run ID. Replay its development APK instead of the release matrix.'
+        default: ''
+      apk_sha256:
+        description: 'Required for development_run. Copy the APK SHA-256 from Check the development APK.'
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   emulator:
+    if: inputs.development_run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -78,5 +86,63 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: android-probe-${{ matrix.case }}-${{ matrix.target }}-${{ matrix.ram || 'default' }}-${{ matrix.cores }}
+          path: out
+          if-no-files-found: ignore
+
+  replay:
+    if: inputs.development_run != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [33, 34, 35]
+        graphics: [default, opengl]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - name: Verify the source run and the exact development APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.development_run }}
+          SHA: ${{ inputs.apk_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ && "$SHA" =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/run.json"
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .head_repository.full_name == $repo and .event == "workflow_dispatch" and
+            .path == ".github/workflows/android.yaml" and .status == "completed"
+          ' "$RUNNER_TEMP/run.json"
+          jq -r .head_sha "$RUNNER_TEMP/run.json"
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n vps2vpn-android -D apk
+          shopt -s nullglob
+          files=(apk/*-android-universal-dev.apk)
+          [[ ${#files[@]} == 1 ]]
+          mv -- "${files[0]}" check.apk
+          echo "$SHA  check.apk" | sha256sum -c -
+          sha256sum check.apk
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify check.apk
+          "$tools/aapt" dump badging check.apk > "$RUNNER_TEMP/dev.txt"
+          grep -F "package: name='com.vps2vpn.client.dev'" "$RUNNER_TEMP/dev.txt"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -show-kernel ${{ matrix.graphics == 'opengl' && '-feature -Vulkan' || '' }}
+          script: timeout -k 15s 10m bash .github/scripts/android-e2e.sh check.apk out com.vps2vpn.client.dev
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: replay-${{ matrix.api }}-${{ matrix.graphics }}
           path: out
           if-no-files-found: ignore
