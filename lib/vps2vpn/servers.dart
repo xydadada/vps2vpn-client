@@ -993,6 +993,7 @@ class _ProxyCard extends ConsumerWidget {
     };
     final subtitle = _subtitle(context, p, status, protocol, rate, using);
     final tagged = down || busy || fresh || fastest || bestForAi || ai != null;
+    final hasSubtitle = subtitle.toPlainText().isNotEmpty;
     return VpsCard(
       onTap: onTap,
       highlight: selected,
@@ -1018,18 +1019,24 @@ class _ProxyCard extends ConsumerWidget {
                 children: [
                   Text(
                     shown.name,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: vpsText(p, size: 14, weight: FontWeight.w600),
                   ),
-                  if (tagged || subtitle.toPlainText().isNotEmpty) ...[
+                  if (tagged || hasSubtitle) ...[
                     const SizedBox(height: 2),
-                    Row(
+                    // The fastest node can also be new and best for AI.
+                    // Share a line only when the whole badge fits beside
+                    // the description, keeping the delay control separate.
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Flexible(
-                          child: Text.rich(
+                        if (hasSubtitle)
+                          Text.rich(
                             subtitle,
-                            maxLines: 1,
+                            maxLines: 3,
                             overflow: TextOverflow.ellipsis,
                             style: vpsText(
                               p,
@@ -1041,34 +1048,21 @@ class _ProxyCard extends ConsumerWidget {
                                   : p.soft,
                             ),
                           ),
-                        ),
-                        if (down) ...[
-                          const SizedBox(width: 8),
-                          _Tag(tr(context, '维护中', 'Maintenance'), p.muted),
-                        ] else if (busy) ...[
-                          const SizedBox(width: 8),
+                        if (down)
+                          _Tag(tr(context, '维护中', 'Maintenance'), p.muted)
+                        else if (busy)
                           _Tag(tr(context, '拥挤', 'Busy'), p.warn),
-                        ],
-                        if (fresh) ...[
-                          const SizedBox(width: 8),
-                          _Tag(tr(context, '新', 'New'), p.accent),
-                        ],
-                        if (fastest) ...[
-                          const SizedBox(width: 8),
-                          _Tag(tr(context, '最快', 'Fastest'), p.good),
-                        ],
-                        if (bestForAi) ...[
-                          const SizedBox(width: 8),
-                          _Tag(tr(context, '适合 AI', 'Best for AI'), p.accent),
-                        ] else if (ai != null) ...[
-                          const SizedBox(width: 8),
+                        if (fresh) _Tag(tr(context, '新', 'New'), p.accent),
+                        if (fastest) _Tag(tr(context, '最快', 'Fastest'), p.good),
+                        if (bestForAi)
+                          _Tag(tr(context, '适合 AI', 'Best for AI'), p.accent)
+                        else if (ai != null)
                           _Tag(
                             ai!
                                 ? tr(context, 'AI 可用', 'AI works')
                                 : tr(context, 'AI 不可用', 'No AI'),
                             ai! ? p.accent : p.muted,
                           ),
-                        ],
                       ],
                     ),
                   ],
@@ -1251,9 +1245,13 @@ class _Tag extends StatelessWidget {
           borderRadius: BorderRadius.circular(VpsRadius.small),
         ),
       ),
-      child: Text(
-        label,
-        style: vpsText(p, size: 10.5, weight: FontWeight.w600, color: color),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          label,
+          maxLines: 1,
+          style: vpsText(p, size: 10.5, weight: FontWeight.w600, color: color),
+        ),
       ),
     );
   }
