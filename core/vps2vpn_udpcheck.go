@@ -47,6 +47,8 @@ const (
 	udpCheckActiveBytes = 1 << 20
 	// How long a verdict holds before an in-use group is measured again.
 	udpCheckEvery = 30 * time.Minute
+	// One comparison, a confirmation and one restart if the pair changes.
+	udpCheckBudget = 3
 	// One bulk download: stop at this size or time, whichever comes first.
 	udpCheckBytes   = 4_000_000
 	udpCheckTimeout = 8 * time.Second
@@ -102,6 +104,8 @@ type udpGroupState struct {
 	id              any       // the group object; a config load makes new ones
 	lastBytes       int64     // download total of its live connections last tick
 	checked         time.Time // last measurement
+	windowStart     time.Time
+	probes          int
 	pendingUDP      string
 	pendingTCP      string
 	pendingVersions []uint32
@@ -169,7 +173,7 @@ func (c *udpCheck) plan(views []udpGroupView) *udpCandidate {
 			continue
 		}
 		due := st.checked.IsZero() || now.Sub(st.checked) >= udpCheckEvery || st.pendingUDP != ""
-		if !due {
+		if !due || (st.probes >= udpCheckBudget && now.Sub(st.windowStart) < udpCheckEvery) {
 			continue
 		}
 		switch {
@@ -215,7 +219,13 @@ func (c *udpCheck) beginProbe(cand *udpCandidate) (context.Context, context.Canc
 	if c.groups[cand.group] != cand.state {
 		cancel()
 	} else {
-		cand.state.cancel = cancel
+		st := cand.state
+		now := c.clock()
+		if st.probes == 0 || now.Sub(st.windowStart) >= udpCheckEvery {
+			st.windowStart, st.probes = now, 0
+		}
+		st.probes++
+		st.cancel = cancel
 	}
 	return ctx, cancel
 }
@@ -424,10 +434,21 @@ func currentUDPGroupsWithBytes(bytes map[string]int64) ([]udpGroupView, map[stri
 	return views, groups
 }
 
-func (c *udpCheck) hasTrackedGroups() bool {
+func (c *udpCheck) idle() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.groups) > 0
+	if len(c.groups) == 0 {
+		return
+	}
+	proxies := tunnel.AllProxies()
+	for name, st := range c.groups {
+		if group, _ := asUDPGroup(proxies[name]); group != st.id {
+			st.stopProbe()
+			delete(c.groups, name)
+			continue
+		}
+		st.lastBytes = 0
+	}
 }
 
 func udpProbeURLs() []string {
@@ -577,7 +598,8 @@ func runUDPCheck(c *udpCheck) {
 		return
 	}
 	bytes := collectUDPBytes()
-	if len(bytes) == 0 && !c.hasTrackedGroups() {
+	if len(bytes) == 0 {
+		c.idle()
 		return
 	}
 	views, groups := currentUDPGroupsWithBytes(bytes)
