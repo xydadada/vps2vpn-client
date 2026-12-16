@@ -4,7 +4,11 @@
 # server changed, the clock jumped. Each row: seconds until a request goes
 # through again, the system proxy left behind, and whether the window answers.
 # A runner cannot sleep; freezing the Core for 60 s stands in for it.
-param([Parameter(Mandatory)][string]$Setup, [string]$Out = 'harsh', [switch]$TunOnly)
+param(
+  [Parameter(Mandatory)][string]$Setup,
+  [string]$Out = 'harsh',
+  [ValidateSet('all', 'tun', 'upstream')][string]$Scenario = 'all'
+)
 . (Join-Path $PSScriptRoot 'lib.ps1')
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
@@ -46,6 +50,22 @@ function Set-Lan([bool]$up) {
     Wait-Until 60 { (Get-NetAdapter -Name $script:nic.Name).Status -eq 'Up' } | Out-Null
   } else {
     Disable-NetAdapter -Name $script:nic.Name -Confirm:$false
+  }
+}
+
+function Test-UpstreamOutage {
+  Measure-Recovery 'loopback upstream off 60 s' $true {
+    $script:upstreamProcess.Kill()
+    if (-not $script:upstreamProcess.WaitForExit(5000)) { throw 'CI upstream did not exit' }
+    foreach ($delay in 0, 60) {
+      Start-Sleep -Seconds $delay
+      Check (-not (Get-Listener $script:upstreamPort)) "CI upstream is down at $delay s"
+      $code = & curl.exe -s -o NUL -w '%{http_code}' --max-time 5 --noproxy '*' $script:probeUrl
+      Check ($LASTEXITCODE -ne 0 -and $code -eq '000') "TUN request fails while the upstream is down at $delay s"
+    }
+  } {
+    Start-UpstreamProxy
+    Check (Wait-Until 20 { (Get-Listener $script:upstreamPort).OwningProcess -eq $script:upstreamProcess.Id }) 'CI upstream listens again'
   }
 }
 
@@ -91,7 +111,7 @@ try {
   $script:nic = Get-LanAdapter
   "network card: $($script:nic.Name)"
 
-  if (-not $TunOnly) {
+  if ($Scenario -eq 'all') {
     Set-Mode $false $true
     $port = Start-App 'system proxy'
     Test-Through $port 'system proxy'
@@ -103,7 +123,11 @@ try {
   Start-Process $script:exe | Out-Null
   $clock = [Diagnostics.Stopwatch]::StartNew()
   Check ($null -ne (Wait-OnlineSeconds $clock $true 120)) 'tun: vps2vpn carries traffic' | Out-Host
-  Invoke-Scenarios $true
+  if ($Scenario -eq 'upstream') {
+    Test-UpstreamOutage
+  } else {
+    Invoke-Scenarios $true
+  }
   Stop-App
 
   $results | Export-Csv (Join-Path $Out 'recovery.csv') -NoTypeInformation
