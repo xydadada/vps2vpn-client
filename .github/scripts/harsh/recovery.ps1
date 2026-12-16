@@ -4,7 +4,7 @@
 # server changed, the clock jumped. Each row: seconds until a request goes
 # through again, the system proxy left behind, and whether the window answers.
 # A runner cannot sleep; freezing the Core for 60 s stands in for it.
-param([Parameter(Mandatory)][string]$Setup, [string]$Out = 'harsh')
+param([Parameter(Mandatory)][string]$Setup, [string]$Out = 'harsh', [switch]$TunOnly)
 . (Join-Path $PSScriptRoot 'lib.ps1')
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
@@ -91,11 +91,13 @@ try {
   $script:nic = Get-LanAdapter
   "network card: $($script:nic.Name)"
 
-  Set-Mode $false $true
-  $port = Start-App 'system proxy'
-  Test-Through $port 'system proxy'
-  Invoke-Scenarios $false
-  Stop-App
+  if (-not $TunOnly) {
+    Set-Mode $false $true
+    $port = Start-App 'system proxy'
+    Test-Through $port 'system proxy'
+    Invoke-Scenarios $false
+    Stop-App
+  }
 
   Set-Mode $true $false
   Start-Process $script:exe | Out-Null
