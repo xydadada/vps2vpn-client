@@ -140,6 +140,31 @@ func TestVps2vpnEnhancePreservesDeepWildcardAIRules(t *testing.T) {
 	}
 }
 
+func TestVpsWildcardFiltersUnrelatedLiteralTails(t *testing.T) {
+	for pattern, want := range map[string]bool{
+		"*.CLAUDE.AI.":          true,
+		"*.google.com":          true,
+		"cl?ude.ai":             true,
+		"+.openai.com":          true,
+		"*.?.openai.com":        true,
+		"*aude.*":               true,
+		"claude.ai.example.org": false,
+		"*.notopenai.com":       false,
+	} {
+		if got := vpsWildcardMatchesAI(pattern); got != want {
+			t.Errorf("%q: got %v, want %v", pattern, got, want)
+		}
+	}
+	allocs := testing.AllocsPerRun(50, func() {
+		if vpsWildcardMatchesAI("*.cdn?.example.org") {
+			t.Fatal("unrelated domain matched")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("unrelated literal tail allocated %.1f times/op, want 0", allocs)
+	}
+}
+
 func TestVps2vpnEnhanceSingleLineUntouched(t *testing.T) {
 	vpsOn(t)
 	raw := config.DefaultRawConfig()
