@@ -539,13 +539,16 @@ String _why(BuildContext context, VpsFeedbackAnswer answer) =>
       _ => tr(context, '服务器不接受这条内容', 'the server refused it'),
     };
 
-bool vpsFeedbackOpen(WidgetRef ref) {
-  final url = ref.read(currentProfileProvider)?.url ?? '';
-  final result = ref.read(vpsMemberProvider);
-  return vpsApiBase(url) != null &&
-      !result.isLoading &&
-      result.value?.member?.feedback == true;
-}
+bool _canSend(Uri? base, AsyncValue<VpsMemberResult?> result) =>
+    base != null &&
+    !result.isLoading &&
+    !result.hasError &&
+    result.value?.member?.feedback == true;
+
+bool vpsFeedbackOpen(WidgetRef ref) => _canSend(
+  vpsApiBase(ref.read(currentProfileProvider)?.url ?? ''),
+  ref.read(vpsMemberNowProvider),
+);
 
 Future<void> vpsShowFeedback() =>
     dialogs.showCommonDialog<void>(child: const _FeedbackDialog());
@@ -619,12 +622,17 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog>
     _steps = vpsFeedbackSteps(ref);
     _log = vpsFeedbackLog(ref);
     _off = !vpsFeedbackOpen(ref);
+    if (_base case final base?) {
+      unawaited(
+        _offerRefused(ref.read(vpsFeedbackOutboxProvider.notifier), base),
+      );
+    }
     if (!_off) {
       _loadReplies();
-    } else if (ref.read(vpsMemberProvider).isLoading) {
+    } else if (ref.read(vpsMemberNowProvider).isLoading) {
       // Sending opens once this account's member record says it may.
       late final ProviderSubscription<AsyncValue<VpsMemberResult?>> once;
-      once = ref.listenManual(vpsMemberProvider, (_, next) {
+      once = ref.listenManual(vpsMemberNowProvider, (_, next) {
         if (next.isLoading) return;
         once.close();
         if (!_off || !_isCurrent || !vpsFeedbackOpen(ref)) return;
@@ -643,7 +651,6 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog>
     final member = ref.read(vpsMemberNowProvider).value?.member;
     final peek = member?.feedbackReceipts == true;
     _versions = member?.feedbackSeenVersions == true;
-    if (!retry) unawaited(_offerRefused(outbox, base));
     _replies = () async {
       final items = await outbox.replies(base, peek: peek);
       if (!_isCurrent || items == null) return items;
@@ -746,9 +753,8 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog>
       _text.text = draft.text;
       _error = tr(
         context,
-        '这条之前没发出去，内容已放回输入框，可以改一下再发或复制',
-        'This note did not go out earlier; it is back in the box to edit, '
-            'send again or copy',
+        '上次发送失败，已恢复草稿。',
+        'Your previous note could not be sent. Draft restored.',
       );
     });
   }
@@ -979,7 +985,7 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                !current
+                !current && (_profile != null || _invalidated)
                     ? tr(
                         context,
                         '订阅已变更，发送已暂停。文字和打开时的诊断信息仍保留，可复制后关闭。',
@@ -990,10 +996,9 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog>
                     : _off
                     ? tr(
                         context,
-                        '这个订阅的服务器不收反馈。复制诊断信息（已打码）发给管理员；只有客户端本身的 bug 才到 GitHub 提。',
-                        "This subscription's server takes no notes. Copy the "
-                            'details (masked) for the admin; only bugs in '
-                            'the client itself belong on GitHub.',
+                        '目前无法直接发送反馈。可以复制已打码的诊断信息发给管理员。客户端本身的问题也可以到 GitHub 提交。',
+                        'Direct feedback is unavailable. Copy the masked '
+                            'details for the admin or report a client bug on GitHub.',
                       )
                     : tr(
                         context,
@@ -1053,8 +1058,10 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog>
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Text(
                     _preview
-                        ? tr(context, '收起要发送的内容', 'Hide what goes')
-                        : tr(context, '查看要发送的内容', 'Show what goes'),
+                        ? tr(context, '收起预览', 'Hide preview')
+                        : _off || !current
+                        ? tr(context, '预览复制内容', 'Preview what will be copied')
+                        : tr(context, '预览发送内容', 'Preview what will be sent'),
                     style: vpsText(p, size: 13, color: p.accent),
                   ),
                 ),
@@ -1204,24 +1211,49 @@ class VpsFeedbackRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = VpsPalette.of(context);
-    final unread = _unread(ref);
-    final waiting = ref.watch(vpsFeedbackOutboxProvider).length;
+    final url = ref.watch(currentProfileProvider.select((p) => p?.url));
+    final base = vpsApiBase(url ?? '');
+    final result = ref.watch(vpsMemberNowProvider);
+    final canSend = _canSend(base, result);
+    final unread = canSend ? result.value!.member!.feedbackUnread : 0;
+    var waiting = 0;
+    var refused = 0;
+    if (base != null) {
+      // Sync may not run on a cold start while the panel is unavailable.
+      unawaited(ref.watch(vpsFeedbackOutboxProvider.notifier)._load());
+      for (final draft in ref.watch(vpsFeedbackOutboxProvider)) {
+        if (draft.base != base.toString()) continue;
+        if (draft.refused) {
+          refused++;
+        } else {
+          waiting++;
+        }
+      }
+    }
+    final subtitle = switch ((refused, waiting)) {
+      (> 0, > 0) => tr(
+        context,
+        '$refused 条发送失败 · $waiting 条待发送',
+        '$refused failed · $waiting queued',
+      ),
+      (> 0, _) => tr(
+        context,
+        '$refused 条发送失败 · 查看草稿',
+        '$refused failed · View draft',
+      ),
+      (_, > 0) => tr(context, '$waiting 条待发送', '$waiting queued'),
+      _ when unread > 0 => tr(context, '管理员回复了你', 'The admin answered you'),
+      _ when canSend => tr(
+        context,
+        '把问题和检测结果发给管理员',
+        'Send the problem and the check results to the admin',
+      ),
+      _ => tr(context, '复制已打码的诊断信息', 'Copy masked diagnostic details'),
+    };
     return VpsRow(
       icon: VpsIcon.info,
       title: tr(context, '反馈问题', 'Feedback'),
-      subtitle: waiting > 0
-          ? tr(
-              context,
-              '$waiting 条等网络恢复后发送',
-              '$waiting waiting for the network',
-            )
-          : unread > 0
-          ? tr(context, '管理员回复了你', 'The admin answered you')
-          : tr(
-              context,
-              '把问题和检测结果发给管理员',
-              'Send the problem and the check results to the admin',
-            ),
+      subtitle: subtitle,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

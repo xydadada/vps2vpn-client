@@ -357,8 +357,9 @@ Quick Settings, notification, revoke, and Always-on VPN paths converge on the sa
   sends the explicit, permission-protected `VPN_START_REQUESTED` broadcast to `ServiceBroadcastReceiver`, which routes it to
   `ServiceState.handleStartAction()` so Core/configuration and the normal binding are restored before TUN is treated as
   ready.
-- `VpnService.onRevoke()` stops TUN/modules first, then sends `VPN_REVOKED`; the receiver only requests a stop while
-  `ServiceController.runtime` is a VPN run.
+- `VpnService.onRevoke()` stops TUN/modules first, then sends `VPN_REVOKED`. During binding the state machine uses
+  the kind of service being started, since `ServiceController.runtime` still describes the previous service or is
+  empty. Outside a transition, only a running VPN is stopped.
 - `ServiceBroadcastReceiver` uses `goAsync()` and an atomic one-shot completion. Normal completion or a nine-second
   watchdog calls `PendingResult.finish()` exactly once; the watchdog releases Android's broadcast lease and does not
   cancel or redefine the underlying lifecycle intent.
@@ -499,6 +500,10 @@ force or is being asked again. The mechanism has three parts.
   finished. Outbound IP lookups are cancelled by the first lookup
   under a newer epoch, which frees their probe slots; lookups under one epoch are left alone, since the routed
   target while stopped and a pinned `DIRECT` send the same request.
+- On a network change, `core/network_health.go` visits providers reachable from the smart and AI groups.
+  Each layer finishes its checks and invalidates cached automatic URLTest picks before its parents run. A changed
+  route epoch stops pending layers. A provider advances its health-check version to request a fresh round even
+  when an older check is running or cached. Explicit picks survive cache invalidation.
 - `routeTrackerProvider` in `lib/providers/route_state.dart` merges that with the host's side: a host epoch that
   a connectivity event moves, and `synced`, which is false until `watchRoute` has returned a snapshot and again
   after a Core disconnect. `proxied`, which decides whether the routed target is asked through the rules or pinned

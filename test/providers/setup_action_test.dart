@@ -100,6 +100,9 @@ class TestCommonAction extends CommonAction {
 }
 
 class TestSetupAction extends SetupAction {
+  @override
+  bool usesAndroidVpn = true;
+
   final List<bool> coreRunningCalls = [];
   final List<Completer<void>> pendingCoreCalls = [];
   int trafficResets = 0;
@@ -656,6 +659,33 @@ void main() {
 
       expect(container.read(runningVpnOptionsProvider), isNull);
     });
+
+    test(
+      'invalid edited routes never prevent disconnect or become a new run',
+      () async {
+        markInitialized();
+        final setup = container.read(setupActionProvider.notifier);
+        await setup.setRunning(true);
+        container
+            .read(patchClashConfigProvider.notifier)
+            .update(
+              (state) => state.copyWith(
+                tun: const Tun(routeExcludeAddress: ['0.0.0.0/0', '::/0']),
+              ),
+            );
+        await setup.setRunning(false);
+        expect(action.coreRunningCalls, [true, false]);
+        await expectLater(
+          setup.setRunning(true),
+          throwsA(isA<InvalidVpnRoutes>()),
+        );
+        expect(container.read(isStartProvider), isFalse);
+        expect(action.coreRunningCalls, [true, false]);
+        action.usesAndroidVpn = false;
+        await setup.setRunning(true);
+        expect(action.coreRunningCalls, [true, false, true]);
+      },
+    );
 
     test('a restart stops and starts with the current options', () async {
       markInitialized();

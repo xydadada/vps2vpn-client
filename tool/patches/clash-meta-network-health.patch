@@ -1,0 +1,42 @@
+diff --git a/adapter/provider/healthcheck.go b/adapter/provider/healthcheck.go
+index c8729ed0cfd4..53945f633087 100644
+--- a/adapter/provider/healthcheck.go
++++ b/adapter/provider/healthcheck.go
+@@ -63,6 +63,8 @@ func (hc *HealthCheck) process() {
+ }
+ 
+ func (hc *HealthCheck) setProxies(proxies []C.Proxy) {
++	hc.mu.Lock()
++	defer hc.mu.Unlock()
+ 	hc.proxies = proxies
+ 	hc.version.Add(1)
+ }
+@@ -122,8 +124,13 @@ func (hc *HealthCheck) touch() {
+ 	hc.lastTouch.Store(time.Now())
+ }
+ 
++func (bp *baseProvider) CheckNewNetwork() {
++	bp.healthCheck.version.Add(1)
++	bp.healthCheck.check()
++}
++
+ func (hc *HealthCheck) check() {
+-	for len(hc.proxies) != 0 {
++	for {
+ 		// A round joined or cached from before the proxies were replaced tested
+ 		// proxies no group holds any more.
+ 		checked, _, _ := hc.singleDo.Do(hc.round)
+@@ -135,8 +142,13 @@ func (hc *HealthCheck) check() {
+ }
+ 
+ func (hc *HealthCheck) round() (uint32, error) {
++	hc.mu.Lock()
+ 	version := hc.version.Load()
+ 	proxies := hc.proxies
++	hc.mu.Unlock()
++	if len(proxies) == 0 {
++		return version, nil
++	}
+ 	id := utils.NewUUIDV4().String()
+ 	log.Debugln("Start New Health Checking {%s}", id)
+ 	b := new(errgroup.Group)

@@ -1,5 +1,7 @@
 part of '../action.dart';
 
+class _ProfileSuperseded implements Exception {}
+
 @Riverpod(keepAlive: true)
 class ProfilesAction extends _$ProfilesAction {
   final Map<int, Future<void>> _profileUpdates = {};
@@ -230,6 +232,25 @@ class ProfilesAction extends _$ProfilesAction {
   Future<void> refreshProfileSource(Profile profile) =>
       _updateProfile(profile, sourceOnly: true);
 
+  void Function() _commitGuard(Profile existing) {
+    final owner = ref.read(profilesProvider.notifier);
+    final id = existing.id;
+    final source = owner.sourceIdentity(id);
+    return () {
+      final latest = ref.mounted
+          ? ref.read(profilesProvider).getProfile(id)
+          : null;
+      if (latest == null ||
+          source == null ||
+          !identical(source, owner.sourceIdentity(id)) ||
+          latest.type != existing.type ||
+          latest.url != existing.url ||
+          latest.ageSecretKey != existing.ageSecretKey) {
+        throw _ProfileSuperseded();
+      }
+    };
+  }
+
   Future<bool> _updateProfile(
     Profile profile, {
     bool showLoading = false,
@@ -284,17 +305,21 @@ class ProfilesAction extends _$ProfilesAction {
         } else {
           target = existing;
         }
-        final committedUrl = sourceEdit ? existing.url : target.url;
-        final committedKey = sourceEdit
-            ? existing.ageSecretKey
-            : target.ageSecretKey;
+        final checkCommit = _commitGuard(existing);
         // vps2vpn: the subscription card says what the update brought.
         final health = ref.read(vpsProfileHealthProvider.notifier);
         final before = await vpsReadSnapshot(target.id);
-        checkSource();
         final Profile updated;
         try {
-          updated = await target.update(validate: _validateProfile);
+          checkCommit();
+          updated = await target.update(
+            validate: _validateProfile,
+            checkCommit: checkCommit,
+          );
+          checkCommit();
+        } on _ProfileSuperseded {
+          if (sourceOnly) throw StateError('Subscription source changed');
+          return false;
         } catch (e) {
           final saved = ref.read(profilesProvider).getProfile(target.id);
           if (!(sourceEdit && sourceChanged) &&
@@ -305,16 +330,7 @@ class ProfilesAction extends _$ProfilesAction {
           }
           rethrow;
         }
-        checkSource();
-        // The download can take minutes; edits and deletes made meanwhile win.
-        final latest = ref.read(profilesProvider).getProfile(target.id);
-        if (latest == null) {
-          await clearEffect(target.id);
-          return false;
-        }
-        if (latest.url != committedUrl || latest.ageSecretKey != committedKey) {
-          return false;
-        }
+        final latest = ref.read(profilesProvider).getProfile(target.id)!;
         final newProfile = latest
             .withUpdate(target: target, updated: updated)
             .copyWith(url: target.url, ageSecretKey: target.ageSecretKey);
@@ -369,16 +385,23 @@ class ProfilesAction extends _$ProfilesAction {
         await previous.catchError((Object _) {});
       }
       final target = ref.read(profilesProvider).getProfile(profile.id);
-      if (target == null || !await target.waitsForFirstDownload) {
-        return target;
+      if (target == null) return null;
+      final checkCommit = _commitGuard(target);
+      if (!await target.waitsForFirstDownload) return target;
+      final Profile updated;
+      try {
+        checkCommit();
+        updated = await target.update(
+          validate: _validateProfile,
+          checkCommit: checkCommit,
+        );
+        checkCommit();
+      } on _ProfileSuperseded {
+        return ref.mounted
+            ? ref.read(profilesProvider).getProfile(target.id)
+            : null;
       }
-      final updated = await target.update(validate: _validateProfile);
-      final latest = ref.read(profilesProvider).getProfile(target.id);
-      if (latest == null ||
-          latest.url != target.url ||
-          latest.ageSecretKey != target.ageSecretKey) {
-        return latest;
-      }
+      final latest = ref.read(profilesProvider).getProfile(target.id)!;
       final newProfile = latest.withUpdate(target: target, updated: updated);
       ref.read(profilesProvider.notifier).put(newProfile);
       return newProfile;
