@@ -108,7 +108,7 @@ func TestUDPCheckLeavesHandPicksAndResets(t *testing.T) {
 	if hold, _ := c.record(cand, id, udpThrottled); !hold {
 		t.Fatal("hold expected")
 	}
-	if held := c.reset(); held["g"] != "R" {
+	if held := c.reset(); held["g"] == nil || held["g"].heldOn != "R" {
 		t.Fatalf("reset answers held groups: %v", held)
 	}
 	if cand := tick(""); cand == nil || cand.releasing {
@@ -172,5 +172,151 @@ func TestUDPProbeURLsAndFallbackRetry(t *testing.T) {
 	udpCheckURL = "http://192.0.2.1/custom?bytes=%d"
 	if custom := udpProbeURLs(); len(custom) != 1 || custom[0] != "http://192.0.2.1/custom?bytes=4000000" {
 		t.Fatalf("custom udpProbeURLs = %v", custom)
+	}
+}
+
+func loadUDPCheckFallback(t *testing.T) udpGroup {
+	t.Helper()
+	raw := config.DefaultRawConfig()
+	raw.Proxy = []map[string]any{vpsHy2("HY2", "192.0.2.1"), vpsReality("TCP", "192.0.2.1")}
+	raw.ProxyGroup = []map[string]any{{"name": "SG", "type": "fallback", "proxies": []any{"HY2", "TCP"}, "url": vpsProbeURL, "interval": 300, "lazy": true}}
+	raw.Rule = []string{"MATCH,SG"}
+	cfg, err := vpsParse(t, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tunnel.UpdateProxies(cfg.Proxies, cfg.Providers)
+	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+	_, groups := currentUDPGroups()
+	g := groups["SG"]
+	if g == nil {
+		t.Fatal("missing fallback")
+	}
+	return g
+}
+
+func udpCheckFallback(t *testing.T) (*udpCheck, udpGroup) {
+	t.Helper()
+	g := loadUDPCheckFallback(t)
+	running := isRunning.Swap(true)
+	smart := vpsSmartEnabled.Swap(true)
+	t.Cleanup(func() {
+		isRunning.Store(running)
+		vpsSmartEnabled.Store(smart)
+	})
+	c := udpCheckState
+	c.plan(nil)
+	t.Cleanup(func() { c.plan(nil) })
+	return c, g
+}
+
+func udpCheckConfirmation(t *testing.T, c *udpCheck, g udpGroup) *udpCandidate {
+	t.Helper()
+	v := udpGroupView{name: "SG", id: g, now: "HY2", udpNow: true, bestTCP: "TCP"}
+	c.plan([]udpGroupView{v})
+	v.bytes += udpCheckActiveBytes
+	cand := c.plan([]udpGroupView{v})
+	if cand == nil {
+		t.Fatal("expected initial probe")
+	}
+	c.record(cand, g, udpThrottled)
+	v.bytes += udpCheckActiveBytes
+	cand = c.plan([]udpGroupView{v})
+	if cand == nil || !cand.confirm {
+		t.Fatalf("expected confirming check, got %+v", cand)
+	}
+	return cand
+}
+
+func TestUDPCheckNetworkSwitchReleasesOnlyOwnPick(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func()
+	}{{"same adapter", handleHostNetworkChanged}, {"reset", handleNetworkReset}} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, g := udpCheckFallback(t)
+			cand := udpCheckConfirmation(t, c, g)
+			if _, held := c.apply(cand, g, udpThrottled); !held || groupFixed(g) != "TCP" {
+				t.Fatal("setup did not hold")
+			}
+			tc.change()
+			if got := groupFixed(g); got != "" {
+				t.Fatalf("still fixed on old network: %q", got)
+			}
+		})
+	}
+}
+
+func TestUDPCheckIgnoresMeasurementsFromPreviousNetwork(t *testing.T) {
+	c, g := udpCheckFallback(t)
+	cand := udpCheckConfirmation(t, c, g)
+	c.reset()
+	c.record(cand, g, udpThrottled)
+	next := c.plan([]udpGroupView{{name: "SG", id: g, now: "HY2", udpNow: true, bestTCP: "TCP", bytes: 3 * udpCheckActiveBytes}})
+	if next == nil || next.confirm {
+		t.Fatalf("old network verdict influenced new network: %+v", next)
+	}
+}
+
+func TestUDPCheckManualSelectionDuringMeasurement(t *testing.T) {
+	for _, pick := range []string{"HY2", "TCP", ""} {
+		t.Run("pick "+pick, func(t *testing.T) {
+			c, g := udpCheckFallback(t)
+			cand := udpCheckConfirmation(t, c, g)
+			result := handleChangeProxy(&ChangeProxyParams{GroupName: "SG", ProxyName: pick})
+			if result.Message != "" {
+				t.Fatal(result.Message)
+			}
+			if _, held := c.apply(cand, g, udpThrottled); held || groupFixed(g) != pick {
+				t.Fatalf("late measurement overrides %q", pick)
+			}
+		})
+	}
+}
+
+func TestUDPCheckManualSelectionOfHeldLineSurvivesReset(t *testing.T) {
+	c, g := udpCheckFallback(t)
+	cand := udpCheckConfirmation(t, c, g)
+	if _, held := c.apply(cand, g, udpThrottled); !held || groupFixed(g) != "TCP" {
+		t.Fatal("setup did not hold")
+	}
+	result := handleChangeProxy(&ChangeProxyParams{GroupName: "SG", ProxyName: "TCP"})
+	if result.Message != "" {
+		t.Fatal(result.Message)
+	}
+	handleNetworkReset()
+	if got := groupFixed(g); got != "TCP" {
+		t.Fatalf("reset removed the user's explicit selection: %q", got)
+	}
+}
+
+func TestUDPCheckReloadPreservesSameNamedManualPick(t *testing.T) {
+	c, g := udpCheckFallback(t)
+	cand := udpCheckConfirmation(t, c, g)
+	if _, held := c.apply(cand, g, udpThrottled); !held {
+		t.Fatal("setup did not hold")
+	}
+	replacement := loadUDPCheckFallback(t)
+	replacement.ForceSet("TCP")
+	handleHostNetworkChanged()
+	if got := groupFixed(replacement); got != "TCP" {
+		t.Fatalf("old hold cleared a new configuration's pick: %q", got)
+	}
+}
+
+func TestUDPCheckLateRecoveryRespectsManualPick(t *testing.T) {
+	c, g := udpCheckFallback(t)
+	cand := udpCheckConfirmation(t, c, g)
+	if _, held := c.apply(cand, g, udpThrottled); !held {
+		t.Fatal("setup did not hold")
+	}
+	// A recovery probe was already measuring when the user picked the held line.
+	cand.releasing = true
+	if result := handleChangeProxy(&ChangeProxyParams{GroupName: "SG", ProxyName: "TCP"}); result.Message != "" {
+		t.Fatal(result.Message)
+	}
+	c.apply(cand, g, udpRecovered)
+	if got := groupFixed(g); got != "TCP" {
+		t.Fatalf("late recovery removed the user's explicit selection: %q", got)
 	}
 }
