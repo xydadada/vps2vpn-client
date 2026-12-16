@@ -42,7 +42,7 @@ func TestUDPCheckLab(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", kind, err)
 		}
-		sample := goodput(context.Background(), p)
+		sample := goodput(context.Background(), p, udpProbeURLs())
 		samples[kind] = sample
 		out[kind+"_mbps"] = sample.rate * 8 / 1e6
 		if sample.err != nil {
