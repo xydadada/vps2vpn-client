@@ -13,9 +13,10 @@ on:
         description: 'Emulator API level'
         default: '34'
       handover:
-        description: 'Run the on-device fixture, network handover and VPN revocation on disposable emulators'
-        type: boolean
-        default: false
+        description: 'Optional single AOSP emulator for the on-device fixture, mobile data and VPN revocation'
+        type: choice
+        options: [disabled, aosp, software]
+        default: disabled
       development_run:
         description: 'Optional android.yaml run ID. Replay its development APK instead of the release matrix.'
         default: ''
@@ -29,7 +30,7 @@ permissions:
 
 jobs:
   emulator:
-    if: inputs.development_run == '' && !inputs.handover
+    if: inputs.development_run == '' && inputs.handover == 'disabled'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -94,7 +95,7 @@ jobs:
           if-no-files-found: ignore
 
   handover-driver:
-    if: inputs.handover
+    if: inputs.handover != 'disabled'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -137,14 +138,14 @@ jobs:
 
   replay:
     needs: handover-driver
-    if: ${{ !cancelled() && inputs.development_run != '' && (!inputs.handover || needs.handover-driver.result == 'success') }}
+    if: ${{ !cancelled() && inputs.development_run != '' && (inputs.handover == 'disabled' || needs.handover-driver.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.graphics == 'software' && 35 || 25 }}
     strategy:
       fail-fast: false
       matrix: >-
-        ${{ fromJSON(inputs.handover
-          && '{"include":[{"api":34,"graphics":"aosp"},{"api":34,"graphics":"software"}]}'
+        ${{ fromJSON(inputs.handover == 'software' && '{"api":[34],"graphics":["software"]}'
+          || inputs.handover == 'aosp' && '{"api":[34],"graphics":["aosp"]}'
           || '{"api":[33,34,35],"graphics":["default","opengl"]}') }}
     steps:
       - uses: actions/checkout@v7
@@ -152,7 +153,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/scripts
       - uses: actions/download-artifact@v8
-        if: inputs.handover
+        if: inputs.handover != 'disabled'
         with:
           name: handover-driver
       - name: Verify the source run and the exact development APK
@@ -188,15 +189,18 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # Current emulator builds require an explicit opt-in alongside -accel off.
+          ANDROID_I_WANT_MY_TCG: ${{ matrix.graphics == 'software' && 'yes' || '' }}
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64
-          target: ${{ inputs.handover && 'default' || 'google_apis' }}
+          target: ${{ inputs.handover != 'disabled' && 'default' || 'google_apis' }}
           disable-linux-hw-accel: ${{ matrix.graphics == 'software' && 'true' || 'auto' }}
           emulator-boot-timeout: ${{ matrix.graphics == 'software' && 900 || 600 }}
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -show-kernel ${{ matrix.graphics == 'opengl' && '-feature -Vulkan' || '' }}
-          script: ${{ inputs.handover && 'timeout -k 15s 10m bash .github/scripts/android-handover.sh' || 'timeout -k 15s 10m bash .github/scripts/android-e2e.sh check.apk out com.vps2vpn.client.dev' }}
+          script: ${{ inputs.handover != 'disabled' && 'timeout -k 15s 10m bash .github/scripts/android-handover.sh' || 'timeout -k 15s 10m bash .github/scripts/android-e2e.sh check.apk out com.vps2vpn.client.dev' }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
