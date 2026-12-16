@@ -1240,12 +1240,12 @@ class _HeroState extends ConsumerState<_Hero> {
             shadows: p.raise,
           ),
           child: Stack(
+            alignment: Alignment.topCenter,
             children: [
               // The state's light pooled behind the button.
               Positioned(
                 right: sideBySide ? -110 : null,
                 top: -130,
-                left: sideBySide ? null : 0,
                 child: TweenAnimationBuilder<Color?>(
                   tween: ColorTween(end: tone ?? p.accent),
                   duration: vpsTime(context, const Duration(milliseconds: 700)),
@@ -1827,9 +1827,16 @@ class _Stats extends ConsumerWidget {
           // Latency is not repeated here: the hero's capsule already shows it.
         ];
         if (tiles.isEmpty) return const SizedBox.shrink();
-        final cols = c.maxWidth >= 680
+        // Leave room for the heading and units as text grows, plus the
+        // fixed horizontal padding and the quota gauge when present.
+        final minTileWidth =
+            36 +
+            9 * MediaQuery.textScalerOf(context).scale(12) +
+            (leftShare == null ? 0 : 56);
+        final capacity = (c.maxWidth + gap) ~/ (minTileWidth + gap);
+        final cols = c.maxWidth >= 680 && capacity >= tiles.length
             ? tiles.length
-            : math.min(2, tiles.length);
+            : math.min(capacity >= 2 ? 2 : 1, tiles.length);
         final rows = <Widget>[const SizedBox(height: 16)];
         for (var i = 0; i < tiles.length; i += cols) {
           final slice = tiles.sublist(i, math.min(i + cols, tiles.length));

@@ -1432,8 +1432,6 @@ class VpsChip extends StatelessWidget {
             Flexible(
               child: Text(
                 label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
                 style: vpsText(
                   p,
                   size: 12.5,
