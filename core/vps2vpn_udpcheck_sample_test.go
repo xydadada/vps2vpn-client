@@ -5,12 +5,15 @@ import (
 	"context"
 	"errors"
 	"io"
+	stdhttp "net/http"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"testing/synctest"
 	"time"
 
 	"github.com/metacubex/http"
+	"github.com/metacubex/mihomo/constant"
 )
 
 type udpTestTransport func(*http.Request) (*http.Response, error)
@@ -84,7 +87,11 @@ func TestGoodputComparesOnlyMatchingTargets(t *testing.T) {
 				return &http.Response{Request: r, StatusCode: 200, Body: io.NopCloser(body)}, nil
 			})}
 			udp := probeGoodput(t.Context(), client, []string{probePrimary, probeBackup})
-			if udp.target != probeBackup || udp.err != nil || udp.rate <= 0 || body.remaining != 1 {
+			wantSource := probeBackup
+			if status == 302 {
+				wantSource = probePrimary
+			}
+			if udp.source != wantSource || udp.target != probeBackup || udp.err != nil || udp.rate <= 0 || body.remaining != 1 {
 				t.Fatalf("status %d: %+v, %d bytes remaining", status, udp, body.remaining)
 			}
 			for _, tc := range []struct {
@@ -147,4 +154,147 @@ func TestUDPCheckRequiresSamePairForBothStrikes(t *testing.T) {
 			probe(true, true)
 		})
 	}
+}
+
+func TestUDPConfirmationRequiresRecentMatchingMeasurements(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		gap, delay    time.Duration
+		target        string
+		confirm, hold bool
+	}{
+		{"adjacent", udpCheckTick, 2 * udpCheckTimeout, probePrimary, true, true},
+		{"boundary", udpConfirmWindow, 0, probePrimary, true, true},
+		{"idle", 5 * time.Minute, 0, probePrimary, false, false},
+		{"suspended during probe", udpCheckTick, time.Hour, probePrimary, true, false},
+		{"clock moved back", -time.Minute, 0, probePrimary, false, false},
+		{"different service", udpCheckTick, 0, probeBackup, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Unix(1000000, 0)
+			c := newUDPCheck(func() time.Time { return now })
+			v := udpGroupView{name: "g", id: 1, now: "HY2", udpNow: true, bestTCP: "TCP"}
+			tick := func() *udpCandidate {
+				v.bytes += udpCheckActiveBytes
+				return c.plan([]udpGroupView{v})
+			}
+			tick()
+			first := tick()
+			first.target = probePrimary
+			c.record(first, v.id, udpThrottled)
+			now = now.Add(tc.gap)
+			next := tick()
+			if next == nil || next.confirm != tc.confirm {
+				t.Fatalf("second probe: %+v", next)
+			}
+			next.target = tc.target
+			now = now.Add(tc.delay)
+			if hold, _ := c.record(next, v.id, udpThrottled); hold != tc.hold {
+				t.Fatalf("hold = %v", hold)
+			}
+			now = now.Add(udpCheckTick)
+			third := tick()
+			if tc.confirm {
+				if third != nil {
+					t.Fatal("unexpected extra bulk check")
+				}
+			} else {
+				if third == nil || !third.confirm {
+					t.Fatal("missing fresh confirmation")
+				}
+				third.target = tc.target
+				if hold, _ := c.record(third, v.id, udpThrottled); !hold {
+					t.Fatal("fresh pair did not switch")
+				}
+			}
+		})
+	}
+}
+
+func TestUDPProbeStopsOnInvalidation(t *testing.T) {
+	for _, action := range []string{"network", "manual", "removed", "replaced"} {
+		t.Run(action, func(t *testing.T) {
+			c := newUDPCheck(time.Now)
+			v := udpGroupView{name: "g", id: 1, now: "HY2", udpNow: true, bestTCP: "TCP"}
+			c.plan([]udpGroupView{v})
+			v.bytes += udpCheckActiveBytes
+			cand := c.plan([]udpGroupView{v})
+			ctx, cancel := c.beginProbe(cand)
+			defer cancel()
+			c.forget("other")
+			if ctx.Err() != nil {
+				t.Fatal("unrelated change canceled the check")
+			}
+			switch action {
+			case "network":
+				c.reset()
+			case "manual":
+				c.forget("g")
+			case "removed":
+				c.plan(nil)
+			case "replaced":
+				v.id = 2
+				c.plan([]udpGroupView{v})
+			}
+			if ctx.Err() != context.Canceled {
+				t.Fatal("probe still active")
+			}
+			late, stop := c.beginProbe(cand)
+			defer stop()
+			if late.Err() != context.Canceled {
+				t.Fatal("stale probe started")
+			}
+		})
+	}
+}
+
+func TestUDPProbeSkipsUnusableComparison(t *testing.T) {
+	var requests atomic.Int32
+	server := probeServer(t, func(w stdhttp.ResponseWriter, _ *stdhttp.Request) {
+		requests.Add(1)
+		w.WriteHeader(stdhttp.StatusTooManyRequests)
+	})
+	old := udpCheckURL
+	t.Cleanup(func() { udpCheckURL = old })
+	udpCheckURL = server.URL
+	udp, tcp := measurePair(t.Context(), namedProxy("QUIC"), namedProxy("TCP"))
+	if requests.Load() != 1 || udp.err == nil || tcp.source != "" || compareGoodput(udp, tcp) != udpKeep {
+		t.Fatalf("requests=%d udp=%+v tcp=%+v", requests.Load(), udp, tcp)
+	}
+}
+
+type stalledUDPDial struct {
+	constant.Proxy
+	entered, stopped chan struct{}
+}
+
+func (d *stalledUDPDial) DialContext(ctx context.Context, _ *constant.Metadata) (constant.Conn, error) {
+	close(d.entered)
+	select {
+	case <-ctx.Done():
+		close(d.stopped)
+		return nil, ctx.Err()
+	case <-time.After(3 * time.Second):
+		return nil, context.DeadlineExceeded
+	}
+}
+
+func TestUDPProbeCancelsPendingDial(t *testing.T) {
+	d := &stalledUDPDial{entered: make(chan struct{}), stopped: make(chan struct{})}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); measurePair(ctx, d, d) }()
+	select {
+	case <-d.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("dial did not start")
+	}
+	cancel()
+	select {
+	case <-d.stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("dial did not stop")
+	}
+	<-done
 }
