@@ -97,12 +97,13 @@ func udpJudge(udp float64, udpOK bool, tcp float64, tcpOK bool) udpVerdict {
 // udpGroupState is what the check knows about one server group of the
 // current config.
 type udpGroupState struct {
-	id        any       // the group object; a config load makes new ones
-	lastBytes int64     // download total of its live connections last tick
-	checked   time.Time // last measurement
-	strikes   int       // throttled verdicts in a row
-	heldOn    string    // TCP line the check holds the group on
-	heldFrom  string    // QUIC line it held the group off
+	id         any       // the group object; a config load makes new ones
+	lastBytes  int64     // download total of its live connections last tick
+	checked    time.Time // last measurement
+	pendingUDP string
+	pendingTCP string
+	heldOn     string // TCP line the check holds the group on
+	heldFrom   string // QUIC line it held the group off
 }
 
 type udpCheck struct {
@@ -158,7 +159,7 @@ func (c *udpCheck) plan(views []udpGroupView) *udpCandidate {
 		if delta < udpCheckActiveBytes || pick != nil {
 			continue
 		}
-		due := st.checked.IsZero() || now.Sub(st.checked) >= udpCheckEvery || st.strikes > 0
+		due := st.checked.IsZero() || now.Sub(st.checked) >= udpCheckEvery || st.pendingUDP != ""
 		if !due {
 			continue
 		}
@@ -173,7 +174,7 @@ func (c *udpCheck) plan(views []udpGroupView) *udpCandidate {
 		case v.fixed != "":
 			// A line picked by hand (or by the app) stays.
 		case v.udpNow && v.bestTCP != "":
-			pick = &udpCandidate{state: st, group: v.name, udpLine: v.now, tcpLine: v.bestTCP, confirm: st.strikes > 0}
+			pick = &udpCandidate{state: st, group: v.name, udpLine: v.now, tcpLine: v.bestTCP, confirm: st.pendingUDP == v.now && st.pendingTCP == v.bestTCP}
 		}
 	}
 	for name := range c.groups {
@@ -201,15 +202,15 @@ func (c *udpCheck) record(cand *udpCandidate, id any, verdict udpVerdict) (hold,
 		}
 		return false, false
 	}
+	confirmed := cand.confirm && st.pendingUDP == cand.udpLine && st.pendingTCP == cand.tcpLine
+	st.pendingUDP, st.pendingTCP = "", ""
 	if verdict != udpThrottled {
-		st.strikes = 0
 		return false, false
 	}
-	st.strikes++
-	if st.strikes < 2 {
+	if !confirmed {
+		st.pendingUDP, st.pendingTCP = cand.udpLine, cand.tcpLine
 		return false, false
 	}
-	st.strikes = 0
 	st.heldOn, st.heldFrom = cand.tcpLine, cand.udpLine
 	return true, false
 }
@@ -392,11 +393,23 @@ func udpProbeURLs() []string {
 	return urls
 }
 
-// goodput downloads through one line and answers bytes/s after the first byte.
-func goodput(ctx context.Context, line constant.Proxy) (float64, error) {
+type udpSample struct {
+	target string // Empty when the test service gave no usable measurement.
+	rate   float64
+	err    error
+}
+
+func compareGoodput(udp, tcp udpSample) udpVerdict {
+	if udp.target == "" || udp.target != tcp.target {
+		return udpKeep
+	}
+	return udpJudge(udp.rate, udp.err == nil, tcp.rate, tcp.err == nil)
+}
+
+func goodput(ctx context.Context, line constant.Proxy) udpSample {
 	tlsConfig, err := ca.GetTLSConfig(ca.Option{})
 	if err != nil {
-		return 0, err
+		return udpSample{err: err}
 	}
 	ctx, cancel := context.WithTimeout(ctx, udpCheckTimeout)
 	defer cancel()
@@ -408,49 +421,53 @@ func goodput(ctx context.Context, line constant.Proxy) (float64, error) {
 			}
 			return line.DialContext(ctx, metadata)
 		},
-		TLSClientConfig:   tlsConfig,
-		DisableKeepAlives: true,
+		TLSClientConfig:    tlsConfig,
+		DisableKeepAlives:  true,
+		DisableCompression: true,
 	}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport}
-	buf := make([]byte, 128<<10)
-	var lastErr error
-	for _, targetURL := range udpProbeURLs() {
-		if ctx.Err() != nil {
-			break
-		}
-		rate, retryable, err := goodputFromURL(ctx, client, targetURL, buf)
-		if err == nil {
-			return rate, nil
-		}
-		lastErr = err
-		if !retryable {
-			return 0, err
-		}
-	}
-	if lastErr == nil {
-		lastErr = ctx.Err()
-	}
-	return 0, lastErr
+	return probeGoodput(ctx, &http.Client{Transport: transport}, udpProbeURLs())
 }
 
-func goodputFromURL(ctx context.Context, client *http.Client, targetURL string, buf []byte) (rate float64, retryable bool, err error) {
+func probeGoodput(ctx context.Context, client *http.Client, urls []string) udpSample {
+	buf := make([]byte, 128<<10)
+	var sample udpSample
+	for _, targetURL := range urls {
+		if ctx.Err() != nil {
+			return udpSample{err: ctx.Err()}
+		}
+		var retryable bool
+		sample, retryable = goodputFromURL(ctx, client, targetURL, buf)
+		if !retryable {
+			break
+		}
+	}
+	return sample
+}
+
+func goodputFromURL(ctx context.Context, client *http.Client, targetURL string, buf []byte) (udpSample, bool) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
-		return 0, false, err
+		return udpSample{err: err}, false
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return 0, false, err
+		if response != nil || errors.Is(err, context.Canceled) {
+			return udpSample{err: err}, false
+		}
+		return udpSample{target: targetURL, err: err}, false
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return 0, response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500, fmt.Errorf("status %d", response.StatusCode)
+		retry := response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500
+		return udpSample{err: fmt.Errorf("status %d", response.StatusCode)}, retry
 	}
+	targetURL = response.Request.URL.String()
 	var first time.Time
 	var got int64
-	for got < udpCheckBytes {
-		n, readErr := response.Body.Read(buf)
+	body := io.LimitReader(response.Body, udpCheckBytes)
+	for {
+		n, readErr := body.Read(buf)
 		if n > 0 {
 			if first.IsZero() {
 				first = time.Now()
@@ -458,19 +475,27 @@ func goodputFromURL(ctx context.Context, client *http.Client, targetURL string, 
 				got += int64(n)
 			}
 		}
-		if readErr != nil {
-			if readErr == io.EOF || errors.Is(readErr, context.DeadlineExceeded) || ctx.Err() != nil {
-				break
-			}
-			return 0, false, readErr
+		if readErr == nil {
+			continue
 		}
+		if errors.Is(readErr, context.Canceled) || errors.Is(readErr, io.ErrUnexpectedEOF) {
+			return udpSample{err: readErr}, false
+		}
+		if readErr != io.EOF && !errors.Is(readErr, context.DeadlineExceeded) {
+			return udpSample{target: targetURL, err: readErr}, false
+		}
+		if got < udpCheckMinBytes {
+			if readErr == io.EOF {
+				return udpSample{err: errors.New("short speed test response")}, false
+			}
+			return udpSample{target: targetURL, err: readErr}, false
+		}
+		elapsed := time.Since(first).Seconds()
+		if elapsed <= 0 {
+			return udpSample{err: errors.New("speed test interval too short")}, false
+		}
+		return udpSample{target: targetURL, rate: float64(got) / elapsed}, false
 	}
-	elapsed := time.Since(first).Seconds()
-	if first.IsZero() || got < udpCheckMinBytes || elapsed <= 0 {
-		// Too little to measure in the time given: as good as nothing.
-		return 0, false, nil
-	}
-	return float64(got) / elapsed, false, nil
 }
 
 func lineIn(group watchedGroup, name string) constant.Proxy {
@@ -506,11 +531,11 @@ func runUDPCheck(c *udpCheck) {
 			return
 		}
 		ctx := context.Background()
-		udp, udpErr := goodput(ctx, udpLine)
-		tcp, tcpErr := goodput(ctx, tcpLine)
-		verdict := udpJudge(udp, udpErr == nil, tcp, tcpErr == nil)
+		udp := goodput(ctx, udpLine)
+		tcp := goodput(ctx, tcpLine)
+		verdict := compareGoodput(udp, tcp)
 		log.Infoln("[vps2vpn] %s: %s %.1f Mbit/s (%v), %s %.1f Mbit/s (%v)", cand.group,
-			cand.udpLine, udp*8/1e6, udpErr, cand.tcpLine, tcp*8/1e6, tcpErr)
+			cand.udpLine, udp.rate*8/1e6, udp.err, cand.tcpLine, tcp.rate*8/1e6, tcp.err)
 		if conns, held := c.apply(cand, group, verdict); held {
 			closed := closeOnMovedLines(conns, []lineMove{{group: cand.group, from: cand.udpLine, to: cand.tcpLine}})
 			log.Infoln("[vps2vpn] %s: UDP looks throttled, holding %s (closed %d connections on %s)",
