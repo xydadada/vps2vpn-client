@@ -41,10 +41,11 @@ const _groups = [
 List<ServiceTarget> get _all => [for (final (_, ts) in _groups) ...ts];
 
 String statusText(BuildContext context, ProbeEntry<ServiceCheck> entry) {
+  if (entry.isLoading) return tr(context, '检测中…', 'Checking…');
   final s = entry.value?.status;
   if (s == null) {
-    return entry.isLoading
-        ? tr(context, '检测中…', 'Checking…')
+    return entry.phase == ProbePhase.failed
+        ? tr(context, '检测失败', 'Check failed')
         : tr(context, '未检测', 'Not checked');
   }
   return switch (s) {
@@ -79,7 +80,6 @@ class VpsCheckPage extends ConsumerStatefulWidget {
 class _VpsCheckPageState extends ConsumerState<VpsCheckPage> {
   late final ServiceStatus _services;
   late final OutboundIpProbe _ip;
-  bool _showIp = false;
 
   @override
   void initState() {
@@ -101,6 +101,12 @@ class _VpsCheckPageState extends ConsumerState<VpsCheckPage> {
   }
 
   void _recheck() {
+    if (ref.read(isStartProvider)) {
+      vpsRetryFailedQuality(
+        ref,
+        ref.read(outboundIpProbeProvider).valueOf(routedOutbound)?.ip,
+      );
+    }
     _ip.refresh([routedOutbound]);
     _services.refresh(_all);
     ref.invalidate(vpsMemberProvider);
@@ -114,21 +120,25 @@ class _VpsCheckPageState extends ConsumerState<VpsCheckPage> {
     final ipEntry = ref.watch(
       outboundIpProbeProvider.select((s) => s.entryOf(routedOutbound)),
     );
-    final info = ipEntry.value;
+    final info = ipEntry.phase == ProbePhase.fresh ? ipEntry.value : null;
     final services = ref.watch(serviceStatusProvider);
-    final working = _all
+    final results = _all.map(services.entryOf);
+    final working = results
         .where(
-          (t) =>
-              services.entryOf(t).value?.status == ServiceProbeStatus.available,
+          (entry) =>
+              entry.phase == ProbePhase.fresh &&
+              entry.value?.status == ServiceProbeStatus.available,
         )
         .length;
-    final checking = _all.any((t) => services.entryOf(t).isLoading);
+    final checking = results.any(
+      (entry) => entry.isLoading || entry.phase == ProbePhase.empty,
+    );
 
     return VpsPage(
       title: tr(context, '检测', 'Check'),
       subtitle: tr(context, '出口信息与服务可达性', 'Exit and service reachability'),
       action: VpsButton(
-        label: tr(context, '重新检测', 'Check again'),
+        label: tr(context, '重新检测', 'Recheck'),
         icon: VpsIcon.refresh,
         onTap: _recheck,
       ),
@@ -157,10 +167,10 @@ class _VpsCheckPageState extends ConsumerState<VpsCheckPage> {
               ),
             ),
           ),
-        if (isStart) ...[VpsExitReport(exit: info), const SizedBox(height: 12)],
         LayoutBuilder(
           builder: (context, c) {
-            final wide = c.maxWidth >= 640;
+            final wide =
+                c.maxWidth >= MediaQuery.textScalerOf(context).scale(480);
             final exit = VpsCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -175,57 +185,31 @@ class _VpsCheckPageState extends ConsumerState<VpsCheckPage> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  AnimatedSwitcher(
-                    duration: vpsTime(context, VpsMotion.medium),
-                    child: info == null && ipEntry.isLoading
-                        ? const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 3),
-                            child: VpsSkeleton(width: 120, height: 26),
-                          )
-                        : Text(
-                            info == null
-                                ? '—'
-                                : countryName(context, info.countryCode),
-                            key: ValueKey(info?.countryCode),
-                            style: vpsText(
-                              p,
-                              size: 26,
-                              weight: FontWeight.w600,
-                              spacing: -0.5,
-                            ),
-                          ),
-                  ),
-                  const SizedBox(height: 10),
-                  if (info != null)
-                    VpsPressable(
-                      onTap: () => setState(() => _showIp = !_showIp),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            _showIp ? info.ip : _mask(info.ip),
-                            style: vpsText(
-                              p,
-                              size: 14,
-                              weight: FontWeight.w600,
-                              color: p.soft,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            _showIp
-                                ? tr(context, '隐藏', 'Hide')
-                                : tr(context, '显示', 'Show'),
-                            style: vpsText(
-                              p,
-                              size: 13,
-                              weight: FontWeight.w600,
-                              color: p.accent,
-                            ),
-                          ),
-                        ],
+                  if (info == null)
+                    Text(
+                      ipEntry.phase == ProbePhase.failed
+                          ? tr(context, '未能确认', 'Could not confirm')
+                          : tr(context, '检测中…', 'Checking…'),
+                      style: vpsText(p, size: 16, color: p.soft),
+                    )
+                  else ...[
+                    Text(
+                      info.countryCode.isEmpty
+                          ? tr(context, '地区未知', 'Unknown region')
+                          : countryName(context, info.countryCode),
+                      style: vpsText(
+                        p,
+                        size: 24,
+                        weight: FontWeight.w600,
+                        spacing: -0.5,
                       ),
                     ),
+                    const SizedBox(height: 6),
+                    _ExitAddress(
+                      key: ValueKey((isStart, info.ip, ipEntry.stamp)),
+                      ip: info.ip,
+                    ),
+                  ],
                 ],
               ),
             );
@@ -309,6 +293,14 @@ class _VpsCheckPageState extends ConsumerState<VpsCheckPage> {
             );
           },
         ),
+        if (isStart) ...[
+          const SizedBox(height: 18),
+          VpsSectionTitle(tr(context, '出口检查', 'Exit checks')),
+          VpsExitReport(
+            exit: info,
+            pending: ipEntry.isLoading || ipEntry.phase == ProbePhase.empty,
+          ),
+        ],
         for (final (name, targets) in _groups) ...[
           const SizedBox(height: 22),
           VpsSectionTitle(
@@ -342,6 +334,46 @@ class _VpsCheckPageState extends ConsumerState<VpsCheckPage> {
   }
 }
 
+class _ExitAddress extends StatefulWidget {
+  const _ExitAddress({super.key, required this.ip});
+  final String ip;
+
+  @override
+  State<_ExitAddress> createState() => _ExitAddressState();
+}
+
+class _ExitAddressState extends State<_ExitAddress> {
+  bool _visible = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = VpsPalette.of(context);
+    return VpsPressable(
+      onTap: () => setState(() => _visible = !_visible),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 10,
+        runSpacing: 4,
+        children: [
+          Text(
+            _visible ? widget.ip : _mask(widget.ip),
+            style: vpsText(p, size: 14, color: p.soft),
+          ),
+          Text(
+            _visible ? tr(context, '隐藏', 'Hide') : tr(context, '显示', 'Show'),
+            style: vpsText(
+              p,
+              size: 13,
+              weight: FontWeight.w600,
+              color: p.accent,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 String _mask(String ip) {
   if (ip.contains(':')) {
     final parts = ip.split(':');
@@ -361,9 +393,10 @@ class _ServiceLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
-    final check = entry.value;
+    final check = entry.isLoading ? null : entry.value;
     final color = switch (check?.status) {
-      null => p.muted,
+      null => entry.phase == ProbePhase.failed ? p.warn : p.muted,
+      ServiceProbeStatus.failed || ServiceProbeStatus.timeout => p.warn,
       ServiceProbeStatus.available => p.good,
       ServiceProbeStatus.restricted ||
       ServiceProbeStatus.originalsOnly ||
@@ -390,28 +423,39 @@ class _ServiceLine extends StatelessWidget {
           ),
           const SizedBox(width: 14),
           Expanded(
-            child: Text(
-              target.label,
-              style: vpsText(p, size: 14, weight: FontWeight.w500),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 4,
+              children: [
+                Text(
+                  target.label,
+                  style: vpsText(p, size: 14, weight: FontWeight.w500),
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 2,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (region != null && region.isNotEmpty)
+                      Text(
+                        region.toUpperCase(),
+                        style: vpsText(p, size: 12.5, color: p.soft),
+                      ),
+                    Text(
+                      statusText(context, entry),
+                      style: vpsText(
+                        p,
+                        size: 13,
+                        weight: FontWeight.w500,
+                        color: color,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
-          ),
-          if (region != null && region.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(right: 10),
-              child: Text(
-                region.toUpperCase(),
-                style: vpsText(p, size: 12.5, color: p.soft),
-              ),
-            ),
-          AnimatedSwitcher(
-            duration: vpsTime(context, VpsMotion.medium),
-            child: entry.value == null && entry.isLoading
-                ? const VpsSkeleton(width: 64, height: 26)
-                : VpsChip(
-                    key: ValueKey(entry.value?.status),
-                    label: statusText(context, entry),
-                    color: color,
-                  ),
           ),
         ],
       ),

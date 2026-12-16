@@ -75,17 +75,22 @@ List<VpsFinding> vpsClaudeFindings(
   required int port,
 }) {
   final rows = <VpsFinding>[];
-  final status = claude.value?.status;
+  final status = claude.isLoading ? null : claude.value?.status;
+  final unknown =
+      status == null ||
+      status == ServiceProbeStatus.timeout ||
+      status == ServiceProbeStatus.failed;
   rows.add(
     VpsFinding(
       tr(context, 'Claude 能否打开', 'Can Claude open?'),
       statusText(context, claude),
-      switch (status) {
-        null => VpsFindingLevel.none,
-        ServiceProbeStatus.available => VpsFindingLevel.good,
-        _ => VpsFindingLevel.bad,
-      },
-      problem: status == null || status == ServiceProbeStatus.available
+      unknown
+          ? VpsFindingLevel.none
+          : status == ServiceProbeStatus.available
+          ? VpsFindingLevel.good
+          : VpsFindingLevel.bad,
+      incomplete: unknown,
+      problem: unknown || status == ServiceProbeStatus.available
           ? null
           : tr(context, 'Claude 打不开', 'Claude does not open'),
     ),
@@ -136,6 +141,7 @@ List<VpsFinding> vpsClaudeFindings(
             : missing
             ? VpsFindingLevel.warn
             : VpsFindingLevel.good,
+        incomplete: missing,
         problem: split
             ? tr(
                 context,
@@ -243,6 +249,14 @@ class _VpsClaudePageState extends ConsumerState<VpsClaudePage> {
   }
 
   void _recheck() {
+    final general = ref.read(outboundIpProbeProvider).valueOf(routedOutbound);
+    final traces = ref.read(vpsClaudeTraceProvider);
+    if (!traces.isLoading) {
+      vpsRetryFailedQuality(
+        ref,
+        vpsClaudeExit(general, traces.asData?.value)?.ip,
+      );
+    }
     _ip.refresh([routedOutbound]);
     _services.refresh([ServiceTarget.claude]);
     ref.invalidate(vpsExitFactsProvider);
@@ -254,6 +268,14 @@ class _VpsClaudePageState extends ConsumerState<VpsClaudePage> {
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
     final isStart = ref.watch(isStartProvider);
+    final narrow =
+        MediaQuery.sizeOf(context).width <
+        MediaQuery.textScalerOf(context).scale(460);
+    final recheck = VpsButton(
+      label: tr(context, '重新检测', 'Check again'),
+      icon: VpsIcon.refresh,
+      onTap: isStart ? _recheck : null,
+    );
     return VpsPage(
       title: tr(context, 'Claude 环境检查', 'Claude environment'),
       subtitle: tr(
@@ -261,12 +283,12 @@ class _VpsClaudePageState extends ConsumerState<VpsClaudePage> {
         '只检查环境是否一致；Anthropic 未公开其判断规则',
         'Checks only that things agree; Anthropic does not publish its rules',
       ),
-      action: VpsButton(
-        label: tr(context, '重新检测', 'Check again'),
-        icon: VpsIcon.refresh,
-        onTap: isStart ? _recheck : null,
-      ),
+      action: narrow ? null : recheck,
       children: [
+        if (narrow && isStart) ...[
+          Align(alignment: Alignment.centerLeft, child: recheck),
+          const SizedBox(height: 12),
+        ],
         if (!isStart)
           VpsCard(
             onTap: () => vpsTab.value = vpsTabHome,
@@ -282,17 +304,22 @@ class _VpsClaudePageState extends ConsumerState<VpsClaudePage> {
   }
 
   Widget _report(BuildContext context) {
-    final general = ref
-        .watch(outboundIpProbeProvider.select((s) => s.entryOf(routedOutbound)))
-        .value;
+    final entry = ref.watch(
+      outboundIpProbeProvider.select((s) => s.entryOf(routedOutbound)),
+    );
+    final general = entry.phase == ProbePhase.fresh ? entry.value : null;
     final claude = ref.watch(
       serviceStatusProvider.select((s) => s.entryOf(ServiceTarget.claude)),
     );
     final traces = ref.watch(vpsClaudeTraceProvider);
     final facts = ref.watch(vpsExitFactsProvider);
-    final exit = vpsClaudeExit(general, traces.value);
+    final terminal = ref.watch(vpsTerminalProxyEvidenceProvider);
+    final answers = traces.isLoading
+        ? null
+        : traces.asData?.value ?? const <String, IpInfo?>{};
+    final exit = vpsClaudeExit(general, answers);
     final ip = exit?.ip;
-    final quality = ip == null ? null : ref.watch(ipQualityProvider(ip)).value;
+    final quality = ip == null ? null : ref.watch(ipQualityProvider(ip));
     final port = ref.watch(patchClashConfigProvider.select((s) => s.mixedPort));
     final rows = [
       ...vpsClaudeFindings(
@@ -300,24 +327,31 @@ class _VpsClaudePageState extends ConsumerState<VpsClaudePage> {
         claude: claude,
         exit: exit,
         general: general,
-        traces: traces.value,
-        terminalProxy: ref.watch(vpsTerminalProxyEvidenceProvider),
+        traces: answers,
+        terminalProxy: terminal,
         port: port,
       ),
       ...vpsExitFindings(
         context,
         exit: exit,
-        quality: quality,
-        facts: facts.value ?? (facts.isLoading ? null : const VpsExitFacts()),
+        quality: quality?.asData?.value,
+        qualityFailed: quality?.hasError ?? false,
+        facts: facts.isLoading
+            ? null
+            : facts.asData?.value ?? const VpsExitFacts(),
         offset: DateTime.now().timeZoneOffset,
         localeName: Platform.localeName,
       ),
     ];
     final settled =
-        exit != null &&
+        !entry.isLoading &&
+        entry.phase != ProbePhase.empty &&
         !traces.isLoading &&
         !facts.isLoading &&
-        claude.value != null;
+        !terminal.isLoading &&
+        quality?.isLoading != true &&
+        !claude.isLoading &&
+        claude.phase != ProbePhase.empty;
     return VpsFindingCard(
       rows: rows,
       settled: settled,
