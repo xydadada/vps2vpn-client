@@ -4,9 +4,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:drift/native.dart';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/interface.dart';
+import 'package:fl_clash/database/database.dart' as db;
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
@@ -396,6 +398,130 @@ void main() {
     final saved = container.read(profilesProvider).getProfile(old.id)!;
     expect(saved.url, 'https://sub.example.com/new');
     expect(await (await saved.file).readAsString(), 'proxies: [new]');
+  });
+
+  group('profile file commit', () {
+    late Profile original;
+    late Profiles owner;
+    late ProfilesAction actions;
+    late Completer<String> validating;
+    late Completer<String?> release;
+
+    setUp(() {
+      final clashAdapter = request.clashDio.httpClientAdapter;
+      final directAdapter = request.directDio.httpClientAdapter;
+      addTearDown(() {
+        request.clashDio.httpClientAdapter = clashAdapter;
+        request.directDio.httpClientAdapter = directAdapter;
+      });
+      final adapter = _UrlAdapter((_) async => 'proxies: [stale]');
+      request
+        ..attach(container.read)
+        ..clashDio.httpClientAdapter = adapter
+        ..directDio.httpClientAdapter = adapter;
+      original = Profile.normal(
+        label: 'Sub',
+        url: 'https://sub.example.invalid/old',
+      );
+      owner = container.read(profilesProvider.notifier)..put(original);
+      actions = container.read(profilesActionProvider.notifier);
+      validating = Completer();
+      release = Completer();
+      when(() => core.validateConfig(any())).thenAnswer((call) {
+        validating.complete(call.positionalArguments.single as String);
+        return release.future;
+      });
+    });
+
+    test('an older refresh cannot replace the new source file', () async {
+      final file = await original.file;
+      final refresh = actions.updateProfileApplied(original);
+      final tmp = await validating.future;
+      final moved = original.copyWith(url: 'https://sub.example.invalid/new');
+      owner.put(moved);
+      await file.writeAsString('proxies: [current]');
+      release.complete(null);
+      expect(await refresh, isFalse);
+      expect(container.read(profilesProvider).single, moved);
+      expect(await file.readAsString(), 'proxies: [current]');
+      expect(await File(tmp).exists(), isFalse);
+    });
+
+    test('switching from A to B and back invalidates the old file', () async {
+      final database = db.Database(NativeDatabase.memory());
+      db.database = database;
+      addTearDown(database.close);
+      await database.profiles.put(original.toCompanion());
+      final real = ProviderContainer(
+        overrides: [
+          coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+        ],
+      );
+      addTearDown(real.dispose);
+      real.listen(profilesProvider, (_, _) {});
+      await pumpEventQueue();
+      request.attach(real.read);
+      final current = real.read(profilesProvider.notifier);
+      final file = await original.file;
+      await file.writeAsString('proxies: [current]');
+      final refresh = real
+          .read(profilesActionProvider.notifier)
+          .updateProfileApplied(original);
+      await validating.future;
+      current.put(original.copyWith(url: 'https://sub.example.invalid/new'));
+      current.put(original);
+      release.complete(null);
+      expect(await refresh, isFalse);
+      expect(await file.readAsString(), 'proxies: [current]');
+      await pumpEventQueue();
+    });
+
+    test('first download does not recreate a deleted profile file', () async {
+      final download = actions.downloadMissingProfile(original);
+      final tmp = await validating.future;
+      await owner.del(original.id);
+      release.complete(null);
+      expect(await download, isNull);
+      expect(await original.waitsForFirstDownload, isTrue);
+      expect(await File(tmp).exists(), isFalse);
+    });
+
+    test('a source-only refresh reports a conflict without writing', () async {
+      final file = await original.file;
+      await file.writeAsString('proxies: [current]');
+      final refresh = actions.refreshProfileSource(original);
+      await validating.future;
+      owner.put(original.copyWith(url: 'https://sub.example.invalid/new'));
+      release.complete(null);
+      await expectLater(refresh, throwsStateError);
+      expect(await file.readAsString(), 'proxies: [current]');
+    });
+
+    test(
+      'a failed replacement cannot overwrite a newer saved source',
+      () async {
+        final file = await original.file;
+        await file.writeAsString('proxies: [current]');
+        final edit = actions.changeProfileSource(
+          original.copyWith(url: 'https://sub.example.invalid/candidate'),
+        );
+        await validating.future;
+        owner.put(original.copyWith(url: 'https://sub.example.invalid/new'));
+        release.complete(null);
+        expect(await edit, isFalse);
+        expect(await file.readAsString(), 'proxies: [current]');
+      },
+    );
+
+    test('metadata edits do not prevent a valid refresh', () async {
+      final refresh = actions.updateProfileApplied(original);
+      await validating.future;
+      owner.put(original.copyWith(label: 'Renamed'));
+      release.complete(null);
+      expect(await refresh, isTrue);
+      expect(container.read(profilesProvider).single.label, 'Renamed');
+      expect(await (await original.file).readAsString(), 'proxies: [stale]');
+    });
   });
 
   group('autoUpdateProfiles', () {
