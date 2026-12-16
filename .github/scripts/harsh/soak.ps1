@@ -63,19 +63,24 @@ try {
   Check $tun 'tun: the adapter is up'
   $nic = Get-LanAdapter
   $lanDns = @((Get-DnsClientServerAddress -InterfaceIndex $nic.ifIndex -AddressFamily IPv4).ServerAddresses)
-  "network DNS servers: $($lanDns -join ', ')"
-  & pktmon filter remove | Out-Null
-  foreach ($ip in $lanDns) { & pktmon filter add "dns-$ip" -i $ip -p 53 | Out-Null }
-  & pktmon start --capture --comp nics --file-name (Join-Path $Out 'dns.etl') | Out-Null
+  if (-not $lanDns.Count) { throw 'No IPv4 DNS servers for the network adapter' }
+  $etl = Join-Path $Out 'dns.etl'
+  $pcap = Join-Path $Out 'dns.pcapng'
+  Invoke-PacketMonitor @('filter', 'remove')
+  foreach ($ip in $lanDns) { Invoke-PacketMonitor @('filter', 'add', "dns-$ip", '-i', $ip, '-p', '53') }
+  Invoke-PacketMonitor @('start', '--capture', '--comp', 'nics', '--file-name', $etl)
   $names = 1..20 | ForEach-Object { "ci-leak-$(Get-Random)-$_.example.com" }
   foreach ($n in $names) { Resolve-DnsName $n -DnsOnly -QuickTimeout -ErrorAction SilentlyContinue | Out-Null }
-  foreach ($n in 'www.gstatic.com', 'www.microsoft.com') { $a = Resolve-DnsName $n -Type A -DnsOnly -ErrorAction SilentlyContinue | Where-Object Type -eq 'A' | Select-Object -First 1; "tun: $n resolves to $($a.IPAddress)" }
-  & pktmon stop | Out-Null
-  & pktmon format (Join-Path $Out 'dns.etl') -o (Join-Path $Out 'dns.txt') | Out-Null
-  $pattern = ($lanDns | ForEach-Object { [regex]::Escape($_) }) -join '|'
-  $leaks = @(if ($pattern) { Select-String (Join-Path $Out 'dns.txt') -Pattern $pattern -ErrorAction SilentlyContinue })
-  Check ($leaks.Count -le 2) "tun: lookups did not go to the network's own DNS server ($($leaks.Count) packets for 20 names)"
-  & pktmon filter remove | Out-Null
+  $answers = @(foreach ($n in 'www.gstatic.com', 'www.microsoft.com') {
+    Resolve-DnsName $n -Type A -DnsOnly -ErrorAction SilentlyContinue | Where-Object Type -eq 'A' | Select-Object -First 1
+  })
+  Invoke-PacketMonitor @('stop')
+  Invoke-PacketMonitor @('etl2pcap', $etl, '-o', $pcap)
+  $capture = [IO.File]::OpenRead($pcap)
+  try { $packets = Get-DnsPacketCount $capture } finally { $capture.Dispose() }
+  Check ($answers.Count -gt 0) 'tun: at least one control lookup returned an address'
+  Check ($packets -eq 0) "tun: no matching network DNS traffic ($packets packets for 20 names)"
+  Invoke-PacketMonitor @('filter', 'remove')
 
   $v6 = @(Get-NetRoute -AddressFamily IPv6 -DestinationPrefix '::/0' -ErrorAction SilentlyContinue | ForEach-Object { "$($_.InterfaceAlias) metric $($_.RouteMetric)" })
   Note "tun: IPv6 default routes: $(if ($v6) { $v6 -join '; ' } else { 'none' })"
