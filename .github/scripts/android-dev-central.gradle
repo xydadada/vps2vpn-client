@@ -1,0 +1,24 @@
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+def redirectCentral = { repositories ->
+    repositories.withType(MavenArtifactRepository).configureEach { repo ->
+        if (repo.url.host == 'repo.maven.apache.org') {
+            repo.setUrl(mirror)
+        }
+    }
+}
+
+beforeSettings { settings ->
+    def plugins = settings.pluginManagement.repositories
+    redirectCentral(plugins)
+    redirectCentral(settings.dependencyResolutionManagement.repositories)
+    // Flutter's included build defaults to the plugin portal, which redirects Kotlin dependencies to Central.
+    if (settings.settingsDir.canonicalFile == new File(System.getenv('FLUTTER_ROOT'), 'packages/flutter_tools/gradle').canonicalFile) {
+        plugins.maven { url = mirror }
+        plugins.gradlePluginPortal()
+    }
+}
+
+beforeProject { project ->
+    redirectCentral(project.buildscript.repositories)
+    redirectCentral(project.repositories)
+}
