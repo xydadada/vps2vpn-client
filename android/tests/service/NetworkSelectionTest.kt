@@ -63,6 +63,51 @@ class NetworkSelectionTest {
         assertEquals(unchanged, links.select(3))
     }
 
+    @Test
+    fun `staged address replacement resets once after the last original source leaves`() {
+        join("wifi", wifi, wifiDns)
+        links.properties("wifi", addresses("192.0.2.90"))
+        assertEquals(NetworkChange(wifiDns, reset = false), links.select(0))
+        links.properties("wifi", addresses("192.0.2.90", "192.0.2.91"))
+        assertEquals(unchanged, links.select(1))
+        links.properties("wifi", addresses("192.0.2.91", "192.0.2.90"))
+        assertEquals(unchanged, links.select(2))
+        links.properties("wifi", addresses("192.0.2.91"))
+        assertEquals(NetworkChange(null, reset = true), links.select(3))
+        assertEquals(unchanged, links.select(4))
+        links.properties("wifi", addresses("192.0.2.91", "192.0.2.92"))
+        assertEquals(unchanged, links.select(5))
+        links.properties("wifi", addresses("192.0.2.91"))
+        assertEquals(unchanged, links.select(6))
+    }
+
+    @Test
+    fun `overlapping IPv6 prefixes keep the original prefix through privacy rotation`() {
+        join("wifi", wifi, wifiDns)
+        links.properties("wifi", addresses("2001:db8:1::1"))
+        assertEquals(NetworkChange(wifiDns, reset = false), links.select(0))
+        links.properties("wifi", addresses("2001:db8:1::2", "2001:db8:2::1"))
+        assertEquals(unchanged, links.select(1))
+        links.properties("wifi", addresses("2001:db8:1::3", "2001:db8:2::2"))
+        assertEquals(unchanged, links.select(2))
+        links.properties("wifi", addresses("2001:db8:2::3"))
+        assertEquals(NetworkChange(null, reset = true), links.select(3))
+        assertEquals(unchanged, links.select(4))
+    }
+
+    @Test
+    fun `a surviving family protects connections while the other family is replaced`() {
+        join("wifi", wifi, wifiDns)
+        links.properties("wifi", addresses("192.0.2.90", "2001:db8:1::1"))
+        assertEquals(NetworkChange(wifiDns, reset = false), links.select(0))
+        links.properties("wifi", addresses("192.0.2.90", "192.0.2.91", "2001:db8:1::1"))
+        assertEquals(unchanged, links.select(1))
+        links.properties("wifi", addresses("192.0.2.91", "2001:db8:1::1"))
+        assertEquals(unchanged, links.select(2))
+        links.properties("wifi", addresses("192.0.2.91"))
+        assertEquals(unchanged, links.select(3))
+    }
+
     private fun startMobile() {
         join("cell", mobile, mobileDns)
         assertEquals(NetworkChange(mobileDns, reset = false), links.select(0))
