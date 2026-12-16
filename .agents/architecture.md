@@ -380,8 +380,8 @@ travels only in `error`, never as a message in `result`, and a list validation a
 the entries it refuses. `CoreHandlerInterface` returns the decoded result or throws: a `CoreMethodException` for what
 the Core reports, for a Core out of reach (`core_unavailable`, `transport_*`, `no_response`) or for a query that
 answered nothing (`empty_result`), and a `TimeoutException` for no answer in time; `isUnansweredCoreError` tells a Core
-that never answered from one that refused. `config.setup` on a profile the Core cannot load applies the default config
-and answers `config_rejected`, which `SetupAction` reports as that profile's error.
+that never answered from one that refused. `config.setup` on an invalid profile keeps the current config, using the
+default only on first startup. It answers `config_rejected`, which `SetupAction` reports as that profile's error.
 
 A response over 1 MiB goes to a file under `<home>/responses/`, and the envelope carries only its `file`
 (`core/spill.go`). Sent inline, Android copies it into the Java heap three times (the gomobile `byte[]`, the codec and a
@@ -397,7 +397,10 @@ receive.
 
 A profile file's proxies, groups and rules never cross the bridge. `profile.base` returns the config without
 `proxies`, `proxy-groups`, `sub-rules` and `rules`, with their counts, the profile's MATCH rules and a sha256 digest.
-`SetupAction.getProfile` patches it as before and sends the result as `SetupParams.base.overlay`. `core/profile_base.go`
+`SetupAction.getProfile` sends its patch as `SetupParams.base.overlay` and the original file digest as
+`SetupParams.base.digest`. Both the outbound-name cache and the Core check the digest before mixing reads.
+An atomic refresh between reads returns `profile_changed` and leaves the running config alone. Setup and preview
+each retry once from a fresh base. Older hosts without a digest keep their previous behavior. `core/profile_base.go`
 puts the profile's bulk sections into the overlay, appends the profile's rules after the overlay's, writes `config.yaml`
 for the Android service and the controller's reload, and parses it. `config.yaml` is encoded a slice at a time, because on a
 profile of 100k proxies and 2M rules one `Encode` call doubles the peak heap. The preview reads the YAML `profile.build`

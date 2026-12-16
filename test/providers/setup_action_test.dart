@@ -1513,6 +1513,9 @@ void main() {
           ],
         );
         addTearDown(scoped.dispose);
+        // The app watches the selection. Keep this auto-dispose override
+        // alive across the second apply's asynchronous profile build too.
+        scoped.listen(currentProfileIdProvider, (_, _) {});
         scoped
             .read(patchClashConfigProvider.notifier)
             .update((s) => s.copyWith.tun(enable: true));
@@ -1989,11 +1992,115 @@ void main() {
       expect(shownGroups(), ['Proxy']);
     });
 
+    test('switching during profile compilation cancels the old push', () async {
+      final a = Profile.normal(label: 'A');
+      final b = Profile.normal(label: 'B');
+      final core = _MockCoreHandlerInterface();
+      final started = Completer<void>();
+      final read = Completer<ProfileBase>();
+      when(() => core.getProfileBase(any())).thenAnswer((_) {
+        started.complete();
+        return read.future;
+      });
+      final scoped = ProviderContainer(
+        overrides: [
+          profilesProvider.overrideWith(() => TestProfiles([a, b])),
+          currentProfileIdProvider.overrideWithBuild((_, _) => a.id),
+          profilesActionProvider.overrideWith(_PausedDownload.new),
+          setupStateProvider.overrideWith(
+            (_, id) => nullProfileSetupState.copyWith(profileId: id),
+          ),
+          coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+          setupActionProvider.overrideWith(SetupAction.new),
+        ],
+      );
+      addTearDown(scoped.dispose);
+      scoped.listen(currentProfileIdProvider, (_, _) {});
+      final action = scoped.read(setupActionProvider.notifier);
+      final applied = action.applyProfile(force: true);
+      await started.future;
+      scoped.read(currentProfileIdProvider.notifier).value = b.id;
+      read.complete(const ProfileBase(config: {}, digest: 'v1'));
+      expect(await applied, isFalse);
+      verifyNever(() => core.setupConfig(any()));
+    });
+
+    for (final scenario in ['once', 'repeatedly', 'after switching']) {
+      test(
+        'a profile replaced $scenario during apply rebuilds at most once',
+        () async {
+          final a = Profile.normal(label: 'A');
+          final b = Profile.normal(label: 'B');
+          final core = _MockCoreHandlerInterface();
+          var reads = 0;
+          final pushed = <String?>[];
+          var preloads = 0;
+          late final ProviderContainer scoped;
+          when(() => core.getProfileBase(any())).thenAnswer((_) async {
+            reads++;
+            return ProfileBase(
+              config: const {},
+              digest: 'v$reads',
+              proxies: reads,
+            );
+          });
+          when(() => core.setupConfig(any())).thenAnswer((call) async {
+            final params = call.positionalArguments.single as SetupParams;
+            pushed.add(params.base!.digest);
+            if (scenario == 'after switching') {
+              scoped.read(currentProfileIdProvider.notifier).value = b.id;
+            }
+            if (scenario != 'once' || pushed.length == 1) {
+              throw const CoreMethodException(
+                code: 'profile_changed',
+                message: 'profile changed while preparing configuration',
+              );
+            }
+          });
+          scoped = ProviderContainer(
+            overrides: [
+              profilesProvider.overrideWith(() => TestProfiles([a, b])),
+              currentProfileIdProvider.overrideWithBuild((_, _) => a.id),
+              profilesActionProvider.overrideWith(_PausedDownload.new),
+              setupStateProvider.overrideWith(
+                (_, id) => nullProfileSetupState.copyWith(profileId: id),
+              ),
+              coreHandlerProvider.overrideWithValue(
+                CoreController.scoped(core),
+              ),
+              setupActionProvider.overrideWith(SetupAction.new),
+            ],
+          );
+          addTearDown(scoped.dispose);
+          scoped.listen(currentProfileIdProvider, (_, _) {});
+          addTearDown(() => globalState.lastConfigCounts = null);
+          final action = scoped.read(setupActionProvider.notifier);
+          final applied = await action.applyProfile(
+            force: true,
+            preloadInvoke: scenario == 'repeatedly'
+                ? null
+                : () async {
+                    preloads++;
+                  },
+          );
+          expect(applied, scenario == 'once');
+          expect(pushed, scenario == 'after switching' ? ['v1'] : ['v1', 'v2']);
+          expect(preloads, scenario == 'repeatedly' ? 0 : 1);
+          expect(globalState.lastConfigCounts?.proxies, applied ? 2 : null);
+          if (applied) {
+            expect(await action.applyProfile(), isTrue);
+            expect(pushed.last, 'v3');
+          }
+        },
+      );
+    }
+
     test('custom exits of a merged profile read its outbounds once per '
         'profile file', () async {
       final profile = Profile.normal(label: 'p');
       final core = _MockCoreHandlerInterface();
       var digest = 'd1';
+      var namesDigest = 'd1';
       when(() => core.getProfileBase(any())).thenAnswer(
         (_) async => ProfileBase(
           config: const {},
@@ -2003,6 +2110,7 @@ void main() {
       );
       when(() => core.getProfileOutbounds(any())).thenAnswer(
         (_) async => {
+          'digest': namesDigest,
           'proxies': [
             {'name': 'HK', 'type': 'ss'},
           ],
@@ -2057,8 +2165,14 @@ void main() {
       verify(() => core.getProfileOutbounds(any())).called(1);
 
       digest = 'd2';
-      await setupAction.applyProfile(force: true);
+      namesDigest = 'd3';
+      expect(await setupAction.applyProfile(force: true), isFalse);
+      verify(() => core.getProfileOutbounds(any())).called(2);
+      expect(pushed, hasLength(2));
+      namesDigest = 'd2';
+      expect(await setupAction.applyProfile(force: true), isTrue);
       verify(() => core.getProfileOutbounds(any())).called(1);
+      expect(pushed.last.base!.digest, 'd2');
     });
 
     test('a profile file leaves its bulk sections in the Core and records '
@@ -2110,6 +2224,7 @@ void main() {
       expect(await setupAction.applyProfile(force: true), isTrue);
 
       final base = pushed.single.base!;
+      expect(base.digest, 'first');
       expect(base.path, await appPath.getProfilePath(profile.id.toString()));
       final overlay = loadYaml(base.overlay) as YamlMap;
       expect(overlay['rules'], ['DOMAIN,added.test,Proxy']);
@@ -2135,16 +2250,25 @@ void main() {
       expect(globalState.lastConfigCounts, (groups: 0, proxies: 0, rules: 0));
     });
 
-    test('the preview shows the config the Core merges', () async {
+    test('the preview rebuilds its overlay if the file changes', () async {
       final profile = Profile.normal(label: 'p');
       final core = _MockCoreHandlerInterface();
-      when(
-        () => core.getProfileBase(any()),
-      ).thenAnswer((_) async => const ProfileBase(config: {}, digest: 'd'));
+      var reads = 0;
+      when(() => core.getProfileBase(any())).thenAnswer(
+        (_) async => ProfileBase(config: const {}, digest: 'v${++reads}'),
+      );
       final built = File(
         join(await appPath.homeDirPath, coreSpillDirectoryName, 'p.yaml'),
       );
-      when(() => core.buildProfile(any())).thenAnswer((_) async {
+      final seen = <String?>[];
+      when(() => core.buildProfile(any())).thenAnswer((call) async {
+        seen.add((call.positionalArguments.single as SetupBase).digest);
+        if (seen.length == 1) {
+          throw const CoreMethodException(
+            code: 'profile_changed',
+            message: 'profile changed while preparing configuration',
+          );
+        }
         await built.create(recursive: true);
         await built.writeAsString('proxies: []\n');
         return built.path;
@@ -2167,6 +2291,7 @@ void main() {
           .getProfileWithId(profile.id);
 
       verifyNever(() => core.readConfig(any()));
+      expect(seen, ['v1', 'v2']);
       expect(yaml, 'proxies: []\n');
       expect(built.existsSync(), isFalse);
     });
