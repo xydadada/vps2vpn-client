@@ -12,6 +12,10 @@ on:
       api:
         description: 'Emulator API level'
         default: '34'
+      handover:
+        description: 'Run the on-device fixture, network handover and VPN revocation on disposable emulators'
+        type: boolean
+        default: false
       development_run:
         description: 'Optional android.yaml run ID. Replay its development APK instead of the release matrix.'
         default: ''
@@ -25,7 +29,7 @@ permissions:
 
 jobs:
   emulator:
-    if: inputs.development_run == ''
+    if: inputs.development_run == '' && !inputs.handover
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -96,12 +100,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [33, 34, 35]
-        graphics: [default, opengl]
+        include: ${{ fromJSON(inputs.handover && '[{"api":34,"graphics":"local","build":"12414864"},{"api":34,"graphics":"current"},{"api":33,"graphics":"local","build":"12414864"}]' || '[{"api":33,"graphics":"default"},{"api":33,"graphics":"opengl"},{"api":34,"graphics":"default"},{"api":34,"graphics":"opengl"},{"api":35,"graphics":"default"},{"api":35,"graphics":"opengl"}]') }}
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: .github/scripts
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            .github/android-probe
+            .github/testlab
       - name: Verify the source run and the exact development APK
         env:
           GH_TOKEN: ${{ github.token }}
@@ -116,6 +123,8 @@ jobs:
             .path == ".github/workflows/android.yaml" and .status == "completed"
           ' "$RUNNER_TEMP/run.json"
           jq -r .head_sha "$RUNNER_TEMP/run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name == "build" and .conclusion == "success") | .id' | grep -Eq '^[0-9]+$'
           gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n vps2vpn-android -D apk
           shopt -s nullglob
           files=(apk/*-android-universal-dev.apk)
@@ -127,6 +136,23 @@ jobs:
           "$tools/apksigner" verify check.apk
           "$tools/aapt" dump badging check.apk > "$RUNNER_TEMP/dev.txt"
           grep -F "package: name='com.vps2vpn.client.dev'" "$RUNNER_TEMP/dev.txt"
+      - uses: actions/setup-java@v6
+        if: inputs.handover
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        if: inputs.handover
+        with:
+          gradle-version: '9.8.0'
+      - name: Build the emulator driver and the independent VPN probe
+        if: inputs.handover
+        run: |
+          bash .github/android-probe/build.sh probe.apk
+          cd .github/testlab
+          javac -d "$RUNNER_TEMP/classes" driver/src/androidTest/java/com/vps2vpn/testlab/PreviewFixture.java tests/PreviewFixtureTest.java
+          java -cp "$RUNNER_TEMP/classes" com.vps2vpn.testlab.PreviewFixtureTest
+          gradle --no-daemon assembleDebug assembleDebugAndroidTest
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -135,11 +161,12 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
+          emulator-build: ${{ matrix.build || '' }}
           arch: x86_64
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -show-kernel ${{ matrix.graphics == 'opengl' && '-feature -Vulkan' || '' }}
-          script: timeout -k 15s 10m bash .github/scripts/android-e2e.sh check.apk out com.vps2vpn.client.dev
+          script: ${{ inputs.handover && 'timeout -k 15s 10m bash .github/scripts/android-handover.sh' || 'timeout -k 15s 10m bash .github/scripts/android-e2e.sh check.apk out com.vps2vpn.client.dev' }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
