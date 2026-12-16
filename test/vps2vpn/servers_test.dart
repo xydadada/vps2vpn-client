@@ -253,6 +253,107 @@ void main() {
     });
   }
 
+  testWidgets(
+    'batch samples only rebuild the page when recommendations change',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final held = _HeldProxies();
+      final container = await _pumpPage(
+        tester,
+        proxies: () => held,
+        settle: false,
+        groups: [
+          Group(
+            name: 'Batch results',
+            type: GroupType.Selector,
+            all: [
+              for (var i = 0; i < 300; i++)
+                Proxy(name: 'Server $i', type: 'Vless'),
+            ],
+          ),
+        ],
+      );
+      final url = container.read(realTestUrlProvider());
+      final delays = container.read(delayDataSourceProvider.notifier);
+      Future<void> publish(int index, int ms) async {
+        delays.setDelay(Delay(name: 'Server $index', url: url, value: ms));
+        await tester.pump();
+      }
+
+      await publish(0, 20);
+      expect(find.text('Fastest'), findsOneWidget);
+      var builds = 0;
+      debugOnRebuildDirtyWidget = (element, _) {
+        if (element.widget is VpsServersPage) builds++;
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = null);
+      await publish(299, 80);
+      await publish(1, 50);
+      expect(find.text('50 ms'), findsOneWidget);
+      expect(builds, 0);
+      expect(container.exists(delayProvider(proxyName: 'Server 299')), isFalse);
+      await publish(299, 10);
+      expect(find.text('Fastest'), findsNothing);
+      expect(find.text('Server 299'), findsNothing);
+      debugOnRebuildDirtyWidget = null;
+      held.runs.single.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Server 299'), findsOneWidget);
+      expect(find.text('Fastest'), findsOneWidget);
+      expect(find.text('10 ms'), findsOneWidget);
+    },
+  );
+
+  testWidgets('sorting follows the inner selection and its test URL', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const inner = 'https://inner.example.org/';
+    const outer = 'https://outer.example.org/';
+    const main = Group(
+      name: 'Nested sorting',
+      type: GroupType.Selector,
+      testUrl: outer,
+      all: [
+        Proxy(name: 'Single', type: 'Vless'),
+        Proxy(name: 'Region', type: 'Selector'),
+      ],
+    );
+    const region = Group(
+      name: 'Region',
+      type: GroupType.Selector,
+      testUrl: inner,
+      now: 'Leaf',
+      all: [
+        Proxy(name: 'Leaf', type: 'Vless'),
+        Proxy(name: 'Other', type: 'Vless'),
+      ],
+    );
+    final container = await _pumpPage(tester, groups: const [main]);
+    container.read(groupsProvider.notifier).value = const [main, region];
+    container.read(delayDataSourceProvider.notifier).setDelays(const [
+      Delay(name: 'Single', url: outer, value: 50),
+      Delay(name: 'Leaf', url: outer, value: 100),
+      Delay(name: 'Leaf', url: inner, value: 10),
+      Delay(name: 'Other', url: inner, value: 80),
+    ]);
+    await tester.pumpAndSettle();
+    double top(String name) => tester.getTopLeft(find.text(name)).dy;
+    expect(top('Region'), lessThan(top('Single')));
+    expect(find.text('10 ms'), findsOneWidget);
+    container.read(groupsProvider.notifier).value = [
+      main,
+      region.copyWith(now: 'Other'),
+    ];
+    await tester.pumpAndSettle();
+    expect(top('Region'), greaterThan(top('Single')));
+    expect(find.text('80 ms'), findsOneWidget);
+  });
+
   testWidgets('a new group starts before the previous test finishes', (
     tester,
   ) async {

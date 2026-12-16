@@ -2,9 +2,12 @@
 
 import 'dart:math';
 
+import 'package:fl_clash/common/compute.dart'
+    show computeRealSelectedProxyState;
 import 'package:fl_clash/common/context.dart';
 import 'package:fl_clash/common/dialog.dart' show dialogs;
 import 'package:fl_clash/common/service_probe.dart';
+import 'package:fl_clash/common/string.dart' show StringNullExt;
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/form/selection_sheet.dart';
 import 'package:fl_clash/models/models.dart';
@@ -16,7 +19,8 @@ import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/node_status.dart';
 import 'package:fl_clash/vps2vpn/profile_health.dart';
 import 'package:fl_clash/vps2vpn/shell.dart';
-import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show listEquals, mapEquals, visibleForTesting;
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -200,6 +204,46 @@ bool _isGroupType(String type) => const {
   return (servers: servers, folded: folded..remove(selected));
 }
 
+class _NodeDelays {
+  const _NodeDelays(this.values);
+  final Map<String, int?> values;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _NodeDelays && mapEquals(values, other.values);
+
+  @override
+  int get hashCode => Object.hashAllUnordered(
+    values.entries.map((e) => Object.hash(e.key, e.value)),
+  );
+}
+
+int? Function(String, DelayMap) _delayLookup(
+  Group group,
+  String url,
+  List<Group> groups,
+  Map<String, String> selected,
+) {
+  final targets = <String, (String, String)>{};
+  for (final proxy in group.all) {
+    if (groups.getGroup(proxy.name) == null) continue;
+    final state = computeRealSelectedProxyState(
+      proxy.name,
+      groups: groups,
+      selectedMap: selected,
+    );
+    targets[proxy.name] = (
+      state.testUrl.takeFirstValid([url]),
+      state.proxyName,
+    );
+  }
+  return (name, samples) {
+    final target = targets[name];
+    if (target == null) return samples[url]?[name];
+    return samples[target.$1]?[target.$2];
+  };
+}
+
 class _VpsServersPageState extends ConsumerState<VpsServersPage> {
   String? _groupName;
   _TestScope? _testScope;
@@ -364,12 +408,16 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
           proxy,
     ];
     final nodes = servers.isEmpty ? choices : servers;
-    final ok = nodes.where((proxy) {
-      final delay = ref.read(
-        delayProvider(proxyName: proxy.name, testUrl: group.testUrl),
-      );
-      return delay != null && delay > 0;
-    }).length;
+    final lookup = _delayLookup(
+      group,
+      ref.read(realTestUrlProvider(group.testUrl)),
+      ref.read(groupsProvider),
+      ref.read(selectedMapProvider),
+    );
+    final samples = ref.read(delayDataSourceProvider);
+    final ok = nodes
+        .where((proxy) => (lookup(proxy.name, samples) ?? 0) > 0)
+        .length;
     dialogs.showBanner(
       tr(
         context,
@@ -477,51 +525,57 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     final aiOk = _aiOkProfile == profileKey
         ? _aiOk.value
         : const <String, bool>{};
-    final delays = {
-      for (final proxy in group.all)
-        proxy.name: ref.watch(
-          delayProvider(proxyName: proxy.name, testUrl: group.testUrl),
-        ),
-    };
+    final lookup = _delayLookup(
+      group,
+      ref.watch(realTestUrlProvider(group.testUrl)),
+      ref.watch(groupsProvider),
+      ref.watch(selectedMapProvider),
+    );
     final status = ref.watch(vpsNodeStatusIndexProvider);
-    // Only a real node that is up can be recommended: not a group (its delay
-    // is some member's), not a server the panel says is in maintenance.
-    bool recommendable(Proxy proxy) =>
-        !_isPinned(proxy.name) &&
-        (!_isGroupType(proxy.type) || servers.contains(proxy.name)) &&
-        status[proxy.name]?.state != VpsNodeState.maintenance;
-    String? fastest;
-    var best = 1 << 30;
-    for (final proxy in shown) {
-      final d = delays[proxy.name];
-      if (!recommendable(proxy) || d == null || d <= 0) continue;
-      if (d < best) {
-        best = d;
-        fastest = proxy.name;
+    final eligible = [
+      for (final proxy in shown)
+        if (!_isPinned(proxy.name) &&
+            (!_isGroupType(proxy.type) || servers.contains(proxy.name)) &&
+            status[proxy.name]?.state != VpsNodeState.maintenance)
+          proxy.name,
+    ];
+    (String?, String?) recommendations(DelayMap samples) {
+      String? fastest, bestForAi;
+      var best = 1 << 30;
+      var bestAi = best;
+      for (final name in eligible) {
+        final d = lookup(name, samples);
+        if (d == null || d <= 0) continue;
+        if (d < best) {
+          best = d;
+          fastest = name;
+        }
+        if (d < bestAi && aiOk[name] == true) {
+          bestAi = d;
+          bestForAi = name;
+        }
       }
+      return (fastest, bestForAi);
     }
-    String? bestForAi;
-    var bestAi = 1 << 30;
-    for (final proxy in shown) {
-      final d = delays[proxy.name];
-      if (aiOk[proxy.name] != true ||
-          !recommendable(proxy) ||
-          d == null ||
-          d <= 0) {
-        continue;
-      }
-      if (d < bestAi) {
-        bestAi = d;
-        bestForAi = proxy.name;
-      }
-    }
+
+    final (fastest, bestForAi) = ref.watch(
+      delayDataSourceProvider.select(recommendations),
+    );
+    _NodeDelays snapshot(DelayMap samples) => _NodeDelays({
+      for (final proxy in group.all) proxy.name: lookup(proxy.name, samples),
+    });
+    // Cards update independently. When the order is held only a new
+    // recommendation needs to rebuild the page.
+    final delays = _testing
+        ? snapshot(ref.read(delayDataSourceProvider)).values
+        : ref.watch(delayDataSourceProvider.select(snapshot)).values;
     final proxies = [...shown];
     int standing(String name) => switch (status[name]?.state) {
       VpsNodeState.maintenance => 2,
       VpsNodeState.congested => 1,
       _ => 0,
     };
-    if (status.isNotEmpty) {
+    if (!byLatency && status.isNotEmpty) {
       final order = {for (final (i, x) in proxies.indexed) x.name: i};
       proxies.sort((a, b) {
         final c = standing(a.name).compareTo(standing(b.name));
