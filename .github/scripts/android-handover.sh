@@ -4,21 +4,17 @@ set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${ANDROID_SERIAL:-} == emulator-* ]]
 [[ $(timeout 10 adb shell getprop ro.kernel.qemu | tr -d '\r') == 1 ]]
 mkdir -p out
-case "$REPLAY_ABI" in
-  arm64-v8a|x86_64) ;;
-  *) exit 2 ;;
-esac
-timeout 10 adb shell getprop ro.product.cpu.abilist | tr -d '\r' | tr ',' '\n' | grep -Fx "$REPLAY_ABI"
-timeout -k 5 90 adb install -r -t --abi "$REPLAY_ABI" check.apk
-timeout 10 adb shell dumpsys package com.vps2vpn.client.dev | tr -d '\r' | grep -Ex " +primaryCpuAbi=$REPLAY_ABI"
-for apk in probe.apk driver-debug.apk driver-debug-androidTest.apk; do
+for apk in check.apk probe.apk driver-debug.apk driver-debug-androidTest.apk; do
   timeout -k 5 90 adb install -r -t "$apk"
 done
 (
   while sleep 3; do
     guest=$(timeout 4 adb shell echo ok 2>/dev/null | tr -dc a-z || true)
     host=$(pgrep -f 'qemu-system' | head -1 || true)
-    tun=$(timeout 3 adb shell ip -o link 2>/dev/null | grep -cE '^[0-9]+: tun[0-9]+[:@]' || true)
+    tun=unknown
+    if [[ $guest == ok ]]; then
+      tun=$(timeout 3 adb shell ip -o link 2>/dev/null | grep -cE '^[0-9]+: tun[0-9]+[:@]' || true)
+    fi
     echo "$(date +%T) guest=${guest:-silent} qemu=${host:-gone} tun=$tun"
   done
 ) > out/liveness.log &

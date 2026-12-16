@@ -173,6 +173,7 @@ public class ConnectTest {
         context.startActivity(launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
         for (int round = 1; round <= 3; round++) {
             check(previewControl("(connect|连接|tap to connect|点击连接|启动|start)", 30_000, true), "no connect button");
+            if (handover) step("round " + round + " connect tapped");
             if (resume) {
                 check(waitForPreviewVpn(), "the VPN did not come up through the permission dialogs");
             } else {

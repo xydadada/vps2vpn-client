@@ -139,12 +139,12 @@ jobs:
     needs: handover-driver
     if: ${{ !cancelled() && inputs.development_run != '' && (!inputs.handover || needs.handover-driver.result == 'success') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: ${{ matrix.graphics == 'software' && 35 || 25 }}
     strategy:
       fail-fast: false
       matrix: >-
         ${{ fromJSON(inputs.handover
-          && '{"include":[{"api":34,"graphics":"arm64","abi":"arm64-v8a"},{"api":35,"graphics":"arm64","abi":"arm64-v8a"},{"api":34,"graphics":"single","cores":1},{"api":35,"graphics":"opengl","cores":4}]}'
+          && '{"include":[{"api":34,"graphics":"aosp"},{"api":34,"graphics":"software"}]}'
           || '{"api":[33,34,35],"graphics":["default","opengl"]}') }}
     steps:
       - uses: actions/checkout@v7
@@ -188,13 +188,12 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
-        env:
-          REPLAY_ABI: ${{ matrix.abi || 'x86_64' }}
         with:
           api-level: ${{ matrix.api }}
-          cores: ${{ matrix.cores || 2 }}
           arch: x86_64
-          target: google_apis
+          target: ${{ inputs.handover && 'default' || 'google_apis' }}
+          disable-linux-hw-accel: ${{ matrix.graphics == 'software' && 'true' || 'auto' }}
+          emulator-boot-timeout: ${{ matrix.graphics == 'software' && 900 || 600 }}
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -show-kernel ${{ matrix.graphics == 'opengl' && '-feature -Vulkan' || '' }}
           script: ${{ inputs.handover && 'timeout -k 15s 10m bash .github/scripts/android-handover.sh' || 'timeout -k 15s 10m bash .github/scripts/android-e2e.sh check.apk out com.vps2vpn.client.dev' }}
