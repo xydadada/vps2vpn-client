@@ -20,7 +20,9 @@ Android lib mode:
   the main one, `ForceGC` (called from `onLowMemory`/`onTrimMemory`) collects on its own goroutine, and
   `NetworkObserver` refreshes DNS on its own looper. `NetworkSelection` keeps usable DNS while a new link is
   waiting for validation or portal sign-in. A suspended link yields to an active one. If it is the only link, a
-  temporary pause keeps its existing sockets. The Android bridge publishes a complete resolver list before a network
+  temporary pause keeps its existing sockets. On the same link, a staged change of source addresses within one
+  family resets connections once the original sources are gone. IPv6 privacy rotation on a /64 and overlapping
+  dual-stack links keep their connections. The Android bridge publishes a complete resolver list before a network
   reset can start fresh probes. Losing every link defers that reset until connectivity returns.
 - `lib/core/lib.dart` (`CoreLib`) implements the shared Core interface, gates method calls on its connection completer,
   initializes and synchronizes Android shared state, and closes the native service path exactly once.
