@@ -1,0 +1,146 @@
+package com.follow.clash.service
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class NetworkSelectionTest {
+    private val links = NetworkSelection<String>()
+    private val wifi = NetworkQuality(0, validated = true, captive = false, vpn = false)
+    private val mobile = wifi.copy(transportPriority = 4)
+    private val mobileDns = listOf("192.0.2.1:53")
+    private val wifiDns = listOf("192.0.2.2:53", "[2001:db8::2]:53")
+    private val unchanged = NetworkChange(null, reset = false)
+
+    private fun join(name: String, quality: NetworkQuality, dns: List<String>) {
+        links.available(name)
+        links.quality(name, quality)
+        links.dns(name, dns)
+    }
+
+    private fun startMobile() {
+        join("cell", mobile, mobileDns)
+        assertEquals(NetworkChange(mobileDns, reset = false), links.select(0))
+    }
+
+    @Test
+    fun `wifi waits for DNS and validation before replacing working cellular DNS`() {
+        startMobile()
+        links.available("wifi")
+        assertEquals(unchanged, links.select(1))
+        links.quality("wifi", wifi)
+        assertEquals(unchanged, links.select(2))
+        links.quality("wifi", wifi.copy(validated = false))
+        links.dns("wifi", wifiDns)
+        assertEquals(unchanged, links.select(3))
+        links.quality("wifi", wifi)
+        assertEquals(NetworkChange(wifiDns, reset = true), links.select(4))
+        links.quality("wifi", wifi.copy(validated = false))
+        assertEquals(NetworkChange(mobileDns, reset = true), links.select(5))
+    }
+
+    @Test
+    fun `only unvalidated link is usable but a portal loses to another unvalidated link`() {
+        join("wifi", wifi.copy(validated = false), wifiDns)
+        assertEquals(NetworkChange(wifiDns, reset = false), links.select(0))
+        join("cell", mobile.copy(validated = false), mobileDns)
+        links.quality("wifi", wifi.copy(validated = false, captive = true))
+        assertEquals(NetworkChange(mobileDns, reset = true), links.select(1))
+    }
+
+    @Test
+    fun `blocked status survives capability changes and a VPN never provides system DNS`() {
+        startMobile()
+        join("vpn", wifi.copy(vpn = true), wifiDns)
+        join("wifi", wifi, wifiDns)
+        links.blocked("wifi", true)
+        links.quality("wifi", wifi)
+        assertEquals(unchanged, links.select(1))
+        links.blocked("wifi", false)
+        assertEquals(NetworkChange(wifiDns, reset = true), links.select(2))
+        links.lost("cell")
+        links.blocked("wifi", true)
+        assertEquals(NetworkChange(emptyList(), reset = false), links.select(3))
+        links.blocked("wifi", false)
+        assertEquals(NetworkChange(wifiDns, reset = true), links.select(4))
+    }
+
+    @Test
+    fun `lost callbacks cannot resurrect a network and same handle recovery resets once`() {
+        startMobile()
+        links.lost("cell")
+        links.dns("cell", mobileDns)
+        links.quality("cell", mobile)
+        assertEquals(NetworkChange(emptyList(), reset = false), links.select(1))
+        assertEquals(unchanged, links.select(2))
+        join("cell", mobile, mobileDns)
+        assertEquals(NetworkChange(mobileDns, reset = true), links.select(3))
+        assertEquals(unchanged, links.select(4))
+    }
+
+    @Test
+    fun `loss and reuse inside one coalesced burst still reset old sockets`() {
+        startMobile()
+        links.lost("cell")
+        join("cell", mobile, mobileDns)
+        assertEquals(NetworkChange(null, reset = true), links.select(1))
+    }
+
+    @Test
+    fun `changed DNS on the same link does not close app sockets`() {
+        startMobile()
+        links.dns("cell", wifiDns + wifiDns)
+        assertEquals(NetworkChange(wifiDns, reset = false), links.select(1))
+        links.dns("cell", wifiDns)
+        assertEquals(unchanged, links.select(2))
+    }
+
+    @Test
+    fun `different network with same DNS resets exactly once and ties keep the current network`() {
+        startMobile()
+        join("other", mobile, mobileDns)
+        assertEquals(unchanged, links.select(1))
+        links.losing("cell", 10)
+        assertEquals(NetworkChange(null, reset = true), links.select(2))
+        assertEquals(unchanged, links.select(11))
+    }
+
+    @Test
+    fun `a delayed losing check uses the latest deadline after sleep`() {
+        startMobile()
+        join("wifi", wifi, wifiDns)
+        links.losing("wifi", 10)
+        links.losing("wifi", 20)
+        assertEquals(unchanged, links.select(11))
+        assertEquals(NetworkChange(wifiDns, reset = true), links.select(21))
+    }
+
+    @Test
+    fun `a network without DNS can still recover custom resolver connections`() {
+        join("wifi", wifi, emptyList())
+        assertEquals(unchanged, links.select(0))
+        links.lost("wifi")
+        assertEquals(unchanged, links.select(1))
+        join("cell", mobile, emptyList())
+        assertEquals(NetworkChange(null, reset = true), links.select(2))
+    }
+
+    @Test
+    fun `recovery waits for link properties before starting new probes`() {
+        startMobile()
+        links.lost("cell")
+        links.available("wifi")
+        links.quality("wifi", wifi)
+        assertEquals(NetworkChange(emptyList(), reset = false), links.select(1))
+        links.dns("wifi", wifiDns)
+        assertEquals(NetworkChange(wifiDns, reset = true), links.select(2))
+    }
+
+    @Test
+    fun `older Android can seed state without overwriting callbacks`() {
+        links.available("wifi")
+        links.fillMissing("wifi", { wifi }, { wifiDns })
+        assertEquals(NetworkChange(wifiDns, reset = false), links.select(0))
+        links.fillMissing("wifi", { error("quality already received") }, { error("DNS already received") })
+        assertEquals(unchanged, links.select(1))
+    }
+}
