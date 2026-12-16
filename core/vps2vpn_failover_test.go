@@ -153,6 +153,54 @@ func TestLineWatchDropsAHeldBackMoveOnceTheLineWorks(t *testing.T) {
 	}
 }
 
+func TestLineWatchKeepsWatchingARecoveredLineAfterCooldown(t *testing.T) {
+	watch, clock := newTestLineWatch()
+	group := new(int)
+	watch.observe([]lineGroup{smartGroupAt(group, "hy2")})
+	watch.observe([]lineGroup{smartGroupAt(group, "reality", "hy2")})
+	clock.advance(lineWatchInterval)
+	watch.observe([]lineGroup{smartGroupAt(group, "hy2")})
+	stream := &fakeLineConn{chains: []string{"hy2", vpsSmartGroup}, opened: clock.now()}
+	clock.advance(lineWatchInterval)
+	if moves := watch.observe([]lineGroup{smartGroupAt(group, "reality", "hy2")}); len(moves) != 0 {
+		t.Fatalf("closed inside the cooldown: %v", moves)
+	}
+	clock.advance(lineWatchCooldown - 2*lineWatchInterval)
+	if moves := watch.observe([]lineGroup{smartGroupAt(group, "reality")}); len(moves) != 0 {
+		t.Fatalf("closed the recovered stream: %v", moves)
+	}
+
+	backup := &fakeLineConn{chains: []string{"reality", vpsSmartGroup}, opened: clock.now()}
+	direct := &fakeLineConn{chains: []string{"hy2", "Proxy"}, opened: clock.now()}
+	for range 5 {
+		clock.advance(lineWatchInterval)
+		moves := watch.observe([]lineGroup{smartGroupAt(group, "reality", "hy2")})
+		closeOnMovedLines([]lineConn{stream, backup, direct}, moves)
+		if stream.closed != 1 || backup.closed != 0 || direct.closed != 0 {
+			t.Fatalf("stream closed %d times, backup %d, direct %d", stream.closed, backup.closed, direct.closed)
+		}
+	}
+}
+
+func TestLineWatchRecoveryDoesNotExtendOriginalWatchWindow(t *testing.T) {
+	watch, clock := newTestLineWatch()
+	group := new(int)
+	watch.observe([]lineGroup{smartGroupAt(group, "hy2")})
+	watch.observe([]lineGroup{smartGroupAt(group, "reality", "hy2")})
+	clock.advance(lineWatchInterval)
+	watch.observe([]lineGroup{smartGroupAt(group, "hy2")})
+	clock.advance(lineWatchInterval)
+	watch.observe([]lineGroup{smartGroupAt(group, "reality")})
+	clock.advance(lineWatchInterval)
+	watch.observe([]lineGroup{smartGroupAt(group, "reality", "hy2")})
+	clock.advance(lineWatchCooldown)
+	watch.observe([]lineGroup{smartGroupAt(group, "reality")})
+	clock.advance(lineWatchLeft - lineWatchCooldown - lineWatchInterval)
+	if moves := watch.observe([]lineGroup{smartGroupAt(group, "reality", "hy2")}); len(moves) != 0 {
+		t.Fatalf("watch window restarted after recovery: %v", moves)
+	}
+}
+
 func TestLineWatchCooldownIsPerLine(t *testing.T) {
 	watch, clock := newTestLineWatch()
 	group := new(int)
