@@ -1,7 +1,7 @@
 part of '../action.dart';
 
 class _DelayTestTarget {
-  const _DelayTestTarget({
+  _DelayTestTarget({
     required this.proxyName,
     required this.testUrl,
     required this.key,
@@ -10,13 +10,16 @@ class _DelayTestTarget {
   final String proxyName;
   final String testUrl;
   final String key;
+  bool retired = false;
 }
 
 typedef _DelayTestBatch = ({List<Proxy> proxies, String? testUrl});
 
 class _DelayTestJob {
-  _DelayTestJob(Iterable<String> keys, this.timeout, {this.diagnostic = false})
-    : held = keys.toSet();
+  _DelayTestJob(this.targets, this.timeout, {this.diagnostic = false})
+    : held = {for (final target in targets) target.key};
+
+  final List<_DelayTestTarget> targets;
 
   final Set<String> held;
   final Duration timeout;
@@ -154,9 +157,9 @@ class ProxiesAction extends _$ProxiesAction {
     final revision = ++_groupRefresh;
     bool current() => ref.mounted && revision == _groupRefresh;
     try {
-      final groups = await retry<List<Group>>(
+      final snapshot = await retry<ProxyGroupSnapshot?>(
         task: () async {
-          if (!current()) return [];
+          if (!current()) return null;
           final sortType = ref.read(
             proxiesStyleSettingProvider.select((state) => state.sortType),
           );
@@ -179,13 +182,28 @@ class ProxiesAction extends _$ProxiesAction {
               'updateGroups error: $e',
               logLevel: coreFailureLogLevel(e),
             );
-            return [];
+            return null;
           }
         },
-        retryIf: (res) => current() && res.isEmpty,
+        retryIf: (res) => current() && (res == null || res.groups.isEmpty),
       );
       if (!current()) return;
-      ref.read(groupsProvider.notifier).value = groups;
+      if (snapshot != null && snapshot.groups.isNotEmpty) {
+        // The Core also knows about nodes outside the displayed groups.
+        final proxies = snapshot.data.proxies;
+        for (final job in _delayTestJobs) {
+          for (final target in job.targets) {
+            if (!proxies.containsKey(target.proxyName)) target.retired = true;
+          }
+        }
+        _bufferedDelays.removeWhere(
+          (delay) => !proxies.containsKey(delay.name),
+        );
+        ref
+            .read(delayDataSourceProvider.notifier)
+            .retainProxies(proxies.containsKey);
+      }
+      ref.read(groupsProvider.notifier).value = snapshot?.groups ?? [];
       ensureGlobalOutbound();
     } catch (e) {
       // The Core failure path already runs inside the retry task above; a
@@ -538,7 +556,7 @@ class ProxiesAction extends _$ProxiesAction {
     }
     final pending = ref.read(pendingDelayTestsProvider.notifier);
     final job = _DelayTestJob(
-      targets.map((target) => target.key),
+      targets,
       Duration(milliseconds: ref.read(appSettingProvider).delayTestTimeout),
       diagnostic: diagnostic,
     );
@@ -569,7 +587,7 @@ class ProxiesAction extends _$ProxiesAction {
   }
 
   Future<void> _runDelayTest(_DelayTestJob job, _DelayTestTarget target) async {
-    if (job.cancelled) {
+    if (job.cancelled || target.retired) {
       return;
     }
     if (!job.startedOnDispatch.contains(target.key)) {
@@ -585,7 +603,7 @@ class ProxiesAction extends _$ProxiesAction {
           diagnostic: job.diagnostic,
         ),
       );
-      if (!job.cancelled) {
+      if (!job.cancelled && !target.retired) {
         setDelay(delay);
       }
     } catch (error) {
