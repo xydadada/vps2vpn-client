@@ -98,9 +98,20 @@ def matrix_bound(session, project, hid, run, step):
     test = tests[0]
     expected = {'projectId': project, 'historyId': hid, 'executionId': run['executionId'],
                 'stepId': step['stepId']}
-    if (not isinstance(test, dict) or test.get('state') != 'FINISHED' or 'shard' in test
-            or test.get('toolResultsStep') != expected):
-        raise HistoryError('Matrix does not match one completed step')
+    if not isinstance(test, dict) or test.get('state') != 'FINISHED':
+        raise HistoryError('Matrix execution did not finish')
+    if 'shard' in test:
+        shard = test['shard']
+        if (not isinstance(shard, dict) or type(shard.get('numShards')) is not int
+                or shard['numShards'] != 1 or type(shard.get('shardIndex', 0)) is not int
+                or shard.get('shardIndex', 0) != 0):
+            raise HistoryError('Matrix does not establish a single shard')
+    link = test.get('toolResultsStep')
+    if not isinstance(link, dict):
+        raise HistoryError('Matrix step link unavailable')
+    for key, value in expected.items():
+        if link.get(key) != value:
+            raise HistoryError(f'Matrix step link mismatch on {key}')
     spec = matrix.get('testSpecification')
     limit = spec.get('testTimeout') if isinstance(spec, dict) else None
     if not isinstance(limit, str) or not re.fullmatch(r'[1-9][0-9]{0,3}s', limit):

@@ -117,8 +117,12 @@ class FreePreview(unittest.TestCase):
         self.assertTrue(urls[-1].endswith('/testMatrices/private-matrix'))
         self.assertIn('7 rounded device minutes', out)
         self.assertIn('full verified matrix timeout', out)
+        singleton = dict(matrix, testExecutions=[dict(test, shard={'numShards': 1})])
+        self.check_history(*prefix, (None, singleton))
         for change in ({'state': 'PENDING'}, {'outcomeSummary': 'FAILURE'}, {'flakyTestAttempts': 1},
                        {'testExecutions': [test, test]}, {'testExecutions': [dict(test, shard={})]},
+                       {'testExecutions': [dict(test, shard={'numShards': 2})]},
+                       {'testExecutions': [dict(test, shard={'numShards': 1, 'shardIndex': 1})]},
                        {'testExecutions': [dict(test, toolResultsStep=dict(link, historyId='other'))]},
                        {'testMatrixId': 'other'}, {'projectId': 'other'}, {'testSpecification': {}},
                        {'testSpecification': {'testTimeout': '1.0s'}},
