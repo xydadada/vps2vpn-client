@@ -68,29 +68,86 @@ def completed(row, now_ns):
     return end
 
 
+def detail(session, url, kind, fields):
+    response = session.get(url, params={'fields': fields}, timeout=30)
+    if not response.ok:
+        raise HistoryError(f'{kind} detail unavailable (HTTP {response.status_code})')
+    row = response.json()
+    if not isinstance(row, dict):
+        raise HistoryError(f'Invalid {kind} detail')
+    return row
+
+
+def matrix_bound(session, project, hid, run, step):
+    # https://firebase.google.com/docs/test-lab/reference/testing/rest/v1/projects.testMatrices
+    # testTimeout is the enforced maximum execution time. Charge the full cap
+    # only for one successfully completed, unsharded, cross-linked test.
+    mid = run.get('testExecutionMatrixId')
+    if not isinstance(mid, str) or not re.fullmatch(r'[a-zA-Z0-9_-]+', mid):
+        raise HistoryError('No device usage or linked matrix ID')
+    matrix = detail(
+        session, f'https://testing.googleapis.com/v1/projects/{project}/testMatrices/{mid}',
+        'matrix', 'projectId,testMatrixId,state,outcomeSummary,flakyTestAttempts,'
+        'testSpecification(testTimeout),testExecutions(state,toolResultsStep,shard)')
+    tests = matrix.get('testExecutions')
+    flaky = matrix.get('flakyTestAttempts', 0)
+    if (matrix.get('projectId') != project or matrix.get('testMatrixId') != mid
+            or matrix.get('state') != 'FINISHED' or matrix.get('outcomeSummary') != 'SUCCESS'
+            or type(flaky) is not int or flaky != 0 or not isinstance(tests, list) or len(tests) != 1):
+        raise HistoryError('Expected one successful matrix without flaky retries')
+    test = tests[0]
+    expected = {'projectId': project, 'historyId': hid, 'executionId': run['executionId'],
+                'stepId': step['stepId']}
+    if (not isinstance(test, dict) or test.get('state') != 'FINISHED' or 'shard' in test
+            or test.get('toolResultsStep') != expected):
+        raise HistoryError('Matrix does not match one completed step')
+    spec = matrix.get('testSpecification')
+    limit = spec.get('testTimeout') if isinstance(spec, dict) else None
+    if not isinstance(limit, str) or not re.fullmatch(r'[1-9][0-9]{0,3}s', limit):
+        raise HistoryError('No explicit whole-second matrix timeout')
+    return int(limit[:-1]) * 10**9
+
+
+def check_step(step, end):
+    if ('multiStep' in step or 'toolExecutionStep' in step
+            or not isinstance(step.get('testExecutionStep'), dict)):
+        raise HistoryError('Expected one unrepeated test step per execution')
+    return completed(step, end)
+
+
 def require_free(session, project, now_ns):
     # Count every recent execution as physical, irrespective of device labels.
     # https://firebase.google.com/docs/test-lab/usage-quotas-pricing
-    # Use only the billed duration, rounded up separately for each device.
+    # Round actual usage or a verified upper bound up separately for each device.
     root = f'https://toolresults.googleapis.com/toolresults/v1beta3/projects/{project}/histories'
     cutoff = now_ns - 48 * 3600 * 10**9
     minute = 60 * 10**9
     recent = minutes = 0
-    for hid, _ in records(session, root, 'histories', 'historyId'):
+    for hid, history in records(session, root, 'histories', 'historyId'):
         executions = f'{root}/{hid}/executions'
         for eid, run in records(session, executions, 'executions', 'executionId'):
             end = completed(run, now_ns)
             if end < cutoff:
                 continue
             recent += 1
-            steps = records(session, f'{executions}/{eid}/steps', 'steps', 'stepId')
-            for index, (_, step) in enumerate(steps):
-                if (index or 'multiStep' in step or 'toolExecutionStep' in step
-                        or not isinstance(step.get('testExecutionStep'), dict)):
-                    raise HistoryError('Expected one unrepeated test step per execution')
-                completed(step, end)
-                duration = nanoseconds(step.get('deviceUsageDuration'))
-                minutes += (duration + minute - 1) // minute
+            url = f'{executions}/{eid}/steps'
+            steps = list(records(session, url, 'steps', 'stepId'))
+            if len(steps) != 1:
+                raise HistoryError('Expected one test step per execution')
+            sid, step = steps[0]
+            step_end = check_step(step, end)
+            if 'deviceUsageDuration' not in step:
+                full = detail(session, f'{url}/{sid}', 'step',
+                              'stepId,state,completionTime,deviceUsageDuration,multiStep,testExecutionStep')
+                if full.get('stepId') != step['stepId'] or check_step(full, end) != step_end:
+                    raise HistoryError('Step detail does not match the listing')
+                step = full
+            if 'deviceUsageDuration' in step:
+                duration = nanoseconds(step['deviceUsageDuration'])
+            else:
+                duration = matrix_bound(session, project, history['historyId'], run, step)
+                print('Device usage omitted. Counting the full verified matrix timeout.')
+            minutes += (duration + minute - 1) // minute
     print(f'48h history: {recent} single-device tests, {minutes} rounded device minutes.')
     # Leave headroom under both five runs and 30 minutes for one six-minute test.
     # Tool Results is a snapshot, not a reservation against other project users.

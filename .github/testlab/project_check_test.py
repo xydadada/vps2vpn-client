@@ -94,6 +94,38 @@ class FreePreview(unittest.TestCase):
                                    (None, {'executions': [past], 'nextPageToken': 'again'}),
                                    ('again', more))
 
+    def test_step_detail_then_full_verified_matrix_cap(self):
+        run = dict(self.execution, testExecutionMatrixId='private-matrix')
+        missing = dict(self.step, runDuration={'seconds': '1'})
+        del missing['deviceUsageDuration']
+        prefix = [(None, self.histories), (None, {'executions': [run]}), (None, {'steps': [missing]})]
+        urls, out = self.check_history(*prefix, (None, self.step))
+        self.assertTrue(urls[-1].endswith('/steps/private-step'))
+        self.assertIn('6 rounded device minutes', out)
+        for bad in (None, dict(self.step, stepId='other'), dict(self.step, multiStep={})):
+            with self.subTest(step=bad), self.assertRaises(RuntimeError):
+                self.check_history(*prefix, (None, bad))
+
+        link = {'projectId': 'private-project', 'historyId': 'private/history',
+                'executionId': run['executionId'], 'stepId': self.step['stepId']}
+        test = {'state': 'FINISHED', 'toolResultsStep': link}
+        matrix = {'projectId': 'private-project', 'testMatrixId': 'private-matrix',
+                  'state': 'FINISHED', 'outcomeSummary': 'SUCCESS', 'testExecutions': [test],
+                  'testSpecification': {'testTimeout': '361s'}}
+        prefix.append((None, missing))
+        urls, out = self.check_history(*prefix, (None, matrix))
+        self.assertTrue(urls[-1].endswith('/testMatrices/private-matrix'))
+        self.assertIn('7 rounded device minutes', out)
+        self.assertIn('full verified matrix timeout', out)
+        for change in ({'state': 'PENDING'}, {'outcomeSummary': 'FAILURE'}, {'flakyTestAttempts': 1},
+                       {'testExecutions': [test, test]}, {'testExecutions': [dict(test, shard={})]},
+                       {'testExecutions': [dict(test, toolResultsStep=dict(link, historyId='other'))]},
+                       {'testMatrixId': 'other'}, {'projectId': 'other'}, {'testSpecification': {}},
+                       {'testSpecification': {'testTimeout': '1.0s'}},
+                       {'testSpecification': {'testTimeout': '721s'}}):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                self.check_history(*prefix, (None, dict(matrix, **change)))
+
     def test_steps_require_billed_usage_and_exactly_one_completed_test(self):
         prefix = [(None, self.histories), (None, {'executions': [self.execution]})]
         for change in ({'state': 'unknown'}, {'completionTime': {'seconds': '1000000'}},
