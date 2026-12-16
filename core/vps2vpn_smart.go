@@ -439,17 +439,18 @@ func vpsWildcardMatchesAI(pattern string) bool {
 	if pattern == "" {
 		return false
 	}
-	if !strings.ContainsAny(pattern, "*+?") {
+	last := strings.LastIndexAny(pattern, "*+?")
+	if last < 0 {
 		return vpsDomainMatchesAINorm(pattern, false)
 	}
-	if strings.HasPrefix(pattern, "*.") && !strings.ContainsAny(pattern[2:], "*+?") {
-		if vpsDomainMatchesAINorm(pattern[2:], false) {
-			return true
-		}
+	if last == 0 && strings.HasPrefix(pattern, "*.") && vpsDomainMatchesAINorm(pattern[2:], false) {
+		return true
 	}
+	tail := pattern[last+1:]
 	for _, domain := range vpsAIDomains {
+		// A longer literal tail matching the subdomain probe already ends in "." + domain.
 		if hasDomainSuffix(pattern, domain) ||
-			vpsWildcardMatches(pattern, domain) || vpsWildcardMatches(pattern, "a."+domain) {
+			strings.HasSuffix(domain, tail) && (vpsWildcardMatches(pattern, domain) || vpsWildcardMatches(pattern, "a."+domain)) {
 			return true
 		}
 	}
