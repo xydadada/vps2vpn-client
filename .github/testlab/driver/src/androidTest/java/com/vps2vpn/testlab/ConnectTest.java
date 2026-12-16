@@ -59,7 +59,7 @@ public class ConnectTest {
         Bundle args = InstrumentationRegistry.getArguments();
         if ("true".equals(args.getString("localPreview"))) {
             try (PreviewFixture fixture = new PreviewFixture()) {
-                localPreview(fixture);
+                localPreview(fixture, "true".equals(args.getString("resumePreview")));
             }
             return;
         }
@@ -144,10 +144,12 @@ public class ConnectTest {
         return launch;
     }
 
-    private void localPreview(PreviewFixture fixture) throws Exception {
+    private void localPreview(PreviewFixture fixture, boolean resume) throws Exception {
         check(waitVpn(false, 3_000), "another VPN is already active");
-        shell("appops set " + DEV_PKG + " ACTIVATE_VPN allow");
-        shell("pm grant " + DEV_PKG + " android.permission.POST_NOTIFICATIONS");
+        if (!resume) {
+            shell("appops set " + DEV_PKG + " ACTIVATE_VPN allow");
+            shell("pm grant " + DEV_PKG + " android.permission.POST_NOTIFICATIONS");
+        }
         Intent launch = openApp(DEV_PKG);
         check(readyToImport(), "the first import page did not open");
         step("the first import page opened");
@@ -166,18 +168,20 @@ public class ConnectTest {
         context.startActivity(launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
         for (int round = 1; round <= 3; round++) {
             check(previewControl("(connect|连接|tap to connect|点击连接|启动|start)", 30_000, true), "no connect button");
-            tap("(ok|确定)", 3_000);
-            check(waitVpn(true, 45_000), "the VPN did not come up");
+            if (resume) {
+                check(waitForPreviewVpn(), "the VPN did not come up through the permission dialogs");
+            } else {
+                tap("(ok|确定)", 3_000);
+                check(waitVpn(true, 45_000), "the VPN did not come up");
+            }
             step("round " + round + " connected");
             int samples = round == 1 ? 6 : 1;
             for (int sample = 1; sample <= samples; sample++) {
                 sleep(round == 1 ? 10_000 : 2_000);
-                Network vpn = vpnNetwork();
-                check(vpn != null, "VPN dropped before the sample");
-                int before = fixture.received();
-                check(probe(vpn), "the device did not receive the expected 204 and marker");
-                check(fixture.received() > before, "the test endpoint did not receive the request");
-                step("round " + round + " sample " + sample + ": request and marked 204 confirmed");
+                confirmProbe(fixture, "round " + round + " sample " + sample + ":");
+                if (resume && round == 1 && sample == 1) {
+                    checkBackgroundAndResume(launch, fixture);
+                }
             }
             if (!previewControl("(disconnect|断开|断开连接|stop|停止)", 10_000, true)) {
                 check(previewControl("(connected|已连接)", 5_000, true), "no disconnect button");
@@ -186,6 +190,50 @@ public class ConnectTest {
             step("round " + round + " disconnected");
         }
         step("all three local preview rounds completed");
+    }
+
+    private boolean waitForPreviewVpn() {
+        long deadline = System.currentTimeMillis() + 45_000;
+        while (System.currentTimeMillis() < deadline) {
+            if (vpnNetwork() != null) {
+                return true;
+            }
+            String owner = device.getCurrentPackageName();
+            if ("com.android.permissioncontroller".equals(owner)
+                    || "com.google.android.permissioncontroller".equals(owner)) {
+                find("(allow|允许)", 500, owner, true);
+            } else if ("com.android.vpndialogs".equals(owner)) {
+                find("(ok|确定)", 500, owner, true);
+            } else {
+                sleep(250);
+            }
+        }
+        return false;
+    }
+
+    private void checkBackgroundAndResume(Intent launch, PreviewFixture fixture) {
+        String launcher = device.getLauncherPackageName();
+        assertNotNull("no home launcher", launcher);
+        check(device.pressHome(), "could not go home");
+        check(device.wait(Until.hasObject(By.pkg(launcher).depth(0)), 10_000), "home did not appear");
+        sleep(5_000);
+        check(launcher.equals(device.getCurrentPackageName()), "home did not stay in front");
+        confirmProbe(fixture, "background");
+
+        context.startActivity(launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+        check(device.wait(Until.hasObject(By.pkg(DEV_PKG).depth(0)), 15_000), "the app did not resume");
+        check(previewControl("(disconnect|断开|断开连接|stop|停止|connected|已连接)", 10_000, false),
+                "the resumed app did not show an active connection");
+        confirmProbe(fixture, "resumed");
+    }
+
+    private void confirmProbe(PreviewFixture fixture, String where) {
+        Network vpn = vpnNetwork();
+        check(vpn != null, where + " VPN dropped before the sample");
+        int before = fixture.received();
+        check(probe(vpn), where + " did not receive the expected 204 and marker");
+        check(fixture.received() > before, where + " endpoint did not receive the request");
+        step(where + " request and marked 204 confirmed");
     }
 
     private boolean readyToImport() {
