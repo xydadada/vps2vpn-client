@@ -2,6 +2,7 @@ package com.follow.clash.service
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.net.InetAddress
 
 class NetworkSelectionTest {
     private val links = NetworkSelection<String>()
@@ -14,7 +15,52 @@ class NetworkSelectionTest {
     private fun join(name: String, quality: NetworkQuality, dns: List<String>) {
         links.available(name)
         links.quality(name, quality)
-        links.dns(name, dns)
+        links.properties(name, NetworkProperties(dns))
+    }
+
+    private fun addresses(vararg ips: String) = NetworkProperties(wifiDns, ips.map(InetAddress::getByName))
+
+    @Test
+    fun `replacing the only usable address with unchanged DNS resets once`() {
+        links.available("wifi")
+        links.fillMissing("wifi", { wifi }, { addresses("192.0.2.90", "fe80::1") })
+        assertEquals(NetworkChange(wifiDns, reset = false), links.select(0))
+        links.properties("wifi", addresses("fe80::1"))
+        assertEquals(unchanged, links.select(1))
+        links.properties("wifi", addresses("192.0.2.91", "fe80::1"))
+        assertEquals(NetworkChange(null, reset = true), links.select(2))
+        links.properties("wifi", addresses("192.0.2.91", "fe80::1"))
+        assertEquals(unchanged, links.select(3))
+    }
+
+    @Test
+    fun `privacy rotation and overlapping addresses preserve sockets until the last source changes`() {
+        join("wifi", wifi, wifiDns)
+        links.properties("wifi", addresses("2001:db8::1"))
+        assertEquals(NetworkChange(wifiDns, reset = false), links.select(0))
+        links.properties("wifi", addresses("2001:db8::2"))
+        assertEquals(unchanged, links.select(1))
+        links.properties("wifi", addresses("192.0.2.91", "2001:db8::2"))
+        assertEquals(unchanged, links.select(2))
+        links.properties("wifi", addresses("192.0.2.91", "2001:db8:1::1"))
+        assertEquals(unchanged, links.select(3))
+        links.properties("wifi", addresses("2001:db8:2::1"))
+        assertEquals(NetworkChange(null, reset = true), links.select(4))
+    }
+
+    @Test
+    fun `standby and coalesced address changes do not disrupt the current network`() {
+        join("wifi", wifi, wifiDns)
+        links.properties("wifi", addresses("192.0.2.90"))
+        assertEquals(NetworkChange(wifiDns, reset = false), links.select(0))
+        join("cell", mobile, mobileDns)
+        links.properties("cell", addresses("192.0.2.91"))
+        links.properties("wifi", addresses("192.0.2.92"))
+        links.properties("wifi", addresses("192.0.2.90"))
+        assertEquals(unchanged, links.select(1))
+        links.lost("wifi")
+        assertEquals(NetworkChange(null, reset = true), links.select(2))
+        assertEquals(unchanged, links.select(3))
     }
 
     private fun startMobile() {
@@ -30,7 +76,7 @@ class NetworkSelectionTest {
         links.quality("wifi", wifi)
         assertEquals(unchanged, links.select(2))
         links.quality("wifi", wifi.copy(validated = false))
-        links.dns("wifi", wifiDns)
+        links.properties("wifi", NetworkProperties(wifiDns))
         assertEquals(unchanged, links.select(3))
         links.quality("wifi", wifi)
         assertEquals(NetworkChange(wifiDns, reset = true), links.select(4))
@@ -68,7 +114,7 @@ class NetworkSelectionTest {
     fun `lost callbacks cannot resurrect a network and same handle recovery resets once`() {
         startMobile()
         links.lost("cell")
-        links.dns("cell", mobileDns)
+        links.properties("cell", NetworkProperties(mobileDns))
         links.quality("cell", mobile)
         assertEquals(NetworkChange(emptyList(), reset = false), links.select(1))
         assertEquals(unchanged, links.select(2))
@@ -88,9 +134,9 @@ class NetworkSelectionTest {
     @Test
     fun `changed DNS on the same link does not close app sockets`() {
         startMobile()
-        links.dns("cell", wifiDns + wifiDns)
+        links.properties("cell", NetworkProperties(wifiDns + wifiDns))
         assertEquals(NetworkChange(wifiDns, reset = false), links.select(1))
-        links.dns("cell", wifiDns)
+        links.properties("cell", NetworkProperties(wifiDns))
         assertEquals(unchanged, links.select(2))
     }
 
@@ -131,7 +177,7 @@ class NetworkSelectionTest {
         links.available("wifi")
         links.quality("wifi", wifi)
         assertEquals(NetworkChange(emptyList(), reset = false), links.select(1))
-        links.dns("wifi", wifiDns)
+        links.properties("wifi", NetworkProperties(wifiDns))
         assertEquals(NetworkChange(wifiDns, reset = true), links.select(2))
     }
 
@@ -180,7 +226,7 @@ class NetworkSelectionTest {
     @Test
     fun `older Android can seed state without overwriting callbacks`() {
         links.available("wifi")
-        links.fillMissing("wifi", { wifi }, { wifiDns })
+        links.fillMissing("wifi", { wifi }, { NetworkProperties(wifiDns) })
         assertEquals(NetworkChange(wifiDns, reset = false), links.select(0))
         links.fillMissing("wifi", { error("quality already received") }, { error("DNS already received") })
         assertEquals(unchanged, links.select(1))
