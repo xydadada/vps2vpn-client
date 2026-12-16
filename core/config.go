@@ -248,7 +248,7 @@ func applyConfig(params *SetupParams) error {
 	loaded := beginLineGraphLoad(cfg.Proxies)
 	hub.ApplyConfig(cfg)
 	loaded()
-	patchSelectGroup(params.SelectedMap)
+	patchSelectGroup(params.SelectedMap, raw)
 	holdSmartServers(smartServerHolds)
 	startLineWatch()
 	startUDPCheck()

@@ -206,14 +206,32 @@ func handleChangeProxy(params *ChangeProxyParams) *ChangeProxyResult {
 	return &ChangeProxyResult{Changed: changed}
 }
 
-func patchSelectGroup(mapping map[string]string) {
+func patchSelectGroup(mapping map[string]string, raw *config.RawConfig) {
 	selectMu.Lock()
 	defer selectMu.Unlock()
 	proxies := tunnel.AllProxies()
 	for name, selected := range mapping {
-		if selector, ok := adapterAs[outboundgroup.SelectAble](proxies[name]); ok {
-			selector.ForceSet(selected)
+		selector, ok := adapterAs[outboundgroup.SelectAble](proxies[name])
+		if !ok {
+			continue
 		}
+		// Only the built-in GLOBAL has a complete, static membership at
+		// load time. Provider-backed groups can receive their saved pick later.
+		if name == globalProxyName && selected != "" && isBuiltInGlobal(proxies[name]) {
+			if selector.Set(selected) == nil {
+				continue
+			}
+			// A renamed or removed pick would silently resolve to DIRECT.
+			// Follow the same main selector as smart routing, including its
+			// own restored choice, before listeners start accepting traffic.
+			if i, _ := vpsMainSelector(raw.ProxyGroup, raw.Rule); i >= 0 {
+				main, _ := raw.ProxyGroup[i]["name"].(string)
+				if group, ok := adapterAs[outboundgroup.ProxyGroup](proxies[main]); ok && !group.Hidden() {
+					selected = main
+				}
+			}
+		}
+		selector.ForceSet(selected)
 	}
 }
 
