@@ -730,3 +730,37 @@ func TestGroupTestURLCachesPerInstance(t *testing.T) {
 		t.Fatalf("cached groupTestURL allocs = %.1f, want 0", allocs)
 	}
 }
+
+func TestBatchLineMovesKeepTheUnionOfReloadCutoffs(t *testing.T) {
+	at := time.Unix(100000, 0)
+	moves := []lineMove{
+		{group: "A", from: "one", before: at.Add(-time.Second)},
+		{group: "A", from: "one", before: at},
+		{group: "B", from: "two"},
+		{group: "B", from: "two", before: at},
+		{group: "C", from: "three", before: at},
+		{group: "C", from: "three"},
+	}
+	for pass := 0; pass < 2; pass++ {
+		conns := []lineConn{
+			&fakeLineConn{chains: []string{"one", "A"}, opened: at.Add(-time.Nanosecond)},
+			&fakeLineConn{chains: []string{"one", "A"}, opened: at},
+			&fakeLineConn{chains: []string{"one", "B"}, opened: at.Add(-time.Hour)},
+			&fakeLineConn{chains: []string{"one", "A", "two", "B"}, opened: at.Add(time.Second)},
+			&fakeLineConn{chains: []string{"two", "B", "three", "C"}, opened: at},
+			&fakeLineConn{chains: []string{"one", "other", "A"}},
+			&fakeLineConn{chains: []string{"three", "C"}, opened: at},
+		}
+		if got := closeOnMovedLines(conns, moves); got != 4 {
+			t.Fatalf("got %d closes", got)
+		}
+		for i, want := range []int{1, 0, 0, 1, 1, 0, 1} {
+			if got := conns[i].(*fakeLineConn).closed; got != want {
+				t.Fatalf("conn %d closed %d times", i, got)
+			}
+		}
+		for i, j := 0, len(moves)-1; i < j; i, j = i+1, j-1 {
+			moves[i], moves[j] = moves[j], moves[i]
+		}
+	}
+}
