@@ -307,47 +307,48 @@ class _SelectionSheetState<T> extends ConsumerState<SelectionSheet<T>>
             label: widget.emptyLabel ?? '',
             illustration: NullStatusIllustration.data,
           ),
-          child: CustomScrollView(
-            controller: _controller,
-            slivers: [
-              SliverToBoxAdapter(
-                child: SizedBox(height: context.sectionsTopPadding),
-              ),
-              for (final (sectionIndex, section) in sections.indexed) ...[
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  sliver: SliverToBoxAdapter(child: _buildHeader(section)),
+          child: Padding(
+            padding: EdgeInsets.only(bottom: context.bottomInset),
+            child: CustomScrollView(
+              controller: _controller,
+              slivers: [
+                SliverToBoxAdapter(
+                  child: SizedBox(height: context.sectionsTopPadding),
                 ),
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  sliver: SliverPrismList(
-                    listController: sectionIndex == location?.section
-                        ? _revealController
-                        : null,
-                    itemCount: section.items.length,
-                    findChildIndexCallback: widget.removeOnSelect
-                        ? (key) => _indexOf(section, key)
-                        : null,
-                    itemBuilder: (context, index) {
-                      final item = section.items[index];
-                      return _buildItem(
-                        context,
-                        section,
-                        item,
-                        index,
-                        isSelected: item == selected,
-                        isRevealTarget:
-                            sectionIndex == location?.section &&
-                            index == location?.index,
-                      );
-                    },
+                for (final (sectionIndex, section) in sections.indexed) ...[
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    sliver: SliverToBoxAdapter(child: _buildHeader(section)),
                   ),
-                ),
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    sliver: SliverPrismList(
+                      listController: sectionIndex == location?.section
+                          ? _revealController
+                          : null,
+                      itemCount: section.items.length,
+                      findChildIndexCallback: widget.removeOnSelect
+                          ? (key) => _indexOf(section, key)
+                          : null,
+                      itemBuilder: (context, index) {
+                        final item = section.items[index];
+                        return _buildItem(
+                          context,
+                          section,
+                          item,
+                          index,
+                          isSelected: item == selected,
+                          isRevealTarget:
+                              sectionIndex == location?.section &&
+                              index == location?.index,
+                        );
+                      },
+                    ),
+                  ),
+                ],
+                const SliverToBoxAdapter(child: SizedBox(height: 20)),
               ],
-              SliverToBoxAdapter(
-                child: SizedBox(height: 20 + context.bottomInset),
-              ),
-            ],
+            ),
           ),
         ),
       ),
