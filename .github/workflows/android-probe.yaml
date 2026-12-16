@@ -140,7 +140,7 @@ jobs:
     needs: handover-driver
     if: ${{ !cancelled() && inputs.development_run != '' && (inputs.handover == 'disabled' || needs.handover-driver.result == 'success') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.graphics == 'software' && 35 || 25 }}
+    timeout-minutes: ${{ matrix.graphics == 'software' && 45 || 25 }}
     strategy:
       fail-fast: false
       matrix: >-
@@ -192,6 +192,7 @@ jobs:
         env:
           # Current emulator builds require an explicit opt-in alongside -accel off.
           ANDROID_I_WANT_MY_TCG: ${{ matrix.graphics == 'software' && 'yes' || '' }}
+          REPLAY_SOFTWARE: ${{ matrix.graphics == 'software' && 'true' || 'false' }}
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64
@@ -200,7 +201,7 @@ jobs:
           emulator-boot-timeout: ${{ matrix.graphics == 'software' && 900 || 600 }}
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -show-kernel ${{ matrix.graphics == 'opengl' && '-feature -Vulkan' || '' }}
-          script: ${{ inputs.handover != 'disabled' && 'timeout -k 15s 10m bash .github/scripts/android-handover.sh' || 'timeout -k 15s 10m bash .github/scripts/android-e2e.sh check.apk out com.vps2vpn.client.dev' }}
+          script: ${{ inputs.handover != 'disabled' && 'timeout -k 15s 25m bash .github/scripts/android-handover.sh' || 'timeout -k 15s 10m bash .github/scripts/android-e2e.sh check.apk out com.vps2vpn.client.dev' }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:

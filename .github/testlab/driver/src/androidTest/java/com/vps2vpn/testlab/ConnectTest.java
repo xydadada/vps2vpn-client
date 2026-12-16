@@ -49,6 +49,7 @@ public class ConnectTest {
     private Instrumentation instrumentation;
     private UiDevice device;
     private Context context;
+    private boolean softwareReplay;
     private final java.util.List<String> secrets = new java.util.ArrayList<>();
 
     @Test
@@ -61,6 +62,7 @@ public class ConnectTest {
             try (PreviewFixture fixture = new PreviewFixture()) {
                 boolean handover = "true".equals(args.getString("emulatorHandover"));
                 if (handover) {
+                    softwareReplay = "true".equals(args.getString("softwareReplay"));
                     check("1".equals(device.executeShellCommand("getprop ro.kernel.qemu").trim()),
                             "handover requires a disposable emulator");
                 }
@@ -144,7 +146,7 @@ public class ConnectTest {
         assertNotNull("vps2vpn is not installed", launch);
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         context.startActivity(launch);
-        check(device.wait(Until.hasObject(By.pkg(pkg).depth(0)), 30_000), "the app did not open");
+        check(device.wait(Until.hasObject(By.pkg(pkg).depth(0)), softwareReplay ? 120_000 : 30_000), "the app did not open");
         step("the app opened");
         return launch;
     }
@@ -332,7 +334,7 @@ public class ConnectTest {
     }
 
     private boolean readyToImport() {
-        long deadline = System.currentTimeMillis() + 35_000;
+        long deadline = System.currentTimeMillis() + (softwareReplay ? 120_000 : 35_000);
         while (System.currentTimeMillis() < deadline) {
             if (previewControl("(paste|paste from clipboard|粘贴|从剪贴板粘贴)", 500, false)) {
                 return true;
