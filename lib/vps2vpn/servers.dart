@@ -88,27 +88,52 @@ class VpsServersPage extends ConsumerStatefulWidget {
   ConsumerState<VpsServersPage> createState() => _VpsServersPageState();
 }
 
-/// Groups already speed-tested for the current profile, so opening the page
-/// again does not fire another round of probes.
-final _autoTested = <String>{};
-(int?, DateTime?)? _autoTestedProfile;
+typedef _ProfileKey = (int?, String?, DateTime?);
+typedef _TestScope = ({_ProfileKey profile, String group, String url});
 
-void _syncAutoTestProfile(WidgetRef ref) {
-  final profile = ref.read(currentProfileProvider);
-  final key = (profile?.id, profile?.lastUpdateDate);
-  if (_autoTestedProfile != key) {
-    _autoTestedProfile = key;
+final _autoTested = <String, String>{};
+_ProfileKey? _autoTestedProfile;
+
+_TestScope _watchTestScope(WidgetRef ref, Group group) => (
+  profile: ref.watch(currentProfileProvider.select(_profileKey)),
+  group: group.name,
+  url: ref.watch(realTestUrlProvider(group.testUrl)),
+);
+
+bool _matchesTest(WidgetRef ref, Group group, _TestScope scope) =>
+    _profileKey(ref.read(currentProfileProvider)) == scope.profile &&
+    ref.read(realTestUrlProvider(group.testUrl)) == scope.url &&
+    ref.read(currentGroupsStateProvider).value.getGroup(scope.group) == group;
+
+void _scheduleAutoTest(
+  WidgetRef ref,
+  Group group,
+  _TestScope scope,
+  VoidCallback start, {
+  bool Function()? isCurrent,
+}) {
+  if (_autoTestedProfile != scope.profile) {
+    _autoTestedProfile = scope.profile;
     _autoTested.clear();
   }
+  if (_autoTested[scope.group] == scope.url) return;
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!ref.context.mounted ||
+        isCurrent?.call() == false ||
+        _autoTestedProfile != scope.profile ||
+        _autoTested[scope.group] == scope.url ||
+        !_matchesTest(ref, group, scope)) {
+      return;
+    }
+    _autoTested[scope.group] = scope.url;
+    start();
+  });
 }
 
-/// Speed-tests [group] once per profile session, after the current frame.
+/// Speed-tests [group] once per profile and test URL, after the current frame.
 void vpsAutoTestOnce(WidgetRef ref, Group group) {
   if (group.name.isEmpty || group.all.isEmpty) return;
-  _syncAutoTestProfile(ref);
-  if (!_autoTested.add(group.name)) return;
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (!ref.context.mounted) return;
+  _scheduleAutoTest(ref, group, _watchTestScope(ref, group), () {
     ref
         .read(proxiesActionProvider.notifier)
         .delayTest(group.all, group.testUrl);
@@ -121,9 +146,9 @@ final _byLatency = ValueNotifier<bool>(true);
 /// Per node: whether Claude and ChatGPT both open through it, from the last
 /// "Test AI" this session.
 final _aiOk = ValueNotifier<Map<String, bool>>(const {});
-(int?, String?, DateTime?)? _aiOkProfile;
+_ProfileKey? _aiOkProfile;
 
-(int?, String?, DateTime?) _profileKey(Profile? profile) =>
+_ProfileKey _profileKey(Profile? profile) =>
     (profile?.id, profile?.url, profile?.lastUpdateDate);
 
 /// Sort key: answered lines by latency, then untested, then timeouts.
@@ -177,7 +202,10 @@ bool _isGroupType(String type) => const {
 
 class _VpsServersPageState extends ConsumerState<VpsServersPage> {
   String? _groupName;
-  bool _testing = false;
+  _TestScope? _testScope;
+  var _testEpoch = 0;
+  bool get _testing => _heldOrder != null;
+
   // Cards hold their places while delays come in (#398): a run keeps the
   // order it started with and sorts once at the end, and a node being
   // retested ranks by its last result instead of dropping to the bottom.
@@ -271,31 +299,45 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
   }
 
   void _autoTest(Group group) {
-    if (group.name.isEmpty || group.all.isEmpty || _testing) return;
-    _syncAutoTestProfile(ref);
-    if (!_autoTested.add(group.name)) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _test(group);
-    });
+    final scope = group.name.isEmpty || group.all.isEmpty
+        ? null
+        : _watchTestScope(ref, group);
+    if (_testScope != scope) {
+      _testScope = scope;
+      _testEpoch++;
+      _heldOrder = null;
+      _shownOrder = const [];
+      _settled.clear();
+    }
+    if (scope == null || _testing) return;
+    final epoch = _testEpoch;
+    _scheduleAutoTest(
+      ref,
+      group,
+      scope,
+      () => _test(group),
+      isCurrent: () => _testEpoch == epoch && !_testing,
+    );
   }
 
   Future<void> _test(Group group, {bool tell = false}) async {
-    if (_testing) return;
-    setState(() {
-      _testing = true;
-      _heldOrder = _shownOrder;
-    });
+    final scope = _testScope;
+    if (_testing || scope == null) return;
+    final epoch = _testEpoch;
+    setState(() => _heldOrder = _shownOrder);
     try {
       await ref
           .read(proxiesActionProvider.notifier)
           .delayTest(group.all, group.testUrl);
-      if (tell && mounted) _tellTested(group);
+      if (tell &&
+          mounted &&
+          epoch == _testEpoch &&
+          _matchesTest(ref, group, scope)) {
+        _tellTested(group);
+      }
     } finally {
-      if (mounted) {
-        setState(() {
-          _testing = false;
-          _heldOrder = null;
-        });
+      if (mounted && epoch == _testEpoch) {
+        setState(() => _heldOrder = null);
       }
     }
   }
@@ -367,6 +409,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     );
 
     if (groups.isEmpty) {
+      _autoTest(group);
       return VpsPage(
         title: tr(context, '节点', 'Nodes'),
         subtitle: tr(context, '订阅中的全部节点', 'Every node in your subscription'),
@@ -485,6 +528,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
         return c != 0 ? c : order[a.name]!.compareTo(order[b.name]!);
       });
     }
+    _settled.removeWhere((name, _) => delays[name] == null);
     for (final MapEntry(:key, :value) in delays.entries) {
       if (value != null && value != 0) _settled[key] = value;
     }
