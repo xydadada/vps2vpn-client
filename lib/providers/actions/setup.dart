@@ -679,7 +679,7 @@ class SetupAction extends _$SetupAction {
         proxies: res.counts.proxies + base.proxies,
         rules: res.counts.rules + base.rules,
       ),
-      base: SetupBase(path: path, overlay: res.yaml),
+      base: SetupBase(path: path, overlay: res.yaml, digest: base.digest),
     );
   }
 
@@ -689,6 +689,14 @@ class SetupAction extends _$SetupAction {
       return cached.names;
     }
     final outbounds = await _core.getProfileOutbounds(profileId);
+    // Do not cache the new file's names under the previous file's digest.
+    // Older Cores return only the two lists.
+    if (outbounds['digest'] case final String actual when actual != digest) {
+      throw const CoreMethodException(
+        code: 'profile_changed',
+        message: 'profile changed while preparing configuration',
+      );
+    }
     final names = outboundNamesOf(outbounds);
     _outboundNames = (digest: digest, names: names);
     return names;
@@ -745,19 +753,30 @@ class SetupAction extends _$SetupAction {
   }
 
   Future<String> getProfileWithId(int profileId) async {
-    try {
+    Future<String> preview() async {
       final setupState = await ref.read(setupStateProvider(profileId).future);
-      final patchClashConfig = ref.read(patchClashConfigProvider);
       final res = await getProfile(
         setupState: setupState,
-        patchConfig: patchClashConfig,
+        patchConfig: ref.read(patchClashConfigProvider),
       );
       return switch (res.base) {
         final base? => await _core.buildProfile(base),
         null => res.yaml,
       };
+    }
+
+    try {
+      try {
+        return await preview();
+      } on CoreMethodException catch (error) {
+        if (error.code != 'profile_changed' || !ref.mounted) rethrow;
+        return await preview();
+      }
     } catch (e) {
-      dialogs.showBanner(e.toString(), level: BannerLevel.error);
+      dialogs.showBanner(
+        userFacingErrorMessage(e, currentAppLocalizations),
+        level: BannerLevel.error,
+      );
     }
     return '';
   }
@@ -858,6 +877,7 @@ class SetupAction extends _$SetupAction {
   Future<_SetupTaskResult> _setupConfig({
     bool force = false,
     bool silence = false,
+    bool retryProfileChange = true,
     Future<void> Function()? preloadInvoke,
     FutureOr Function()? onUpdated,
   }) async {
@@ -873,6 +893,21 @@ class SetupAction extends _$SetupAction {
           current?.type == missing?.type &&
           current?.url == missing?.url &&
           current?.ageSecretKey == missing?.ageSecretKey;
+    }
+
+    // Rebuild once within this scheduler slot. Listener startup runs in
+    // parallel with config.setup, so retain its result across the retry.
+    Future<void>? preload;
+    Future<void> preloadOnce() => preload ??= preloadInvoke!();
+    Future<_SetupTaskResult> retry() async {
+      if (!stillSelected()) return _SetupTaskResult.failed;
+      return _setupConfig(
+        force: true,
+        silence: silence,
+        retryProfileChange: false,
+        preloadInvoke: preloadInvoke == null ? null : preloadOnce,
+        onUpdated: onUpdated,
+      );
     }
 
     // A refresh failure is surfaced by safeRun; setup keeps the old profile.
@@ -900,11 +935,23 @@ class SetupAction extends _$SetupAction {
     final realPatchConfig = _effectivePatchConfig(patchConfig);
     final networkSetting = ref.read(networkSettingProvider);
     SetupState? setupState;
-    final realProfile = await globalState.safeRun(() async {
+    var changed = false;
+    final realProfile = await globalState.safeRun<BuiltProfile?>(() async {
       final state = await ref.read(setupStateProvider(profile?.id).future);
       setupState = state;
-      return getProfile(setupState: state, patchConfig: realPatchConfig);
+      try {
+        return await getProfile(
+          setupState: state,
+          patchConfig: realPatchConfig,
+        );
+      } on CoreMethodException catch (error) {
+        if (error.code != 'profile_changed' || !retryProfileChange) rethrow;
+        changed = true;
+        return null;
+      }
     }, title: 'build profile');
+    if (changed) return retry();
+    if (!stillSelected()) return _SetupTaskResult.failed;
     final profileFailed = realProfile == null;
     if (profileFailed) {
       // Pushing the empty YAML would be accepted as a valid config with no
@@ -930,8 +977,7 @@ class SetupAction extends _$SetupAction {
       await preloadInvoke?.call();
       return _SetupTaskResult.completed;
     }
-    // Go answers a config it rejects by running its built-in default, which
-    // has no proxies, so until this push succeeds no applied config is known.
+    // Do not publish the new inputs until the Core accepts the complete file.
     _appliedInputs = null;
     globalState.lastConfigMd5 = null;
     globalState.lastConfigCounts = null;
@@ -964,11 +1010,19 @@ class SetupAction extends _$SetupAction {
             }
           }
           try {
+            if (!stillSelected()) {
+              setupFailed = true;
+              return;
+            }
             await _core.setupConfig(
               params: setupParams,
-              preloadInvoke: preloadInvoke,
+              preloadInvoke: preloadInvoke == null ? null : preloadOnce,
             );
           } on CoreMethodException catch (error) {
+            if (error.code == 'profile_changed' && retryProfileChange) {
+              changed = true;
+              return;
+            }
             if (error.code != 'config_rejected') {
               rethrow;
             }
@@ -998,6 +1052,7 @@ class SetupAction extends _$SetupAction {
       tag: !silence ? LoadingTag.proxies : null,
     );
     _lastPushDuration = pushWatch.elapsed;
+    if (changed) return retry();
     if (handoffFailure != null) {
       Error.throwWithStackTrace(handoffFailure!.$1, handoffFailure!.$2);
     }
