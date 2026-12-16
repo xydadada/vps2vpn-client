@@ -93,22 +93,68 @@ jobs:
           path: out
           if-no-files-found: ignore
 
-  replay:
-    if: inputs.development_run != ''
+  handover-driver:
+    if: inputs.handover
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(inputs.handover && '[{"api":34,"graphics":"local","build":"12414864"},{"api":34,"graphics":"current"},{"api":33,"graphics":"local","build":"12414864"}]' || '[{"api":33,"graphics":"default"},{"api":33,"graphics":"opengl"},{"api":34,"graphics":"default"},{"api":34,"graphics":"opengl"},{"api":35,"graphics":"default"},{"api":35,"graphics":"opengl"}]') }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: |
-            .github/scripts
             .github/android-probe
             .github/testlab
+      - name: Require an existing development build
+        env:
+          RUN_ID: ${{ inputs.development_run }}
+          SHA: ${{ inputs.apk_sha256 }}
+        run: '[[ "$RUN_ID" =~ ^[0-9]+$ && "$SHA" =~ ^[a-f0-9]{64}$ ]]'
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.8.0'
+      - name: Build the emulator driver and the independent VPN probe
+        run: |
+          bash .github/android-probe/build.sh probe.apk
+          cd .github/testlab
+          javac -d "$RUNNER_TEMP/classes" driver/src/androidTest/java/com/vps2vpn/testlab/PreviewFixture.java tests/PreviewFixtureTest.java
+          java -cp "$RUNNER_TEMP/classes" com.vps2vpn.testlab.PreviewFixtureTest
+          EMULATOR_REPLAY=1 gradle --no-daemon assembleDebug assembleDebugAndroidTest
+          cp driver/build/outputs/apk/debug/driver-debug.apk ../../
+          cp driver/build/outputs/apk/androidTest/debug/driver-debug-androidTest.apk ../../
+      - uses: actions/upload-artifact@v7
+        with:
+          name: handover-driver
+          path: |
+            probe.apk
+            driver-debug.apk
+            driver-debug-androidTest.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  replay:
+    needs: handover-driver
+    if: ${{ !cancelled() && inputs.development_run != '' && (!inputs.handover || needs.handover-driver.result == 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: >-
+        ${{ fromJSON(inputs.handover
+          && '{"include":[{"api":34,"graphics":"local","build":"12414864"},{"api":34,"graphics":"current"},{"api":33,"graphics":"local","build":"12414864"}]}'
+          || '{"api":[33,34,35],"graphics":["default","opengl"]}') }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v8
+        if: inputs.handover
+        with:
+          name: handover-driver
       - name: Verify the source run and the exact development APK
         env:
           GH_TOKEN: ${{ github.token }}
@@ -136,23 +182,6 @@ jobs:
           "$tools/apksigner" verify check.apk
           "$tools/aapt" dump badging check.apk > "$RUNNER_TEMP/dev.txt"
           grep -F "package: name='com.vps2vpn.client.dev'" "$RUNNER_TEMP/dev.txt"
-      - uses: actions/setup-java@v6
-        if: inputs.handover
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v6
-        if: inputs.handover
-        with:
-          gradle-version: '9.8.0'
-      - name: Build the emulator driver and the independent VPN probe
-        if: inputs.handover
-        run: |
-          bash .github/android-probe/build.sh probe.apk
-          cd .github/testlab
-          javac -d "$RUNNER_TEMP/classes" driver/src/androidTest/java/com/vps2vpn/testlab/PreviewFixture.java tests/PreviewFixtureTest.java
-          java -cp "$RUNNER_TEMP/classes" com.vps2vpn.testlab.PreviewFixtureTest
-          gradle --no-daemon assembleDebug assembleDebugAndroidTest
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

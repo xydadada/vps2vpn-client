@@ -4,8 +4,7 @@ set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${ANDROID_SERIAL:-} == emulator-* ]]
 [[ $(timeout 10 adb shell getprop ro.kernel.qemu | tr -d '\r') == 1 ]]
 mkdir -p out
-driver=.github/testlab/driver/build/outputs/apk
-for apk in check.apk probe.apk "$driver/debug/driver-debug.apk" "$driver/androidTest/debug/driver-debug-androidTest.apk"; do
+for apk in check.apk probe.apk driver-debug.apk driver-debug-androidTest.apk; do
   timeout -k 5 90 adb install -r -t "$apk"
 done
 (
