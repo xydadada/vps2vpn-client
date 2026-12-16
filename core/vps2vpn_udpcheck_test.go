@@ -212,7 +212,7 @@ func udpCheckFallback(t *testing.T) (*udpCheck, udpGroup) {
 
 func udpCheckConfirmation(t *testing.T, c *udpCheck, g udpGroup) *udpCandidate {
 	t.Helper()
-	v := udpGroupView{name: "SG", id: g, now: "HY2", udpNow: true, bestTCP: "TCP"}
+	v := udpGroupView{versions: udpProviderVersions(g), name: "SG", id: g, now: "HY2", udpNow: true, bestTCP: "TCP"}
 	c.plan([]udpGroupView{v})
 	v.bytes += udpCheckActiveBytes
 	cand := c.plan([]udpGroupView{v})
