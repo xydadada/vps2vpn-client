@@ -320,24 +320,47 @@ type lineConn interface {
 }
 
 func closeOnMovedLines(conns []lineConn, moves []lineMove) int {
-	if len(moves) == 0 {
+	if len(moves) == 0 || len(conns) == 0 {
 		return 0
 	}
-	closed := 0
-	for _, conn := range conns {
-		chain := conn.chain()
+	// Small batches scan directly. For duplicate edges the latest cutoff wins, with zero covering all ages.
+	var cutoffs map[[2]string]time.Time
+	if len(moves) > 4 && len(conns) > 4 {
+		cutoffs = make(map[[2]string]time.Time, len(moves))
 		for _, move := range moves {
-			if !move.before.IsZero() && !conn.start().Before(move.before) {
-				continue
-			}
-			if chainLeaves(chain, move.group, move.from) {
-				_ = conn.Close()
-				closed++
-				break
+			key := [2]string{move.group, move.from}
+			prior, ok := cutoffs[key]
+			if !ok || (!prior.IsZero() && (move.before.IsZero() || move.before.After(prior))) {
+				cutoffs[key] = move.before
 			}
 		}
 	}
+	closed := 0
+	for _, conn := range conns {
+		if leavesMovedLine(conn, moves, cutoffs) {
+			_ = conn.Close()
+			closed++
+		}
+	}
 	return closed
+}
+
+func leavesMovedLine(conn lineConn, moves []lineMove, cutoffs map[[2]string]time.Time) bool {
+	chain := conn.chain()
+	if cutoffs == nil {
+		for _, move := range moves {
+			if chainLeaves(chain, move.group, move.from) && (move.before.IsZero() || conn.start().Before(move.before)) {
+				return true
+			}
+		}
+		return false
+	}
+	for i := 1; i < len(chain); i++ {
+		if before, ok := cutoffs[[2]string{chain[i], chain[i-1]}]; ok && (before.IsZero() || conn.start().Before(before)) {
+			return true
+		}
+	}
+	return false
 }
 
 type trackerConn struct{ statistic.Tracker }
