@@ -144,7 +144,7 @@ jobs:
       fail-fast: false
       matrix: >-
         ${{ fromJSON(inputs.handover
-          && '{"include":[{"api":34,"graphics":"local","build":"12414864"},{"api":34,"graphics":"current"},{"api":33,"graphics":"local","build":"12414864"}]}'
+          && '{"include":[{"api":34,"graphics":"arm64","abi":"arm64-v8a"},{"api":35,"graphics":"arm64","abi":"arm64-v8a"},{"api":34,"graphics":"single","cores":1},{"api":35,"graphics":"opengl","cores":4}]}'
           || '{"api":[33,34,35],"graphics":["default","opengl"]}') }}
     steps:
       - uses: actions/checkout@v7
@@ -188,9 +188,11 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          REPLAY_ABI: ${{ matrix.abi || 'x86_64' }}
         with:
           api-level: ${{ matrix.api }}
-          emulator-build: ${{ matrix.build || '' }}
+          cores: ${{ matrix.cores || 2 }}
           arch: x86_64
           target: google_apis
           disable-animations: true
