@@ -108,11 +108,13 @@ Future<void> _pump(
 }
 
 void main() {
-  testWidgets('a phone still shows the plan before it connects', (
+  testWidgets('desktop and phone show only plan data before connecting', (
     tester,
   ) async {
     await _pump(tester, const VpsHomePage(), _member('10'));
-    expect(find.text('This session'), findsOneWidget);
+    expect(find.text('Data left'), findsOneWidget);
+    expect(find.text('This session'), findsNothing);
+    expect(find.text('Speed'), findsNothing);
     tester.view.physicalSize = const Size(320, 640);
     await tester.pump();
     expect(find.text('Data left'), findsOneWidget);
@@ -174,7 +176,8 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('Data left'), findsOneWidget);
     expect(find.text('Quota unknown'), findsOneWidget);
-    expect(find.text('This session'), findsOneWidget);
+    expect(find.text('This session'), findsNothing);
+    expect(find.text('Speed'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

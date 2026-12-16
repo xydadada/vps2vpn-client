@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:fl_clash/common/service_probe.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/outbound_ip.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -58,12 +59,23 @@ class _Removed extends VpsRemoved {
   Set<int> build() => const {};
 }
 
-ProviderContainer _connectionContainer(bool started) {
+ProviderContainer _connectionContainer(
+  bool started, {
+  bool suspended = false,
+  Group? selectedGroup,
+}) {
   final container = ProviderContainer(
     overrides: [
       profilesProvider.overrideWith(() => TestProfiles([_profile])),
       currentProfileProvider.overrideWithValue(_profile),
       isStartProvider.overrideWithValue(started),
+      suspendProvider.overrideWithValue(suspended),
+      if (selectedGroup != null)
+        groupsProvider.overrideWithBuild((_, _) => [selectedGroup]),
+      if (selectedGroup != null)
+        currentGroupsStateProvider.overrideWithValue(
+          GroupsState(value: [selectedGroup]),
+        ),
       outboundIpProbeProvider.overrideWith(_Exit.new),
       serviceStatusProvider.overrideWith(_Services.new),
       vpsRemovedProvider.overrideWith(_Removed.new),
@@ -211,7 +223,7 @@ void main() {
 
   for (final language in ['zh', 'en']) {
     for (final started in [false, true]) {
-      testWidgets('stacked power button stays centered ($language, $started)', (
+      testWidgets('home adapts from desktop to phone ($language, $started)', (
         tester,
       ) async {
         tester.view.physicalSize = const Size(664, 571);
@@ -233,7 +245,34 @@ void main() {
               ? (started ? '断开' : '连接')
               : (started ? 'Disconnect' : 'Connect'),
         );
-        expect(tester.getCenter(power).dx, closeTo(332, 0.5));
+        final zh = language == 'zh';
+        final rule = find.text(
+          started
+              ? (zh ? '按当前配置的规则分流' : 'Traffic follows your routing rules.')
+              : (zh
+                    ? '连接后按当前配置的规则分流'
+                    : 'Your routing rules apply once connected.'),
+        );
+        expect(
+          tester.getRect(rule).right,
+          lessThan(tester.getRect(power).left),
+        );
+        expect(power.hitTestable(), findsOneWidget);
+        final speed = find.text(zh ? '实时速度' : 'Speed');
+        final session = find.text(zh ? '本次流量' : 'This session');
+        expect(speed, started ? findsOneWidget : findsNothing);
+        expect(session, started ? findsOneWidget : findsNothing);
+        final next = started ? session : find.text(zh ? '代理模式' : 'Proxy mode');
+        final card = find.ancestor(of: next, matching: find.byType(VpsCard));
+        expect(tester.getBottomRight(card).dy, lessThan(571 - 82));
+        tester.view.physicalSize = const Size(364, 720);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.getCenter(power).dx, closeTo(182, 0.5));
+        expect(
+          tester.getTopLeft(rule).dy,
+          greaterThan(tester.getBottomRight(power).dy),
+        );
         if (language == 'en') {
           tester.view.physicalSize = const Size(332, 350);
           tester.platformDispatcher.textScaleFactorTestValue = 1.5;
@@ -251,7 +290,6 @@ void main() {
           );
           expect(power.hitTestable(), findsOneWidget);
           if (started) {
-            final session = find.text('This session');
             final heading = tester.renderObject<RenderParagraph>(
               find.descendant(of: session, matching: find.byType(RichText)),
             );
@@ -263,6 +301,57 @@ void main() {
       });
     }
   }
+
+  testWidgets('a paused session without a line never says connected', (
+    tester,
+  ) async {
+    final container = _connectionContainer(true, suspended: true);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const TestApp(locale: Locale('en'), child: VpsHomePage()),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Paused'), findsOneWidget);
+    expect(find.text('Waiting to resume'), findsOneWidget);
+    expect(find.text('Connected'), findsNothing);
+    expect(find.text('Disconnect').hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('the selected line keeps its rate before a long name', (
+    tester,
+  ) async {
+    const node = 'US Los Angeles · Premium long subscription line ×5 Hysteria2';
+    const group = Group(
+      type: GroupType.Selector,
+      name: 'ThirdParty',
+      now: node,
+      all: [Proxy(name: node, type: 'ss')],
+    );
+    tester.view.physicalSize = const Size(332, 350);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final container = _connectionContainer(false, selectedGroup: group);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const TestApp(locale: Locale('en'), child: VpsHomePage()),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    final name = find.textContaining('×5 · Los Angeles');
+    expect(name, findsOneWidget);
+    expect(
+      tester.getRect(name).right,
+      lessThan(tester.getRect(find.text('Connect')).left),
+    );
+    expect(find.text('Connect').hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   for (final started in [false, true]) {
     testWidgets(
