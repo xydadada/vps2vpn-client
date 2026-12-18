@@ -85,8 +85,8 @@ internal class NetworkSelection<N : Any> {
                     (!quality.suspended || network == current)
             }
             .minWithOrNull(
-                compareBy<Map.Entry<N, Link>> { it.value.quality!!.suspended }
-                    .thenBy { it.value.properties!!.dns.isEmpty() }
+                compareBy<Map.Entry<N, Link>> { it.value.properties!!.dns.isEmpty() }
+                    .thenBy { it.value.quality!!.suspended }
                     .thenBy { it.value.quality!!.captive }
                     .thenBy { !it.value.quality!!.validated }
                     .thenBy { it.value.losingUntil > now }
