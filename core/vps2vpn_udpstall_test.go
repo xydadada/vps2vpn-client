@@ -54,7 +54,7 @@ func TestUDPStallAnswerOrDownloadClearsTheWait(t *testing.T) {
 	}
 	tick(stallConn{id: "a", line: "SG TUIC", up: 200})
 	tick(stallConn{id: "a", line: "SG TUIC", up: 200})
-	s.answered("SG TUIC")
+	s.answered(s.networkContext(), "SG TUIC")
 	if got := tick(stallConn{id: "a", line: "SG TUIC", up: 200}); got != nil {
 		t.Fatalf("the probe answered, nothing is waiting: %v", got)
 	}
@@ -145,7 +145,7 @@ func TestUDPStallResetLetsGoButKeepsTheBackoff(t *testing.T) {
 	s.hold("⚡ SG", id, "SG HY2", "SG Reality")
 	s.observe([]stallConn{{id: "a", line: "SG HY2", up: 1}}, func(string) time.Duration { return time.Second })
 	held := s.reset()
-	if held["⚡ SG"] != "SG Reality" || len(s.conns) != 0 || len(s.lines) != 0 {
+	if held["⚡ SG"].on != "SG Reality" || len(s.conns) != 0 || len(s.lines) != 0 {
 		t.Fatalf("reset: held %v, %d conns, %d lines", held, len(s.conns), len(s.lines))
 	}
 	now = now.Add(time.Minute)
