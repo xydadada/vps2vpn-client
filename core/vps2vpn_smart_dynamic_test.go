@@ -158,3 +158,61 @@ func TestVpsSmartIgnoresInactiveSelectionPolicy(t *testing.T) {
 		t.Fatalf("static main route lost smart lines: %+v", got)
 	}
 }
+
+func TestVpsSmartPreservesPolicyBelowAutomaticGroups(t *testing.T) {
+	vpsOn(t)
+	for _, tc := range []struct {
+		name    string
+		rules   []string
+		members []string
+	}{
+		{"first fallback", []string{"MATCH,Final"}, []string{"Filtered"}},
+		{"later fallback", []string{"MATCH,Final"}, []string{"A", "Filtered"}},
+		{"direct match", []string{"MATCH,Auto"}, []string{"Filtered"}},
+		{"implicit main", nil, []string{"Filtered"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := config.DefaultRawConfig()
+			raw.Rule = slices.Clone(tc.rules)
+			raw.Proxy = []map[string]any{
+				{"name": "A", "type": "socks5", "server": "192.0.2.1", "port": 1080},
+				{"name": "B", "type": "socks5", "server": "192.0.2.2", "port": 1080},
+			}
+			raw.ProxyGroup = []map[string]any{
+				{"name": "Final", "type": "select", "proxies": []any{"Auto", "DIRECT"}},
+				{"name": "Auto", "type": "fallback", "proxies": tc.members},
+				{"name": "Filtered", "type": "select", "include-all-proxies": true, "filter": "^B$"},
+			}
+			result := vps2vpnEnhanceResult(raw, 0)
+			cfg, err := vpsParse(t, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := groupNow(t, cfg.Proxies["Final"]); got != "Auto" {
+				t.Errorf("Final = %q, want Auto", got)
+			}
+			if got := groupNow(t, cfg.Proxies["Filtered"]); got != "B" {
+				t.Errorf("Filtered = %q, want B", got)
+			}
+			if len(raw.ProxyGroup) != 3 || !slices.Equal(raw.Rule, tc.rules) {
+				t.Errorf("overrode subscription policy: %+v", result)
+			}
+		})
+	}
+}
+
+func TestVpsSmartWalksAutomaticBranchesOnce(t *testing.T) {
+	groups := []map[string]any{
+		{"name": "Final", "type": "select", "proxies": []any{"Auto", "Pool"}},
+		{"name": "Auto", "type": "url-test", "proxies": []any{"A", "Backup"}},
+		{"name": "Backup", "type": "fallback", "proxies": []string{"Auto", "Pool"}},
+		{"name": "Pool", "type": "select", "proxies": []string{"A", "B"}, "default-selected": "B"},
+	}
+	if i, _, preserve := vpsMainRoute(groups, []string{"MATCH,Final"}); i != 0 || !preserve {
+		t.Fatalf("nested default-selected lost: main=%d preserve=%t", i, preserve)
+	}
+	groups[2]["proxies"] = []any{"Auto", "B"}
+	if i, _, preserve := vpsMainRoute(groups, []string{"MATCH,Final"}); i != 0 || preserve {
+		t.Fatalf("inactive manual option blocked enhancement: main=%d preserve=%t", i, preserve)
+	}
+}
