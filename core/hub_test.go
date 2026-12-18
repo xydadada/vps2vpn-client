@@ -146,6 +146,62 @@ func TestPatchSelectGroupRecoversRemovedGlobalPick(t *testing.T) {
 	}
 }
 
+func TestPatchSelectGroupRespectsGlobalMatchTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name, match, want string
+		dynamic, hidden   bool
+	}{
+		{"static automatic group", "Auto", "Auto", false, false},
+		{"filtered automatic group", "Auto", "Auto", true, false},
+		{"hidden automatic group", "Auto", "DIRECT", true, true},
+		{"manual wrapper", "Final", "Final", false, false},
+		{"node", "B", "B", false, false},
+		{"direct", "DIRECT", "DIRECT", false, false},
+		{"reject", "REJECT", "REJECT", false, false},
+		{"no final rule", "", "Corp", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := config.DefaultRawConfig()
+			raw.Rule = []string{"DOMAIN,corp.invalid,Corp"}
+			if tc.match != "" {
+				raw.Rule = append(raw.Rule, "MATCH,"+tc.match)
+			}
+			raw.Proxy = []map[string]any{
+				{"name": "A", "type": "socks5", "server": "192.0.2.1", "port": 1080},
+				{"name": "B", "type": "socks5", "server": "192.0.2.2", "port": 1080},
+			}
+			auto := map[string]any{"name": "Auto", "type": "url-test", "hidden": tc.hidden}
+			if tc.dynamic {
+				auto["include-all-proxies"] = true
+				auto["filter"] = "^B$"
+			} else {
+				auto["proxies"] = []any{"B"}
+			}
+			raw.ProxyGroup = []map[string]any{
+				{"name": "Corp", "type": "select", "proxies": []any{"A"}},
+				{"name": "Final", "type": "select", "proxies": []any{"Corp", "Auto"}},
+				auto,
+			}
+			cfg, err := vpsParse(t, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tunnel.UpdateProxies(cfg.Proxies, nil)
+			t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+			patchSelectGroup(map[string]string{"GLOBAL": "Gone", "Final": "Auto"}, raw)
+			if got := groupNow(t, cfg.Proxies["GLOBAL"]); got != tc.want {
+				t.Errorf("GLOBAL = %q, want %q", got, tc.want)
+			}
+			if got := groupNow(t, cfg.Proxies["Final"]); got != "Auto" {
+				t.Errorf("restored Final = %q, want Auto", got)
+			}
+			if got := groupNow(t, cfg.Proxies["Auto"]); got != "B" {
+				t.Errorf("Auto = %q, want B", got)
+			}
+		})
+	}
+}
+
 func typeMap(types map[string]constant.AdapterType) func(string) (constant.AdapterType, bool) {
 	return func(name string) (constant.AdapterType, bool) {
 		adapterType, ok := types[name]
