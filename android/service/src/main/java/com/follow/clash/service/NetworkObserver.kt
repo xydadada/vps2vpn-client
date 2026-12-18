@@ -132,6 +132,8 @@ private fun NetworkCapabilities.quality() = NetworkQuality(
     validated = hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
     captive = hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL),
     vpn = hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+    suspended = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+        !hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED),
 )
 
 private const val DNS_PORT = 53

@@ -136,6 +136,81 @@ class NetworkSelectionTest {
     }
 
     @Test
+    fun `paused mobile yields to working unvalidated wifi and resumes once`() {
+        startMobile()
+        join("wifi", wifi.copy(validated = false), wifiDns)
+        assertEquals(unchanged, links.select(1))
+        links.quality("cell", mobile.copy(suspended = true))
+        assertEquals(NetworkChange(wifiDns, reset = true), links.select(2))
+        links.quality("cell", mobile.copy(suspended = true))
+        assertEquals(unchanged, links.select(3))
+        links.quality("cell", mobile)
+        assertEquals(NetworkChange(mobileDns, reset = true), links.select(4))
+        assertEquals(unchanged, links.select(5))
+    }
+
+    @Test
+    fun `empty standby DNS cannot clear a paused link before the standby is ready`() {
+        startMobile()
+        links.quality("cell", mobile.copy(suspended = true))
+        join("wifi", wifi.copy(validated = false, captive = true), emptyList())
+        assertEquals(unchanged, links.select(1))
+        links.quality("wifi", wifi)
+        assertEquals(unchanged, links.select(2))
+        join("wifi", wifi, wifiDns)
+        assertEquals(NetworkChange(wifiDns, reset = true), links.select(3))
+        assertEquals(unchanged, links.select(4))
+    }
+
+    @Test
+    fun `a blocked paused link still yields to the only network without DNS`() {
+        startMobile()
+        links.quality("cell", mobile.copy(suspended = true))
+        join("wifi", wifi, emptyList())
+        links.blocked("cell", true)
+        assertEquals(NetworkChange(emptyList(), reset = true), links.select(1))
+        assertEquals(unchanged, links.select(2))
+    }
+
+    @Test
+    fun `a suspended link without DNS yields to an active link without DNS`() {
+        join("cell", mobile, emptyList())
+        assertEquals(unchanged, links.select(0))
+        links.quality("cell", mobile.copy(suspended = true))
+        join("wifi", wifi, emptyList())
+        assertEquals(NetworkChange(null, reset = true), links.select(1))
+        assertEquals(unchanged, links.select(2))
+    }
+
+    @Test
+    fun `brief suspension alone preserves connections but does not override a block`() {
+        startMobile()
+        links.quality("cell", mobile.copy(suspended = true))
+        join("wifi", wifi.copy(suspended = true), wifiDns)
+        assertEquals(unchanged, links.select(1))
+        links.quality("cell", mobile)
+        assertEquals(unchanged, links.select(2))
+        links.quality("cell", mobile.copy(suspended = true))
+        links.blocked("cell", true)
+        assertEquals(NetworkChange(emptyList(), reset = false), links.select(3))
+        links.blocked("cell", false)
+        assertEquals(unchanged, links.select(4))
+        links.quality("cell", mobile)
+        assertEquals(NetworkChange(mobileDns, reset = true), links.select(5))
+    }
+
+    @Test
+    fun `a newly announced suspended network must resume before supplying DNS`() {
+        join("wifi", wifi.copy(suspended = true), wifiDns)
+        assertEquals(unchanged, links.select(0))
+        startMobile()
+        links.quality("wifi", wifi)
+        assertEquals(NetworkChange(wifiDns, reset = true), links.select(1))
+        links.quality("wifi", wifi.copy(suspended = true))
+        assertEquals(NetworkChange(mobileDns, reset = true), links.select(2))
+    }
+
+    @Test
     fun `older Android can seed state without overwriting callbacks`() {
         links.available("wifi")
         links.fillMissing("wifi", { wifi }, { wifiDns })
