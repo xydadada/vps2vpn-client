@@ -10,8 +10,8 @@ on:
     inputs:
       preview:
         type: choice
-        description: Developer APK. check reads usage, build uses no phone, run requires unbilled, first-free requires no activity in 48h
-        options: [disabled, check, build, run, first-free]
+        description: Developer APK. free-check reads history only, free-run rechecks before one phone, build uses no phone, run requires unbilled, first-free requires idle history
+        options: [disabled, check, build, run, first-free, free-check, free-run]
         default: disabled
       development_run:
         description: 'For preview build/run: completed Android workflow run with a development APK'
@@ -30,12 +30,13 @@ permissions:
   contents: read
   id-token: write
 
+concurrency:
+  group: android-physical-preview
+  cancel-in-progress: false
+
 jobs:
   preview:
-    if: inputs.preview == 'build' || inputs.preview == 'check' || inputs.preview == 'run' || inputs.preview == 'first-free'
-    concurrency:
-      group: android-physical-preview
-      cancel-in-progress: false
+    if: inputs.preview == 'build' || inputs.preview == 'check' || inputs.preview == 'free-check' || inputs.preview == 'run' || inputs.preview == 'first-free' || inputs.preview == 'free-run'
     permissions:
       actions: read
       contents: read
@@ -56,7 +57,7 @@ jobs:
       - name: Test the project checks
         run: python3 -I .github/testlab/project_check_test.py
       - name: Verify the source run and the exact development APK
-        if: inputs.preview != 'check'
+        if: inputs.preview != 'check' && inputs.preview != 'free-check'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.development_run }}
@@ -84,16 +85,16 @@ jobs:
           "$tools/aapt" dump badging check.apk > "$RUNNER_TEMP/dev.txt"
           grep -F "package: name='com.vps2vpn.client.dev'" "$RUNNER_TEMP/dev.txt"
       - uses: actions/setup-java@v6
-        if: inputs.preview != 'check'
+        if: inputs.preview != 'check' && inputs.preview != 'free-check'
         with:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v6
-        if: inputs.preview != 'check'
+        if: inputs.preview != 'check' && inputs.preview != 'free-check'
         with:
           gradle-version: '9.8.0'
       - name: Check the loopback fixture and build the driver
-        if: inputs.preview != 'check'
+        if: inputs.preview != 'check' && inputs.preview != 'free-check'
         working-directory: .github/testlab
         run: |
           javac -d "$RUNNER_TEMP/classes" driver/src/androidTest/java/com/vps2vpn/testlab/PreviewFixture.java tests/PreviewFixtureTest.java
@@ -108,13 +109,13 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v3
         if: inputs.preview != 'build'
       - name: List physical phones without scheduling a test
-        if: inputs.preview != 'build'
+        if: inputs.preview != 'build' && inputs.preview != 'free-check'
         run: |
           gcloud firebase test android models list --project "$PROJECT" \
             --filter='form=PHYSICAL' --format=json > models.json
           jq -r '.[] | [.id, .name, (.supportedVersionIds | join(","))] | @tsv' models.json
-      - name: Read project-wide usage and require idle history for the first free run
-        if: inputs.preview == 'check' || inputs.preview == 'first-free'
+      - name: Check project-wide history against the selected preview limit
+        if: inputs.preview == 'check' || inputs.preview == 'first-free' || inputs.preview == 'free-check' || inputs.preview == 'free-run'
         env:
           PREVIEW: ${{ inputs.preview }}
         run: |
@@ -124,6 +125,9 @@ jobs:
           if [[ "$PREVIEW" == first-free ]]; then
             [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]
             args+=(--require-unused)
+          elif [[ "$PREVIEW" == free-check || "$PREVIEW" == free-run ]]; then
+            [[ "$PREVIEW" == free-check || "$GITHUB_RUN_ATTEMPT" == 1 ]]
+            args+=(--require-free)
           fi
           "$RUNNER_TEMP/query/bin/python" -I .github/testlab/activity.py "${args[@]}"
       - name: Confirm that project billing is disabled for unbilled-only mode
@@ -131,18 +135,23 @@ jobs:
         run: python3 -I .github/testlab/unbilled.py
       - name: Check one physical device with the on-device fixture
         id: phone
-        if: inputs.preview == 'run' || inputs.preview == 'first-free'
+        if: inputs.preview == 'run' || inputs.preview == 'first-free' || inputs.preview == 'free-run'
         env:
+          PREVIEW: ${{ inputs.preview }}
           DEVICE: ${{ inputs.devices }}
         run: |
           set -euo pipefail
           [[ "$DEVICE" =~ ^model=([a-zA-Z0-9_.-]+),version=([0-9]+)$ ]]
           jq -e --arg model "${BASH_REMATCH[1]}" --arg version "${BASH_REMATCH[2]}" \
             'any(.[]; .form == "PHYSICAL" and .id == $model and (.supportedVersionIds | index($version) != null))' models.json
+          driver_args=localPreview=true
+          if [[ "$PREVIEW" == free-run ]]; then
+            driver_args+=,resumePreview=true
+          fi
           gcloud firebase test android run --project "$PROJECT" --type instrumentation \
             --app .github/testlab/driver/build/outputs/apk/debug/driver-debug.apk \
             --test .github/testlab/driver/build/outputs/apk/androidTest/debug/driver-debug-androidTest.apk \
-            --additional-apks check.apk --environment-variables localPreview=true \
+            --additional-apks check.apk --environment-variables "$driver_args" \
             --device "$DEVICE" --timeout 6m --num-flaky-test-attempts 0 \
             --no-record-video --no-performance-metrics \
             --results-dir "preview/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
@@ -151,6 +160,8 @@ jobs:
               exit 1
             }
       - name: Verify three complete rounds and print only the scrubbed result
+        env:
+          PREVIEW: ${{ inputs.preview }}
         if: always() && (steps.phone.outcome == 'failure' || steps.phone.outcome == 'success')
         run: |
           set -euo pipefail
@@ -161,6 +172,10 @@ jobs:
           python3 -I .github/testlab/summary.py raw > summary-preview.txt
           grep -E 'PASS  |NOTE  |AssertionError|FATAL EXCEPTION|ANR in' summary-preview.txt || true
           grep -Fq 'PASS  all three local preview rounds completed' summary-preview.txt
+          if [[ "$PREVIEW" == free-run ]]; then
+            grep -Fq 'PASS  background request and marked 204 confirmed' summary-preview.txt
+            grep -Fq 'PASS  resumed request and marked 204 confirmed' summary-preview.txt
+          fi
 
   testlab:
     if: inputs.preview == 'disabled' || inputs.preview == ''
