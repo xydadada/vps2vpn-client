@@ -19,7 +19,7 @@ Android lib mode:
   task queue and answered from the Core's goroutine, an event batch is encoded on the Core's thread and only sent on
   the main one, `ForceGC` (called from `onLowMemory`/`onTrimMemory`) collects on its own goroutine, and
   `NetworkObserver` refreshes DNS on its own looper. `NetworkSelection` keeps usable DNS while a new link is
-  waiting for validation or portal sign-in. A suspended link yields to an active one. If it is the only link, a
+  waiting for validation or portal sign-in. With equally usable DNS, an active link wins. If a link is alone, a
   temporary pause keeps its existing sockets. The Android bridge publishes a complete resolver list before a network
   reset can start fresh probes. Losing every link defers that reset until connectivity returns.
 - `lib/core/lib.dart` (`CoreLib`) implements the shared Core interface, gates method calls on its connection completer,
