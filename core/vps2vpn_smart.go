@@ -1201,7 +1201,7 @@ func vpsMainRoute(groups []map[string]any, rules []string) (int, []any, bool) {
 		for i, ok := byName[target]; ok && !seen[i]; i, ok = byName[target] {
 			seen[i] = true
 			if !strings.EqualFold(fmt.Sprint(groups[i]["type"]), "select") {
-				if vpsPreserveGroup(groups[i]) {
+				if vpsPreserveRoute(groups, byName, i) {
 					return main, choices, true
 				}
 				break
@@ -1231,9 +1231,34 @@ func vpsMainRoute(groups []map[string]any, rules []string) (int, []any, bool) {
 		if len(members) > 0 && vpsBuiltinOutbound(fmt.Sprint(members[0])) {
 			continue
 		}
-		return i, members, vpsPreserveGroup(g)
+		return i, members, vpsPreserveRoute(groups, byName, i)
 	}
 	return -1, nil, false
+}
+
+// Automatic groups can switch to any member. A selector starts on its first choice.
+func vpsPreserveRoute(groups []map[string]any, byName map[string]int, start int) bool {
+	seen := map[int]bool{start: true}
+	pending := []int{start}
+	for len(pending) > 0 {
+		i := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		g := groups[i]
+		if vpsPreserveGroup(g) {
+			return true
+		}
+		members, _ := vpsSelectMembers(g)
+		if len(members) > 1 && strings.EqualFold(fmt.Sprint(g["type"]), "select") {
+			members = members[:1]
+		}
+		for _, member := range members {
+			if child, ok := byName[fmt.Sprint(member)]; ok && !seen[child] {
+				seen[child] = true
+				pending = append(pending, child)
+			}
+		}
+	}
+	return false
 }
 
 func vpsPreserveGroup(g proxyFields) bool {
