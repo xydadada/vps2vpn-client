@@ -19,7 +19,7 @@ Android lib mode:
   task queue and answered from the Core's goroutine, an event batch is encoded on the Core's thread and only sent on
   the main one, `ForceGC` (called from `onLowMemory`/`onTrimMemory`) collects on its own goroutine, and
   `NetworkObserver` refreshes DNS on its own looper. `NetworkSelection` keeps usable DNS while a new link is
-  waiting for validation or portal sign-in. A suspended link yields to an active one. If it is the only link, a
+  waiting for validation or portal sign-in. With equally usable DNS, an active link wins. If a link is alone, a
   temporary pause keeps its existing sockets. On the same link, a staged change of source addresses within one
   family resets connections once the original sources are gone. IPv6 privacy rotation on a /64 and overlapping
   dual-stack links keep their connections. The Android bridge publishes a complete resolver list before a network
