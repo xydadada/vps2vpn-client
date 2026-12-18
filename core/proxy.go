@@ -221,18 +221,29 @@ func patchSelectGroup(mapping map[string]string, raw *config.RawConfig) {
 			if selector.Set(selected) == nil {
 				continue
 			}
-			// A renamed or removed pick would silently resolve to DIRECT.
-			// Follow the same main selector as smart routing, including its
-			// own restored choice, before listeners start accepting traffic.
-			if i, _ := vpsMainSelector(raw.ProxyGroup, raw.Rule); i >= 0 {
-				main, _ := raw.ProxyGroup[i]["name"].(string)
-				if group, ok := adapterAs[outboundgroup.ProxyGroup](proxies[main]); ok && !group.Hidden() {
-					selected = main
-				}
+			target := globalRecoveryTarget(raw)
+			group, isGroup := adapterAs[outboundgroup.ProxyGroup](proxies[target])
+			if target != "" && (!isGroup || !group.Hidden()) && selector.Set(target) == nil {
+				continue
 			}
+			selected = ""
 		}
 		selector.ForceSet(selected)
 	}
+}
+
+func globalRecoveryTarget(raw *config.RawConfig) string {
+	if raw == nil {
+		return ""
+	}
+	if target := vpsMatchTarget(raw.Rule); target != "" {
+		return target
+	}
+	if i, _ := vpsMainSelector(raw.ProxyGroup, nil); i >= 0 {
+		name, _ := raw.ProxyGroup[i]["name"].(string)
+		return name
+	}
+	return ""
 }
 
 // Tailscale and EasyTier register a DNS client under the proxy name when built
