@@ -141,6 +141,7 @@ func TestHandleGetProfileOutboundsListsOnlyNamesAndTypes(t *testing.T) {
 		t.Fatalf("handleGetProfileOutbounds = %v", err)
 	}
 	want := &ProfileOutbounds{
+		Digest:      profileDigest([]byte(baseProfile)),
 		Proxies:     []ProfileOutbound{{Name: "a", Type: "socks5"}, {Name: "b", Type: "vless"}},
 		ProxyGroups: []ProfileOutbound{{Name: "g", Type: "select"}},
 	}

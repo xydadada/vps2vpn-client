@@ -21,19 +21,26 @@ import (
 // back replaces every other section.
 var profileBaseSections = []string{"proxies", "proxy-groups", "sub-rules"}
 
+var errProfileChanged = &MethodError{Code: "profile_changed", Message: "profile changed while preparing configuration"}
+
+func profileDigest(buf []byte) string {
+	digest := sha256.Sum256(buf)
+	return hex.EncodeToString(digest[:])
+}
+
 func handleGetProfileBase(params PathParams) (*ProfileBase, error) {
 	defer scheduleLoadMemoryRelease()
 	buf, err := readHomeFile(params.Path)
 	if err != nil {
 		return nil, err
 	}
-	digest := sha256.Sum256(buf)
+	digest := profileDigest(buf)
 	raw, err := unmarshalRawConfig(buf)
 	if err != nil {
 		return nil, err
 	}
 	base := &ProfileBase{
-		Digest:      hex.EncodeToString(digest[:]),
+		Digest:      digest,
 		MatchRules:  []string{},
 		Proxies:     len(raw.Proxy),
 		ProxyGroups: len(raw.ProxyGroup),
@@ -58,11 +65,12 @@ func handleGetProfileOutbounds(params PathParams) (*ProfileOutbounds, error) {
 	if err != nil {
 		return nil, err
 	}
+	digest := profileDigest(buf)
 	raw, err := unmarshalRawConfig(buf)
 	if err != nil {
 		return nil, err
 	}
-	return &ProfileOutbounds{Proxies: outboundsOf(raw.Proxy), ProxyGroups: outboundsOf(raw.ProxyGroup)}, nil
+	return &ProfileOutbounds{Digest: digest, Proxies: outboundsOf(raw.Proxy), ProxyGroups: outboundsOf(raw.ProxyGroup)}, nil
 }
 
 func outboundsOf(mappings []map[string]any) []ProfileOutbound {
@@ -138,6 +146,12 @@ func mergeProfileBaseWithOverlayRules(base *SetupBase) (*yaml.Node, int, error) 
 	buf, err := readHomeFile(base.Path)
 	if err != nil {
 		return nil, 0, err
+	}
+	// Hash the exact bytes we will decode. A refresh can atomically replace
+	// the same path after profile.base, even when the selected ID is unchanged.
+	// Older hosts send only the path and overlay.
+	if base.Digest != "" && profileDigest(buf) != base.Digest {
+		return nil, 0, errProfileChanged
 	}
 	if buf, err = age.DecryptBytes(buf); err != nil {
 		return nil, 0, fmt.Errorf("decrypt config error: %w", err)
