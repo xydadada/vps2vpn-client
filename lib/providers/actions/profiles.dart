@@ -587,24 +587,32 @@ class ProfilesAction extends _$ProfilesAction {
     String? label,
     String ageSecretKey = '',
   }) async {
-    _showProfiles();
-    final profile = await globalState.loadingRun(
-      tag: LoadingTag.profiles,
-      () => link.isShareLink
-          ? _fromShareLinks(Profile.normal(label: label), [link])
-          : _withAgeSecretKey(
-              Profile.normal(
-                label: label,
-                url: link,
-              ).copyWith(ageSecretKey: ageSecretKey),
-              _download,
-            ),
-      title: currentAppLocalizations.addProfile,
-    );
-    if (profile != null) {
-      putProfile(profile, select: true);
+    var select = true;
+    final selection = ref.container.listen(currentProfileIdProvider, (_, _) {
+      select = false;
+    });
+    try {
+      _showProfiles();
+      final profile = await globalState.loadingRun(
+        tag: LoadingTag.profiles,
+        () => link.isShareLink
+            ? _fromShareLinks(Profile.normal(label: label), [link])
+            : _withAgeSecretKey(
+                Profile.normal(
+                  label: label,
+                  url: link,
+                ).copyWith(ageSecretKey: ageSecretKey),
+                _download,
+              ),
+        title: currentAppLocalizations.addProfile,
+      );
+      if (profile != null) {
+        putProfile(profile, select: select);
+      }
+      return profile;
+    } finally {
+      selection.close();
     }
-    return profile;
   }
 
   /// Ids are taken up front so the list keeps the order of [links]; the share
