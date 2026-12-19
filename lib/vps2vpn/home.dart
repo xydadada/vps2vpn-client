@@ -531,8 +531,11 @@ class VpsHomePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final firstUse =
-        VpsImportField.compactLayout(context) &&
-        ref.watch(profilesProvider.select((s) => s.isEmpty));
+        ref.watch(profilesProvider.select((s) => s.isEmpty)) &&
+        !ref.watch(isStartProvider);
+    final title = firstUse
+        ? tr(context, '导入订阅', 'Add subscription')
+        : tr(context, '概览', 'Overview');
     final header = <Widget>[
       const VpsTakeoverNotice(),
       const VpsUpdateNotice(),
@@ -544,9 +547,9 @@ class VpsHomePage extends ConsumerWidget {
       if (!Platform.isAndroid) const VpsClipboardOffer(),
       _Hero(firstUse: firstUse),
     ];
-    if (firstUse) {
+    if (firstUse && VpsImportField.compactLayout(context)) {
       return VpsPage(
-        title: tr(context, '导入订阅', 'Add subscription'),
+        title: title,
         action: const VpsLogo(size: 32),
         children: header,
       );
@@ -555,11 +558,10 @@ class VpsHomePage extends ConsumerWidget {
     final mode = ref.watch(patchClashConfigProvider.select((s) => s.mode));
     final tun = ref.watch(patchClashConfigProvider.select((s) => s.tun.enable));
     return VpsPage(
-      title: tr(context, '概览', 'Overview'),
+      title: title,
       children: [
         ...header,
-        const SizedBox(height: 16),
-        const _Stats(),
+        if (!firstUse) ...[const SizedBox(height: 16), const _Stats()],
         const SizedBox(height: 16),
         LayoutBuilder(
           builder: (context, c) {
@@ -665,8 +667,7 @@ class VpsHomePage extends ConsumerWidget {
             );
           },
         ),
-        const SizedBox(height: 16),
-        const _AiStrip(),
+        if (!firstUse) ...[const SizedBox(height: 16), const _AiStrip()],
       ],
     );
   }
@@ -683,7 +684,6 @@ class _Hero extends ConsumerStatefulWidget {
 
 class _HeroState extends ConsumerState<_Hero> {
   late final OutboundIpProbe _probe;
-  final _importField = GlobalKey<VpsImportFieldState>();
 
   static const _connectWindow = Duration(seconds: 15);
   DateTime? _onSince;
@@ -808,8 +808,13 @@ class _HeroState extends ConsumerState<_Hero> {
     final isStart = ref.watch(isStartProvider);
     final suspended = isStart && ref.watch(suspendProvider);
     final on = isStart && !suspended;
-    final hasProfile = ref.watch(profilesProvider.select((s) => s.isNotEmpty));
     if (widget.firstUse) {
+      _exit.steady(null, on: false);
+      if (vpsAmbient.value != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.firstUse) vpsAmbient.value = null;
+        });
+      }
       return VpsCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -823,7 +828,7 @@ class _HeroState extends ConsumerState<_Hero> {
               style: vpsText(p, size: 14, color: p.soft, height: 1.45),
             ),
             const SizedBox(height: 20),
-            VpsImportField(key: _importField, withFile: true),
+            const VpsImportField(withFile: true),
           ],
         ),
       );
@@ -903,15 +908,13 @@ class _HeroState extends ConsumerState<_Hero> {
         !connecting &&
         lineUp &&
         (tunWaiting || tunReady == VpsTunReadiness.unknown);
-    final failure = isStart || !hasProfile ? null : _failure;
+    final failure = isStart ? null : _failure;
     final profileId = ref.watch(currentProfileProvider.select((p) => p?.id));
     final removed =
         !isStart &&
         profileId != null &&
         ref.watch(vpsRemovedProvider).contains(profileId);
-    final (status, statusColor) = !hasProfile
-        ? (tr(context, '未导入订阅', 'No subscription'), p.muted)
-        : block != null
+    final (status, statusColor) = block != null
         ? (vpsAccountBlockReason(context, block), p.bad)
         : removed
         ? (tr(context, '此设备已被移除', 'Device removed'), p.bad)
@@ -938,9 +941,7 @@ class _HeroState extends ConsumerState<_Hero> {
         : (tr(context, '未连接', 'Not connected'), p.muted);
     // Connected, the headline is where you are (the capsule above it says
     // how well); otherwise what to do next.
-    final title = !hasProfile
-        ? tr(context, '导入订阅以开始', 'Import a subscription')
-        : !isStart && (block != null || removed)
+    final title = !isStart && (block != null || removed)
         ? tr(context, '暂时不能连接', "Can't connect for now")
         : failure != null
         ? tr(context, '这次没能连接', 'That did not connect')
@@ -955,9 +956,7 @@ class _HeroState extends ConsumerState<_Hero> {
         : tr(context, '准备就绪', 'Ready');
     // One colour for the whole state: capsule, button, ring and the light
     // behind the window. Null is "not connected": the brand's own colour.
-    final tone = !hasProfile
-        ? null
-        : block != null || removed || failure != null
+    final tone = block != null || removed || failure != null
         ? p.bad
         : connecting
         ? null
@@ -988,14 +987,7 @@ class _HeroState extends ConsumerState<_Hero> {
               color: d < 200 ? p.good : (d < 500 ? p.warn : p.soft),
             ),
           };
-    final sub = !hasProfile
-        ? tr(
-            context,
-            '把订阅链接粘贴到下面的框里，再点击「导入」',
-            'Paste your subscription link into the box below, then '
-                '${vpsClick()} "Import"',
-          )
-        : block != null
+    final sub = block != null
         ? vpsAccountBlockHint(context, block, member: memberNow?.member)
         : removed
         ? tr(context, '处理方法见上方提示。', 'The note above says what to do.')
@@ -1107,23 +1099,16 @@ class _HeroState extends ConsumerState<_Hero> {
             on: on,
             busy: connecting,
             tone: tone ?? p.good,
-            add: !hasProfile,
             size: wide ? 148 : 132,
             off: removed,
-            label: !hasProfile
-                ? tr(context, '导入', 'Import')
-                : connecting && !tunWaiting
+            label: connecting && !tunWaiting
                 ? tr(context, '连接中…', 'Connecting…')
                 : isStart
                 ? tr(context, '断开', 'Disconnect')
                 : failure != null
                 ? tr(context, '重试', 'Retry')
                 : tr(context, '连接', 'Connect'),
-            onTap: !hasProfile
-                ? () => _importField.currentState?.submitOrFill()
-                : connecting && !tunWaiting
-                ? null
-                : _toggle,
+            onTap: connecting && !tunWaiting ? null : _toggle,
           ),
         );
         final head = Column(
@@ -1273,13 +1258,7 @@ class _HeroState extends ConsumerState<_Hero> {
                               head,
                             ],
                           ),
-                    if (hasProfile)
-                      meta
-                    else
-                      Padding(
-                        padding: const EdgeInsets.only(top: 20),
-                        child: VpsImportField(key: _importField),
-                      ),
+                    meta,
                   ],
                 ),
               ),
@@ -1314,7 +1293,6 @@ class _PowerRing extends StatefulWidget {
   const _PowerRing({
     required this.on,
     required this.tone,
-    this.add = false,
     required this.size,
     required this.label,
     required this.onTap,
@@ -1326,7 +1304,6 @@ class _PowerRing extends StatefulWidget {
 
   /// The state's colour once connected (green, amber or red).
   final Color tone;
-  final bool add;
   final double size;
   final String label;
   final VoidCallback? onTap;
@@ -1554,23 +1531,16 @@ class _PowerRingState extends State<_PowerRing> with TickerProviderStateMixin {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  if (widget.add)
-                    VpsIconView(
-                      VpsIcon.plus,
-                      size: s * 0.24,
-                      color: p.accentInk,
-                    )
-                  else
-                    CustomPaint(
-                      size: Size.square(s * 0.2),
-                      painter: _PowerGlyph(
-                        widget.on
-                            ? tone
-                            : off
-                            ? p.muted
-                            : p.accentInk,
-                      ),
+                  CustomPaint(
+                    size: Size.square(s * 0.2),
+                    painter: _PowerGlyph(
+                      widget.on
+                          ? tone
+                          : off
+                          ? p.muted
+                          : p.accentInk,
                     ),
+                  ),
                   SizedBox(height: s * 0.03),
                   Text(
                     widget.label,
