@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:fl_clash/common/preferences.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/features/form/selection_sheet.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/vps2vpn/home.dart';
 import 'package:fl_clash/vps2vpn/node_status.dart';
 import 'package:fl_clash/vps2vpn/servers.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -120,6 +122,15 @@ Future<ProviderContainer> _pumpPage(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  setUpAll(() async {
+    // Exercise the same group and action widths as the shipped UI.
+    final font = FontLoader('Inter');
+    for (final weight in ['Regular', 'Medium', 'SemiBold']) {
+      font.addFont(rootBundle.load('assets/fonts/Inter-$weight.ttf'));
+    }
+    await font.load();
+  });
+
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await preferences.rebind();
@@ -179,8 +190,8 @@ void main() {
       final container = await _pumpPage(
         tester,
         groups: [
-          for (var i = 1; i <= 8; i++)
-            Group(name: 'Region 0$i', type: GroupType.Selector),
+          for (var i = 10; i <= 21; i++)
+            Group(name: 'Region $i', type: GroupType.Selector),
         ],
       );
       final horizontal = find.byWidgetPredicate(
@@ -189,14 +200,14 @@ void main() {
             widget.scrollDirection == Axis.horizontal,
       );
       expect(horizontal, findsNothing);
-      await tester.tap(find.text('Region 08'));
+      await tester.tap(find.text('Region 21'));
       await tester.pumpAndSettle();
 
       tester.view.physicalSize = const Size(700, 800);
       await tester.pumpAndSettle();
       expect(horizontal, findsOneWidget);
       final viewport = tester.getRect(horizontal);
-      final chosen = tester.getRect(find.text('Region 08'));
+      final chosen = tester.getRect(find.text('Region 21'));
       expect(chosen.left, greaterThanOrEqualTo(viewport.left));
       expect(chosen.right, lessThanOrEqualTo(viewport.right));
 
@@ -584,4 +595,64 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  for (final locale in ['en', 'zh']) {
+    testWidgets('compact group picker keeps long names accessible ($locale)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(364, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      const long = 'International roaming and streaming · Southeast Asia × 2';
+      await _pumpPage(
+        tester,
+        locale: Locale(locale),
+        groups: [
+          for (final name in ['Main', long, 'Cloud', 'Media', 'Manual', 'Asia'])
+            Group(name: name, type: GroupType.Selector),
+        ],
+      );
+      expect(find.text('Cloud'), findsNothing);
+      await tester.tap(find.text('Main'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SelectionSheet<String>), findsOneWidget);
+      expect(tester.widget<Text>(find.text(long)).maxLines, isNull);
+      await tester.tap(find.text(long));
+      await tester.pumpAndSettle();
+      expect(find.byType(SelectionSheet<String>), findsNothing);
+      final sort = find.text(locale == 'zh' ? '延迟从低到高' : 'Fastest first');
+      await tester.tap(sort);
+      await tester.pumpAndSettle();
+      final listed = find.text(locale == 'zh' ? '订阅原顺序' : 'As subscribed');
+      await tester.tap(listed);
+      await tester.pumpAndSettle();
+      expect(listed, findsOneWidget);
+      expect(sort, findsNothing);
+      expect(find.text(long), findsOneWidget);
+      // The sort choice is shared across page instances.
+      await tester.tap(listed);
+      await tester.pumpAndSettle();
+      await tester.tap(sort);
+      await tester.pumpAndSettle();
+      expect(sort, findsOneWidget);
+      for (final scale in [1.0, 1.5, 2.0]) {
+        tester.view.physicalSize = Size(scale == 1.5 ? 320 : 364, 800);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await tester.pumpAndSettle();
+        final selected = tester.getRect(find.text(long));
+        expect(selected.width, greaterThan(90));
+        expect(selected.overlaps(tester.getRect(sort)), isFalse);
+        expect(tester.takeException(), isNull);
+      }
+      await tester.tap(find.text(long));
+      await tester.pumpAndSettle();
+      expect(find.byType(SelectionSheet<String>), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(SelectionSheet<String>), findsNothing);
+      expect(find.text(long), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
