@@ -139,6 +139,125 @@ void main() {
     },
   );
 
+  test(
+    'a reset supersedes a late failure and coalesces fresh checks',
+    () async {
+      final started = Completer<void>();
+      final previous = Completer<bool>();
+      final reports = <bool>[];
+      final ages = <Duration>[];
+      var activeChecks = 0;
+      final watch = VpsLineWatch(
+        active: () async => ++activeChecks <= 3,
+        lines: () async => [line],
+        probe: (_, age) async {
+          ages.add(age);
+          if (ages.length < 3) return false;
+          if (ages.length == 3) {
+            started.complete();
+            return previous.future;
+          }
+          return true;
+        },
+        report: (_, ok) async {
+          reports.add(ok);
+          return true;
+        },
+      );
+      addTearDown(watch.dispose);
+      await watch.checkNow();
+      await watch.checkNow();
+      final run = watch.checkNow();
+      await started.future;
+      for (var i = 0; i < 10; i++) {
+        expect(watch.checkNow(fresh: true), same(run));
+      }
+      expect(ages, hasLength(3));
+      previous.complete(false);
+      await run;
+      expect(reports, isEmpty);
+      expect(activeChecks, 3);
+      expect(ages, [
+        watch.interval,
+        watch.interval,
+        watch.interval,
+        Duration.zero,
+      ]);
+    },
+  );
+
+  test('a reset during an old line lookup retries even if it fails', () async {
+    final lookup = Completer<List<VpsWatchedLine>?>();
+    final started = Completer<void>();
+    final ages = <Duration>[];
+    var calls = 0;
+    final watch = VpsLineWatch(
+      lines: () async {
+        if (++calls > 1) return [line];
+        started.complete();
+        return lookup.future;
+      },
+      probe: (_, age) async {
+        ages.add(age);
+        return true;
+      },
+      report: (_, _) async => true,
+    );
+    addTearDown(watch.dispose);
+    final run = watch.checkNow(fresh: true);
+    await started.future;
+    expect(watch.checkNow(fresh: true), same(run));
+    lookup.completeError(StateError('previous network'));
+    await run;
+    expect(ages, [Duration.zero]);
+    await watch.checkNow();
+    expect(ages.last, watch.interval);
+  });
+
+  test('an idle reset waits for traffic before using a fresh probe', () async {
+    final ages = <Duration>[];
+    var active = false;
+    final watch = VpsLineWatch(
+      active: () async => active,
+      lines: () async => [line],
+      probe: (_, age) async {
+        ages.add(age);
+        return true;
+      },
+      report: (_, _) async => true,
+    );
+    addTearDown(watch.dispose);
+    await watch.checkNow(fresh: true);
+    await watch.checkNow();
+    expect(ages, isEmpty);
+    active = true;
+    await watch.checkNow();
+    await watch.checkNow();
+    expect(ages, [Duration.zero, watch.interval]);
+  });
+
+  test('a reset queued behind a probe cannot revive a closed watch', () async {
+    final previous = Completer<bool>();
+    final started = Completer<void>();
+    var calls = 0;
+    final watch = VpsLineWatch(
+      lines: () async => [line],
+      probe: (_, _) async {
+        calls++;
+        started.complete();
+        return previous.future;
+      },
+      report: (_, _) async => true,
+    );
+    final run = watch.checkNow();
+    await started.future;
+    expect(watch.checkNow(fresh: true), same(run));
+    watch.dispose();
+    previous.complete(false);
+    await run;
+    expect(calls, 1);
+  });
+
   test('different subscriptions never share a failure threshold', () async {
     var reports = 0;
     VpsLineWatch make() => VpsLineWatch(

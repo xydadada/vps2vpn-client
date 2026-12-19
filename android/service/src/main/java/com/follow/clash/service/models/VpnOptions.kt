@@ -60,6 +60,17 @@ fun VpnOptions.getIpv6RouteAddress(): List<CIDR> = routeAddress
     .map(String::toCIDR)
     .filter { it.address is Inet6Address }
 
+// An empty wire list is the unconfigured default. In a non-empty plan a
+// missing family was explicitly excluded. Never broaden a rejected plan.
+internal fun VpnOptions.installRoutes(ipv6: Boolean, add: (InetAddress, Int) -> Unit) {
+    if (routeAddress.isEmpty()) {
+        add(InetAddress.getByName(if (ipv6) "::" else "0.0.0.0"), 0)
+        return
+    }
+    val routes = if (ipv6) getIpv6RouteAddress() else getIpv4RouteAddress()
+    routes.forEach { add(it.address, it.prefixLength) }
+}
+
 fun String.toCIDR(): CIDR {
     val parts = split("/")
     require(parts.size == 2) { "Invalid CIDR format: $this" }

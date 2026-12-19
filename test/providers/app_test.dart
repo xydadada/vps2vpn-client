@@ -391,6 +391,43 @@ void main() {
       });
     });
 
+    test('retains only delay samples for active proxies', () {
+      const url = 'https://test.example';
+      final notifier = container.read(delayDataSourceProvider.notifier);
+      notifier.setDelays([
+        const Delay(name: 'Active', url: url, value: 10),
+        const Delay(name: 'Retired', url: url, value: 20),
+        const Delay(name: 'Other', url: 'https://other.example', value: 30),
+      ]);
+
+      var changes = 0;
+      container.listen(delayDataSourceProvider, (_, _) => changes++);
+      notifier.retainProxies(const {'Active', 'Other'}.contains);
+      notifier.retainProxies(const {'Active', 'Other'}.contains);
+      expect(changes, 1);
+
+      expect(container.read(delayDataSourceProvider), {
+        url: {'Active': 10},
+        'https://other.example': {'Other': 30},
+      });
+    });
+
+    test('clears owned delay samples after a full setup reset', () {
+      final notifier = container.read(delayDataSourceProvider.notifier);
+      notifier.setDelay(
+        const Delay(name: 'Retired', url: 'https://test.example', value: 20),
+      );
+
+      notifier.clear();
+      expect(container.read(delayDataSourceProvider), isEmpty);
+      notifier.setDelay(
+        const Delay(name: 'New', url: 'https://test.example', value: 10),
+      );
+      expect(container.read(delayDataSourceProvider), {
+        'https://test.example': {'New': 10},
+      });
+    });
+
     test('applies a batch of delays as one state change', () {
       const url = 'https://test.example';
       final changes = <DelayMap>[];

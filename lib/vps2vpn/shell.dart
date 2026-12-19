@@ -22,7 +22,8 @@ import 'package:fl_clash/vps2vpn/servers.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:prism_ui/prism_ui.dart' show SliverPrismList;
+import 'package:prism_ui/prism_ui.dart'
+    show SliverPrismList, sheetScrollController;
 import 'package:prism_ui/prism_ui.dart' show Theme;
 
 /// The open tab; pages switch it (e.g. the home button opens "Me").
@@ -37,8 +38,16 @@ const vpsTabCheck = 2;
 const vpsTabClaude = 3;
 const vpsTabMe = 4;
 
-class VpsShell extends StatelessWidget {
+class VpsShell extends StatefulWidget {
   const VpsShell({super.key});
+
+  @override
+  State<VpsShell> createState() => _VpsShellState();
+}
+
+class _VpsShellState extends State<VpsShell> {
+  // Move the existing page between the sidebar and bottom bar layouts.
+  final _bodyKey = GlobalKey();
 
   /// Ctrl+1 to Ctrl+5 (⌘ on macOS) open the pages in the sidebar's order.
   static final _shortcuts = <ShortcutActivator, VoidCallback>{
@@ -64,6 +73,7 @@ class VpsShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     // Our pages sit outside prism_ui's Scaffold, so give them the app's font
     // (and no debug underline) here.
     final page = DefaultTextStyle(
@@ -76,6 +86,7 @@ class VpsShell extends StatelessWidget {
       child: VpsBackdrop(
         // Pages and the tab bar keep clear of Android's system bars.
         child: SafeArea(
+          minimum: EdgeInsets.only(bottom: keyboard),
           child: LayoutBuilder(
             builder: (context, c) {
               final wide = c.maxWidth >= _wideFrom;
@@ -83,13 +94,13 @@ class VpsShell extends StatelessWidget {
                 valueListenable: vpsTab,
                 builder: (context, tab, _) {
                   final body = AnimatedSwitcher(
+                    key: _bodyKey,
                     duration: vpsTime(context, VpsMotion.medium),
                     switchInCurve: VpsMotion.settle,
-                    // Pages fill the area and start at the top, short or long.
-                    layoutBuilder: (current, previous) => Stack(
-                      fit: StackFit.expand,
-                      children: [...previous, ?current],
-                    ),
+                    // Cross-fading two pages superimposes their headings and
+                    // text. Only the incoming page slides and fades in.
+                    layoutBuilder: (current, _) =>
+                        SizedBox.expand(child: current),
                     transitionBuilder: (child, a) => FadeTransition(
                       opacity: a,
                       child: SlideTransition(
@@ -110,28 +121,48 @@ class VpsShell extends StatelessWidget {
                       ],
                     );
                   }
-                  return Stack(
+                  final background = VpsPalette.of(context).bg;
+                  final margin = c.maxWidth < 360 ? 8.0 : 16.0;
+                  // Give the page its own scroll viewport. No buttons or
+                  // half-lines can show through or below the navigation.
+                  return Column(
                     children: [
-                      // Pages run under the glass bar, as its acrylic
-                      // expects, and pad their end by the bar so the last
-                      // card scrolls clear of it; cut off at the bar's top
-                      // edge, a card read as broken at small sizes (#398).
-                      Positioned.fill(
-                        child: MediaQuery(
-                          data: MediaQuery.of(context).copyWith(
-                            padding: MediaQuery.paddingOf(
-                              context,
-                            ).copyWith(bottom: _barClearance),
+                      Expanded(
+                        child: ClipRect(
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              body,
+                              if (keyboard == 0)
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  bottom: 0,
+                                  height: 18,
+                                  child: IgnorePointer(
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: [
+                                            background.withValues(alpha: 0),
+                                            background,
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
-                          child: body,
                         ),
                       ),
-                      Positioned(
-                        left: 16,
-                        right: 16,
-                        bottom: 16,
-                        child: _BottomNav(tab: tab),
-                      ),
+                      if (keyboard == 0)
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(margin, 6, margin, 8),
+                          child: _BottomNav(tab: tab),
+                        ),
                     ],
                   );
                 },
@@ -147,10 +178,6 @@ class VpsShell extends StatelessWidget {
     );
   }
 }
-
-/// The floating bar (66 tall, 16 off the bottom) and a gap above it: the
-/// bottom padding pages get, so their last card scrolls clear of the bar.
-const _barClearance = 90.0;
 
 const _wideFrom = 760.0;
 const _sideWidth = 224.0;
@@ -226,13 +253,32 @@ List<(VpsIcon, String)> _tabs(BuildContext context) => [
   (VpsIcon.me, tr(context, '设置', 'Settings')),
 ];
 
-class _SideNav extends ConsumerWidget {
+class _SideNav extends StatefulWidget {
   const _SideNav({required this.tab});
 
   final int tab;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  State<_SideNav> createState() => _SideNavState();
+}
+
+class _SideNavState extends State<_SideNav> {
+  late final ScrollController _scroll;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll = sheetScrollController(context);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
     // Frosted glass, like the macOS sidebar: the state's light behind the
     // window shows through, blurred, so the sidebar sits above the content
@@ -247,7 +293,19 @@ class _SideNav extends ConsumerWidget {
             border: Border(right: BorderSide(color: p.line)),
           ),
           padding: const EdgeInsets.fromLTRB(16, 22, 16, 18),
-          child: _sideColumn(context, p),
+          child: LayoutBuilder(
+            builder: (context, bounds) => SingleChildScrollView(
+              controller: _scroll,
+              clipBehavior: Clip.none,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: bounds.maxHeight),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [_sideColumn(context, p), const _SideStatus()],
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -297,12 +355,10 @@ class _SideNav extends ConsumerWidget {
             child: _NavItem(
               icon: icon,
               label: label,
-              selected: i == tab,
+              selected: i == widget.tab,
               onTap: () => vpsTab.value = i,
             ),
           ),
-        const Spacer(),
-        const _SideStatus(),
       ],
     );
   }
@@ -564,41 +620,25 @@ class _BottomNav extends StatelessWidget {
       borderRadius: BorderRadius.circular(VpsRadius.large),
       side: BorderSide(color: p.line),
     );
-    // Acrylic, as Fluent and iOS do for a bar floating over content: the
-    // page scrolls by underneath, blurred.
-    return DecoratedBox(
+    return Container(
+      height: 66,
+      padding: const EdgeInsets.all(6),
       decoration: ShapeDecoration(
+        color: p.card,
         shape: shape,
-        shadows: [
-          BoxShadow(
-            color: const Color(0xFF000000).withValues(alpha: 0.22),
-            blurRadius: 28,
-            offset: const Offset(0, 10),
-          ),
-        ],
+        shadows: p.raise,
       ),
-      child: ClipRSuperellipse(
-        borderRadius: BorderRadius.circular(VpsRadius.large),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
-          child: Container(
-            height: 66,
-            padding: const EdgeInsets.all(6),
-            decoration: ShapeDecoration(
-              color: p.card.withValues(alpha: p.dark ? 0.72 : 0.78),
-              shape: shape,
-            ),
-            child: _bar(context, p),
-          ),
-        ),
-      ),
+      child: _bar(context, p),
     );
   }
 
   Widget _bar(BuildContext context, VpsPalette p) {
+    final width = MediaQuery.sizeOf(context).width;
+    final compact = width < 390;
+    final tabs = _tabs(context);
     return Row(
       children: [
-        for (final (i, (icon, label)) in _tabs(context).indexed)
+        for (final (i, (icon, label)) in tabs.indexed)
           Expanded(
             child: VpsPressable(
               onTap: () => vpsTab.value = i,
@@ -606,6 +646,7 @@ class _BottomNav extends StatelessWidget {
               child: _TabFill(
                 selected: i == tab,
                 radius: VpsRadius.large,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -615,13 +656,27 @@ class _BottomNav extends StatelessWidget {
                       color: i == tab ? p.accent : p.muted,
                     ),
                     const SizedBox(height: 3),
-                    Text(
-                      label,
-                      style: vpsText(
-                        p,
-                        size: 11,
-                        weight: FontWeight.w600,
-                        color: i == tab ? p.text : p.soft,
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          compact && i == vpsTabHome
+                              ? tr(context, '概览', 'Home')
+                              : label,
+                          semanticsLabel: label,
+                          maxLines: 1,
+                          textScaler: MediaQuery.textScalerOf(
+                            context,
+                          ).clamp(maxScaleFactor: compact ? 1.1 : 1.3),
+                          style: vpsText(
+                            p,
+                            size: 11,
+                            weight: i == tab
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            color: i == tab ? p.accent : p.soft,
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -634,8 +689,7 @@ class _BottomNav extends StatelessWidget {
   }
 }
 
-/// Page frame: big title, optional action, scrolling body with room for the
-/// floating tab bar on narrow windows.
+/// Page frame with a title, optional actions and a scrolling body.
 class VpsPage extends StatelessWidget {
   const VpsPage({
     super.key,
@@ -663,9 +717,15 @@ class VpsPage extends StatelessWidget {
       builder: (context, c) {
         final wide = c.maxWidth >= 600;
         final side = wide ? 36.0 : 16.0;
-        // Narrow, the actions keep the title's row and the subtitle runs the
-        // full width under both.
-        final under = !wide && action != null && subtitle != null;
+        final short = !wide && MediaQuery.sizeOf(context).height < 480;
+        // A Wrap inside a Row gets unbounded width. Move text actions
+        // below the title when there is little room for both.
+        final separate =
+            action != null &&
+            subtitle != null &&
+            (c.maxWidth < 380 ||
+                (!wide && MediaQuery.textScalerOf(context).scale(14) > 16));
+        final under = !wide && !separate && action != null && subtitle != null;
         final note = subtitle == null
             ? null
             : Padding(
@@ -677,10 +737,13 @@ class VpsPage extends StatelessWidget {
               );
         final padding = EdgeInsets.fromLTRB(
           side,
-          wide ? 30 : 18,
+          wide
+              ? 30
+              : short
+              ? 8
+              : 18,
           side,
-          // Below 760 the floating bar's clearance comes as bottom padding.
-          (MediaQuery.sizeOf(context).width < 760 ? 10 : 36) +
+          (MediaQuery.sizeOf(context).width < _wideFrom ? 24 : 36) +
               MediaQuery.paddingOf(context).bottom,
         );
         Widget column(Widget child) => Center(
@@ -715,11 +778,15 @@ class VpsPage extends StatelessWidget {
                       ],
                     ),
                   ),
-                  ?action,
+                  if (!separate) ?action,
                 ],
               ),
+              if (separate) ...[
+                const SizedBox(height: 10),
+                Align(alignment: Alignment.centerLeft, child: action),
+              ],
               if (under) ?note,
-              const SizedBox(height: 22),
+              SizedBox(height: short ? 8 : 22),
               const VpsErrorNotice(),
               // Blocks arrive one after another, top to bottom.
               for (final (i, child) in children.indexed)

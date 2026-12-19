@@ -5,8 +5,10 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/vps2vpn/flags.dart';
-import 'package:fl_clash/vps2vpn/home.dart' show mainGroup;
+import 'package:fl_clash/vps2vpn/home.dart'
+    show vpsMainGroupProvider, vpsServerNow;
 import 'package:flutter/foundation.dart' show VoidCallback;
+import 'package:riverpod/riverpod.dart';
 import 'package:rust_api/tray.dart';
 
 /// Whole system (virtual adapter) or the system proxy: exactly one of them.
@@ -17,6 +19,63 @@ void vpsUseWholeSystem(ProviderReader read, bool whole) {
   read(
     networkSettingProvider.notifier,
   ).update((s) => s.copyWith(systemProxy: !whole));
+}
+
+// TrayState deliberately drops runtime selections. Only the live route matters here.
+final vpsTrayLineProvider = Provider<({String? line, String server})?>((ref) {
+  if (vps2vpnUpstreamUi ||
+      ref.watch(appSettingProvider.select((s) => s.advancedMode)) ||
+      !ref.watch(isStartProvider) ||
+      ref.watch(suspendProvider)) {
+    return null;
+  }
+  final main = ref.watch(vpsMainGroupProvider);
+  if (main == null) return null;
+  final groups = ref.watch(groupsProvider);
+  final live = groups.getGroup(main.name);
+  final server = vpsServerNow(groups, live);
+  if (server == null ||
+      server == 'PASS' ||
+      server == 'COMPATIBLE' ||
+      server == vpsSmartGroupName ||
+      server == vpsAIGroupName) {
+    return null;
+  }
+  final line = switch (live?.now) {
+    vpsSmartGroupName || vpsAIGroupName => live?.now,
+    _ => null,
+  };
+  return (line: line, server: server);
+});
+
+String _trayStatus(
+  TrayState state,
+  ProviderReader read, {
+  bool compact = false,
+}) {
+  final zh = currentAppLocalizations.localeName.startsWith('zh');
+  String say(String cn, String en) => zh ? cn : en;
+  if (!state.isStart) return say('未连接', 'Not connected');
+  if (state.suspended) return say('已暂停', 'Paused');
+  final route = read(vpsTrayLineProvider);
+  if (route == null) return say('线路待确认', 'Route unconfirmed');
+  final scope = state.mode == Mode.global
+      ? say('全局', 'Global')
+      : say('主线路', 'Main route');
+  switch (route.server) {
+    case 'DIRECT':
+      return '$scope · ${say('直连', 'Direct')}';
+    case 'REJECT' || 'REJECT-DROP':
+      return '$scope · ${say('流量被拦截', 'Traffic blocked')}';
+  }
+  final connected = say('已连接', 'Connected');
+  if (compact) return connected;
+  final line = switch (route.line) {
+    vpsSmartGroupName => say('智能线路', 'Smart line'),
+    vpsAIGroupName => say('AI 专线', 'AI line'),
+    _ => null,
+  };
+  return [connected, ?line, route.server].join(' · ');
 }
 
 /// The tray menu in simple mode, in the app's own words: where things stand,
@@ -31,30 +90,9 @@ List<TrayMenuItem>? vpsTrayMenu({
   if (vps2vpnAdvancedMode || vps2vpnUpstreamUi) return null;
   final zh = currentAppLocalizations.localeName.startsWith('zh');
   String say(String cn, String en) => zh ? cn : en;
-  final group = mainGroup(state.groups, mode: state.mode);
-  // A saved pick the group no longer lists (the smart line switched off, a
-  // node renamed by an update) is not what runs: the window shows the
-  // group's live choice then, and so does the tray.
-  final picked = group?.getCurrentSelectedName(
-    state.selectedMap[group.name] ?? '',
-  );
-  final line = switch (picked) {
-    null || '' => null,
-    vpsSmartGroupName => say('智能线路', 'Smart line'),
-    vpsAIGroupName => say('AI 专线', 'AI line'),
-    final name => name,
-  };
   final download = read(updateDownloadStateProvider);
-  final status = !state.isStart
-      ? say('未连接', 'Not connected')
-      : state.suspended
-      ? say('已暂停', 'Paused')
-      : say('已连接', 'Connected');
   return [
-    TrayMenuAction(
-      label: state.isStart && line != null ? '$status · $line' : status,
-      enabled: false,
-    ),
+    TrayMenuAction(label: _trayStatus(state, read), enabled: false),
     const TrayMenuSeparator(),
     TrayMenuAction(
       label: state.isStart ? say('断开', 'Disconnect') : say('连接', 'Connect'),
@@ -109,13 +147,7 @@ List<TrayMenuItem>? vpsTrayMenu({
 }
 
 /// The tray's hover text: the app's name and whether it is connected.
-String vpsTrayTip(TrayState state, String appName) {
+String vpsTrayTip(TrayState state, String appName, ProviderReader read) {
   if (vps2vpnAdvancedMode || vps2vpnUpstreamUi) return appName;
-  final zh = currentAppLocalizations.localeName.startsWith('zh');
-  final status = !state.isStart
-      ? (zh ? '未连接' : 'Not connected')
-      : state.suspended
-      ? (zh ? '已暂停' : 'Paused')
-      : (zh ? '已连接' : 'Connected');
-  return '$appName · $status';
+  return '$appName · ${_trayStatus(state, read, compact: true)}';
 }

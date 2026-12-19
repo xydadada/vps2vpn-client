@@ -733,6 +733,55 @@ class ServiceStateMachineTest {
     }
 
     @Test
+    fun `a revoke while the VPN binds cannot leave a stopped tunnel marked running`() = runTest {
+        val host = FakeHost(backgroundScope)
+        val machine = ServiceStateMachine(host)
+        machine.syncSharedState(configuredState())
+        val states = mutableListOf<RunState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            machine.runState.toList(states)
+        }
+        host.beforeStartService = {
+            machine.syncSharedState(configuredState(enable = false))
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                machine.handleVpnRevokeAction()
+            }
+        }
+
+        assertFalse(machine.requestStart().await())
+        testScheduler.runCurrent()
+
+        assertFalse(states.contains(RunState.STARTED))
+        assertFalse(machine.isRunRequested)
+        assertEquals(RunState.STOPPED, machine.runState.value)
+        assertEquals(0L, machine.awaitRunTime())
+        assertEquals(null, host.runtime)
+        assertEquals(1, host.stoppedNotifications)
+    }
+
+    @Test
+    fun `a revoke from the old VPN cannot cancel a switch to proxy mode`() = runTest {
+        val host = FakeHost(backgroundScope)
+        val machine = ServiceStateMachine(host)
+        machine.syncSharedState(configuredState())
+        assertTrue(machine.requestStart().await())
+        machine.syncSharedState(configuredState(enable = false))
+        host.beforeStartService = {
+            machine.syncSharedState(configuredState())
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                machine.handleVpnRevokeAction()
+            }
+        }
+
+        assertTrue(machine.requestStart().await())
+        testScheduler.runCurrent()
+
+        assertEquals(RunState.STARTED, machine.runState.value)
+        assertEquals(false, host.runtime?.vpn)
+        assertEquals(0, host.stoppedNotifications)
+    }
+
+    @Test
     fun `a revoke stops the vpn service even with Flutter attached`() = runTest {
         val host = FakeHost(backgroundScope)
         val machine = ServiceStateMachine(host)

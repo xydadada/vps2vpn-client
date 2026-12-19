@@ -911,7 +911,7 @@ Future<VpsMemberResult?> fetchMember(
     if (scope?.closed == true) return null;
     try {
       final (code, text) = await _send(
-        base.resolve('me'),
+        base.resolve('me?part=client'),
         proxyPort: port,
         proxyAuth: port == null ? null : proxyAuth,
         scope: scope,
@@ -1055,6 +1055,7 @@ class VpsFeedbackItem {
     this.done = false,
     this.answer = '',
     this.answeredAt,
+    this.unread,
   });
 
   final int id;
@@ -1063,6 +1064,7 @@ class VpsFeedbackItem {
   final bool done;
   final String answer;
   final DateTime? answeredAt;
+  final bool? unread;
 
   static List<VpsFeedbackItem>? listFromJson(Object? json) {
     if (json is! Map || json['items'] is! List) return null;
@@ -1076,6 +1078,7 @@ class VpsFeedbackItem {
             done: item['status'] == 'done',
             answer: '${item['answer'] ?? ''}',
             answeredAt: _panelTimestamp(item['answered_at']),
+            unread: item['unread'] is bool ? item['unread'] as bool : null,
           ),
     ];
   }
@@ -1421,30 +1424,30 @@ Future<List<VpsWatchedLine>?> vpsCollectWatchedLines(
           .firstOrNull ??
       groups.first;
   final head = smart ?? fallback;
-  final listed = <Group>[];
-  for (var i = -1; i < listed.length; i++) {
-    final from = i < 0 ? head : listed[i];
-    for (final g in groups) {
-      if (g.name != head.name &&
-          !listed.contains(g) &&
-          from.all.any((p) => p.name == g.name)) {
-        listed.add(g);
-      }
+  final positions = {for (final (i, g) in groups.indexed) g.name: i};
+  final listed = {head.name};
+  final candidates = [head];
+  for (var i = 0; i < candidates.length; i++) {
+    final children = <int>[];
+    for (final proxy in candidates[i].all) {
+      final index = positions[proxy.name];
+      if (index != null && listed.add(proxy.name)) children.add(index);
+    }
+    // The first group to list a shared line supplies its test URL.
+    children.sort();
+    for (final index in children) {
+      candidates.add(groups[index]);
     }
   }
-  final candidates = [
-    head,
-    ...listed,
-    if (smart == null)
-      for (final g in groups)
-        if (g.name != head.name && !listed.contains(g)) g,
-  ];
+  if (smart == null) {
+    candidates.addAll(groups.where((g) => !listed.contains(g.name)));
+  }
   final lines = <VpsWatchedLine>[];
   final seen = <String>{};
   for (final (i, group) in candidates.indexed) {
     final testUrl = group.testUrl ?? defaultTestUrl;
     for (final proxy in group.all) {
-      if (!seen.add(proxy.name)) continue;
+      if (positions.containsKey(proxy.name) || !seen.add(proxy.name)) continue;
       final def = await define(proxy.name);
       if (!alive()) return null;
       if (def == null) continue;
@@ -1460,7 +1463,7 @@ Future<List<VpsWatchedLine>?> vpsCollectWatchedLines(
         ),
       );
     }
-    if (smart == null && i >= listed.length && lines.isNotEmpty) break;
+    if (smart == null && i + 1 >= listed.length && lines.isNotEmpty) break;
   }
   return lines;
 }

@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -23,6 +24,33 @@ var (
 	testURL                 atomic.Pointer[string]
 	missingDelayTestProxyAt atomic.Int64
 )
+
+type delayProbeKey struct{ name, url string }
+
+var manualProbes = struct {
+	sync.Mutex
+	active map[delayProbeKey]int
+}{active: make(map[delayProbeKey]int)}
+
+func beginManualProbe(key delayProbeKey) func() {
+	manualProbes.Lock()
+	manualProbes.active[key]++
+	manualProbes.Unlock()
+	return func() {
+		manualProbes.Lock()
+		defer manualProbes.Unlock()
+		manualProbes.active[key]--
+		if manualProbes.active[key] == 0 {
+			delete(manualProbes.active, key)
+		}
+	}
+}
+
+func manualProbeActive(key delayProbeKey) bool {
+	manualProbes.Lock()
+	defer manualProbes.Unlock()
+	return manualProbes.active[key] > 0
+}
 
 func setTestURL(url string) {
 	if url == "" {
@@ -114,6 +142,8 @@ func handleTestDelay(params *TestDelayParams) *Delay {
 		result.Status = status
 		return result
 	}
+	finish := beginManualProbe(delayProbeKey{proxy.Name(), url})
+	defer finish()
 	delay, err := proxy.URLTest(ctx, url, options.expectedStatus)
 	if err == nil && delay > 0 && options.expectedStatus != nil && !proxy.AliveForTestUrl(url) {
 		result.Kind = delayStatusRejected

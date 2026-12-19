@@ -22,8 +22,19 @@ class _VpnContainerState extends ConsumerState<VpnManager> {
   @override
   void initState() {
     super.initState();
+    ref.listenManual(vpnOptionsProvider.select((state) => state.error), (
+      _,
+      error,
+    ) {
+      if (error is InvalidVpnRoutes &&
+          ref.read(runningVpnOptionsProvider) != null) {
+        dialogs.showBanner(error.message, level: BannerLevel.error);
+      }
+    });
     ref.listenManual(
-      vpnOptionsProvider.select((state) => state.value?.effective),
+      vpnOptionsProvider.select(
+        (state) => state.hasError ? null : state.value?.effective,
+      ),
       (prev, next) {
         final running = ref.read(runningVpnOptionsProvider)?.effective;
         if (next != null &&

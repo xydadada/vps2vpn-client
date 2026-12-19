@@ -16,6 +16,10 @@ import (
 func init() {
 	mihomoHttp.TLSConfigHook = relaxCertVerify
 	adapter.UrlTestHook = func(url string, name string, delay uint16, timedOut bool) {
+		// A manual probe already has a scoped reply. Its batched event could outlive the node.
+		if manualProbeActive(delayProbeKey{name, url}) {
+			return
+		}
 		sendMessage(DelayMessage, &Delay{Url: url, Name: name, Value: delayValue(delay, timedOut)})
 	}
 	statistic.DefaultRequestNotify = func(c statistic.Tracker) {

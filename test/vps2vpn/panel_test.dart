@@ -7,6 +7,15 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _tok = 'AbCdEf0123456789xyzQ';
 
+class _SocketOverrides extends HttpOverrides {}
+
+void _loopbackTest(String name, Future<void> Function() body) {
+  test(
+    name,
+    () => HttpOverrides.runWithHttpOverrides(body, _SocketOverrides()),
+  );
+}
+
 void main() {
   group('another provider with a link shaped like ours', () {
     test('only our own profile marks the panel as ours', () {
@@ -352,19 +361,46 @@ void main() {
   group('against a local panel', () {
     late HttpServer server;
     final posts = <(String?, Object?)>[];
+    final memberQueries = <String>[];
+    var legacyPanel = false;
     var meStatus = HttpStatus.ok;
     var reportBody = '{"ok":true}';
 
     setUp(() async {
       posts.clear();
+      memberQueries.clear();
+      legacyPanel = false;
       meStatus = HttpStatus.ok;
       reportBody = '{"ok":true}';
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((req) async {
         final path = req.uri.path;
         if (path == '/s/$_tok/api/me' && req.method == 'GET') {
+          memberQueries.add(req.uri.query);
           req.response.statusCode = meStatus;
-          req.response.write(jsonEncode({'name': 'Ann', 'enabled': true}));
+          req.response.write(
+            jsonEncode({
+              'name': 'Ann',
+              'enabled': true,
+              'quota_gb': 20,
+              'quota_eff': 0,
+              'config_version': '0123456789abcdef',
+              'features': {'feedback': true, 'node_status': true},
+              'feedback_replies': ['4:123'],
+              'nodes': [
+                {
+                  'group': 'SG',
+                  'names': ['sg-hy2'],
+                },
+              ],
+              if (legacyPanel) ...{
+                'history': [
+                  {'up': 1, 'down': 2},
+                ],
+                'online': {'count': 1},
+              },
+            }),
+          );
         } else if (path == '/s/$_tok/api/feedback' && req.method == 'GET') {
           posts.add(('GET feedback', req.uri.query));
           req.response.write(
@@ -405,7 +441,7 @@ void main() {
       'http://127.0.0.1:${server.port}/s/$_tok',
     )!.replace(scheme: 'http'); // plain local test server
 
-    test('replies can be read without marking them, then marked', () async {
+    _loopbackTest('peek at replies before marking them read', () async {
       final items = await vpsFetchFeedback(base(), peek: true);
       expect(items?.single.id, 4);
       expect(await vpsFetchFeedback(base()), hasLength(1));
@@ -450,20 +486,31 @@ void main() {
       expect(VpsMember.fromJson({}).feedbackSeenVersions, isFalse);
     });
 
-    test('fetches the member', () async {
-      final r = await fetchMember(base());
-      expect(r!.member!.name, 'Ann');
-      expect(r.linkChanged, isFalse);
-    });
+    for (final legacy in [false, true]) {
+      _loopbackTest('compact poll (legacy response $legacy)', () async {
+        legacyPanel = legacy;
+        final result = await fetchMember(base());
+        expect(memberQueries, ['part=client']);
+        expect(result!.linkChanged, isFalse);
+        final member = result.member!;
+        expect(member.name, 'Ann');
+        expect(member.unlimited, isFalse);
+        expect(member.quotaGb, 0);
+        expect(member.configVersion, '0123456789abcdef');
+        expect(member.feedbackReplies, ['4:123']);
+        expect(member.nodes!.single.names, ['sg-hy2']);
+      });
+    }
 
-    test('a 404 over plain HTTP does not mean the link was replaced', () async {
+    _loopbackTest('a plain HTTP 404 cannot confirm link rotation', () async {
       meStatus = HttpStatus.notFound;
       final r = await fetchMember(base());
+      expect(memberQueries, ['part=client']);
       expect(r!.linkChanged, isFalse);
       expect(r.problem, VpsPanelProblem.unavailable);
     });
 
-    test('a report carries the header and the line', () async {
+    _loopbackTest('a report carries the header and the line', () async {
       expect(
         await reportLine(base(), line: 'hy2', ok: false, host: '1.2.3.4'),
         isTrue,
@@ -479,7 +526,7 @@ void main() {
       '[]',
       '<html>',
     ]) {
-      test('a report rejects an unconfirmed 200 response: $body', () async {
+      _loopbackTest('reject an unconfirmed 200 report: $body', () async {
         reportBody = body;
         expect(
           await reportLine(
@@ -490,11 +537,12 @@ void main() {
           ),
           isFalse,
         );
+        expect(posts, hasLength(1));
       });
     }
   });
 
-  test(
+  _loopbackTest(
     'a report the panel cannot take directly goes through our proxy',
     () async {
       // Nothing listens on the panel's port, as when its address is blocked.
@@ -768,10 +816,10 @@ proxies:
     expect(vpsPanelRoutes(base.resolve('me'), 7890), [7890, null]);
     expect(vpsPanelRoutes(base, null), [null]);
     // Another panel keeps its own.
-    expect(
-      vpsPanelRoutes(Uri.parse('https://panel.example/s/t/api/'), 7890),
-      [null, 7890],
-    );
+    expect(vpsPanelRoutes(Uri.parse('https://panel.example/s/t/api/'), 7890), [
+      null,
+      7890,
+    ]);
     vpsPanelRouteAnswered(base, viaProxy: false);
     expect(vpsPanelRoutes(base, 7890), [null, 7890]);
   });

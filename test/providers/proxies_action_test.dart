@@ -111,6 +111,252 @@ void main() {
   }
 
   group('updateGroups', () {
+    ProxiesData result(String name) => ProxiesData(
+      all: [name],
+      proxies: {
+        name: <String, dynamic>{
+          'name': name,
+          'type': 'Selector',
+          'now': 'HK-01',
+          'all': ['HK-01'],
+        },
+        'HK-01': <String, dynamic>{'name': 'HK-01', 'type': 'ss'},
+      },
+    );
+
+    test(
+      'provider churn keeps only the latest set of measured nodes',
+      () async {
+        final container = buildContainer();
+        final action = actionOf(container);
+        final cache = container.read(delayDataSourceProvider.notifier);
+        var epoch = 0;
+        when(core.getProxies).thenAnswer((_) async {
+          final names = List.generate(50, (i) => 'node-$epoch-$i');
+          return ProxiesData(
+            all: ['Selector'],
+            proxies: {
+              'Selector': <String, dynamic>{
+                'name': 'Selector',
+                'type': 'Selector',
+                'all': names,
+              },
+              for (final name in names)
+                name: <String, dynamic>{'name': name, 'type': 'ss'},
+            },
+          );
+        });
+
+        for (epoch = 1; epoch <= 10; epoch++) {
+          cache.setDelays([
+            for (var i = 0; i < 50; i++)
+              Delay(name: 'node-$epoch-$i', url: _testUrl, value: i),
+          ]);
+          await action.updateGroups();
+          expect(container.read(delayDataSourceProvider)[_testUrl], {
+            for (var i = 0; i < 50; i++) 'node-$epoch-$i': i,
+          });
+        }
+      },
+    );
+
+    test('keeps group and unlisted node samples across test URLs', () async {
+      final data = result('Hidden');
+      when(core.getProxies).thenAnswer(
+        (_) async => data.copyWith(
+          proxies: {
+            ...data.proxies,
+            'Unlisted': <String, dynamic>{'name': 'Unlisted', 'type': 'ss'},
+          },
+        ),
+      );
+      final container = buildContainer();
+      final action = actionOf(container);
+      container.read(delayDataSourceProvider.notifier).setDelays([
+        const Delay(name: 'Hidden', url: _testUrl, value: -1),
+        const Delay(name: 'Unlisted', url: _testUrl, value: 10),
+        const Delay(name: 'HK-01', url: 'https://other.test', value: 20),
+        const Delay(name: 'Gone', url: 'https://old.test', value: 40),
+      ]);
+      final flushed = Completer<void>();
+      container.listen(delayDataSourceProvider, (_, next) {
+        if (!flushed.isCompleted && next[_testUrl]?['HK-01'] == 30) {
+          flushed.complete();
+        }
+      });
+      action.setDelay(const Delay(name: 'Gone', url: _testUrl, value: 50));
+      action.setDelay(const Delay(name: 'HK-01', url: _testUrl, value: 30));
+
+      await action.updateGroups();
+      await flushed.future;
+
+      expect(container.read(delayDataSourceProvider), {
+        _testUrl: {'Hidden': -1, 'Unlisted': 10, 'HK-01': 30},
+        'https://other.test': {'HK-01': 20},
+      });
+    });
+
+    test(
+      'a probe finishing after retirement cannot restore its sample',
+      () async {
+        final release = Completer<Delay>();
+        final started = Completer<void>();
+        when(() => core.testDelay(_delayTest(_testUrl, 'Gone'))).thenAnswer((
+          _,
+        ) {
+          started.complete();
+          return release.future;
+        });
+        when(core.getProxies).thenAnswer((_) async => result('New'));
+        final container = _delayContainer(buildContainer);
+        final action = actionOf(container);
+        final probe = action.proxyDelayTest(
+          const Proxy(name: 'Gone', type: 'ss'),
+        );
+        await started.future;
+        await action.updateGroups();
+        action.setDelay(const Delay(name: 'Gone', url: _testUrl, value: 40));
+        release.complete(const Delay(name: 'Gone', url: _testUrl, value: 40));
+        await probe;
+
+        expect(container.read(delayDataSourceProvider), isEmpty);
+        expect(container.read(pendingDelayTestsProvider), isEmpty);
+      },
+    );
+
+    test('late events respect the last accepted snapshot', () async {
+      when(core.getProxies).thenAnswer((_) async => result('New'));
+      final container = buildContainer();
+      final action = actionOf(container);
+      await action.updateGroups();
+      final flushed = Completer<void>();
+      container.listen(delayDataSourceProvider, (_, next) {
+        if (next[_testUrl]?['HK-01'] == 16) flushed.complete();
+      });
+      action.setDelay(const Delay(name: 'Gone', url: _testUrl, value: -1));
+      action.setDelay(const Delay(name: 'HK-01', url: _testUrl, value: 16));
+      await flushed.future;
+      expect(container.read(delayDataSourceProvider)[_testUrl], {'HK-01': 16});
+    });
+
+    test('a retired probe cannot overwrite a rejoined name', () async {
+      final started = Completer<void>();
+      final old = Completer<Delay>();
+      const proxy = Proxy(name: 'HK-01', type: 'ss');
+      const fresh = Delay(name: 'HK-01', url: _testUrl, value: 16);
+      const stale = Delay(name: 'HK-01', url: _testUrl, value: -1);
+      when(() => core.testDelay(any())).thenAnswer((_) {
+        if (started.isCompleted) return Future.value(fresh);
+        started.complete();
+        return old.future;
+      });
+      var data = result('New');
+      when(core.getProxies).thenAnswer((_) async => data);
+      final container = _delayContainer(buildContainer);
+      final action = actionOf(container);
+      await action.updateGroups();
+      final probe = action.proxyDelayTest(proxy, _testUrl);
+      await started.future;
+      data = result('Other').copyWith(
+        proxies: {
+          'Other': <String, dynamic>{
+            'name': 'Other',
+            'type': 'Selector',
+            'all': ['Live'],
+          },
+          'Live': <String, dynamic>{'name': 'Live', 'type': 'ss'},
+        },
+      );
+      await action.updateGroups();
+      data = result('New');
+      await action.updateGroups();
+      await action.proxyDelayTest(proxy, _testUrl);
+      action.setDelay(stale);
+      old.complete(stale);
+      await probe;
+      expect(container.read(delayDataSourceProvider)[_testUrl], {'HK-01': 16});
+      expect(container.read(pendingDelayTestsProvider), isEmpty);
+    });
+
+    test('a slower refresh cannot replace newer groups', () async {
+      final old = Completer<ProxiesData>();
+      var calls = 0;
+      when(core.getProxies).thenAnswer((_) async {
+        return calls++ == 0 ? old.future : result('New');
+      });
+      final container = buildContainer(profile: _selectedProfile('HK-00'));
+      final action = actionOf(container);
+      final first = action.updateGroups();
+      await action.updateGroups();
+      expect(container.read(groupsProvider).single.name, 'New');
+      container
+          .read(delayDataSourceProvider.notifier)
+          .setDelay(const Delay(name: 'New', url: _testUrl, value: 42));
+      old.complete(result('Old'));
+      await first;
+      expect(container.read(groupsProvider).single.name, 'New');
+      expect(container.read(delayDataSourceProvider)[_testUrl]?['New'], 42);
+    });
+
+    test(
+      'returning to a profile does not revive an old group refresh',
+      () async {
+        final old = Completer<ProxiesData>();
+        when(core.getProxies).thenAnswer((_) => old.future);
+        final container = buildContainer(profile: _selectedProfile('HK-00'));
+        final first = actionOf(container).updateGroups();
+        container.read(currentProfileIdProvider.notifier).value = 2;
+        container.read(currentProfileIdProvider.notifier).value = 1;
+        old.complete(result('Old'));
+        await first;
+        expect(container.read(groupsProvider), isEmpty);
+      },
+    );
+
+    test('a stale failure neither retries nor clears a newer list', () async {
+      final old = Completer<ProxiesData>();
+      var calls = 0;
+      when(core.getProxies).thenAnswer((_) async {
+        if (calls++ == 0) return old.future;
+        if (calls == 2) return result('New');
+        throw StateError('stale retry');
+      });
+      final container = buildContainer();
+      final action = actionOf(container);
+      final first = action.updateGroups();
+      await action.updateGroups();
+      old.completeError(StateError('stale failure'));
+      await first;
+      expect(calls, 2);
+      expect(container.read(groupsProvider).single.name, 'New');
+    });
+
+    test('a queued refresh cannot run after a profile switch', () async {
+      final container = buildContainer(profile: _selectedProfile('HK-00'));
+      when(core.getProxies).thenAnswer((_) async => result('Old'));
+      actionOf(container).updateGroupsDebounce();
+      container.read(currentProfileIdProvider.notifier).value = 2;
+      debouncer.flush(FunctionTag.updateGroups);
+      await Future<void>.delayed(Duration.zero);
+      verifyNever(core.getProxies);
+    });
+
+    test('losing the core preserves the last completed list', () async {
+      final old = Completer<ProxiesData>();
+      when(core.getProxies).thenAnswer((_) => old.future);
+      final container = buildContainer();
+      container.read(coreStatusProvider.notifier).value = CoreStatus.connected;
+      container.read(groupsProvider.notifier).value = [
+        _group('Visible', const []),
+      ];
+      final first = actionOf(container).updateGroups();
+      container.read(coreStatusProvider.notifier).value =
+          CoreStatus.disconnected;
+      old.complete(result('Old'));
+      await first;
+      expect(container.read(groupsProvider).single.name, 'Visible');
+    });
+
     test('publishes the groups derived from core proxy data', () async {
       when(core.getProxies).thenAnswer(
         (_) async => ProxiesData(
@@ -135,6 +381,7 @@ void main() {
       await actionOf(container).updateGroups();
 
       final groups = container.read(groupsProvider);
+      expect(groups, isA<ProfileGroups>());
       expect(groups.map((group) => group.name), ['Proxy']);
       expect(groups.single.all.map((proxy) => proxy.name), ['HK-01']);
     });
@@ -187,12 +434,31 @@ void main() {
           _group('Stale', const []),
         ];
 
+        container
+            .read(delayDataSourceProvider.notifier)
+            .setDelay(const Delay(name: 'Stale', url: _testUrl, value: 42));
         await actionOf(container).updateGroups();
 
         expect(container.read(groupsProvider), isEmpty);
+        expect(container.read(delayDataSourceProvider)[_testUrl]?['Stale'], 42);
         verify(core.getProxies).called(3);
       },
     );
+
+    test('empty snapshots do not retire working measurements', () async {
+      when(core.getProxies).thenAnswer(
+        (_) async => const ProxiesData(all: [], proxies: {}),
+      );
+      final container = buildContainer();
+      container
+          .read(delayDataSourceProvider.notifier)
+          .setDelay(const Delay(name: 'HK-01', url: _testUrl, value: 42));
+
+      await actionOf(container).updateGroups();
+
+      expect(container.read(delayDataSourceProvider)[_testUrl]?['HK-01'], 42);
+      verify(core.getProxies).called(3);
+    });
 
     test('a core status change alone does not clear the groups', () {
       final container = buildContainer();
@@ -734,6 +1000,45 @@ void main() {
   });
 
   group('delayTest', () {
+    test(
+      'a newly visible group takes the first free slot without dropping other work',
+      () async {
+        final container = _delayContainer(buildContainer);
+        final action = actionOf(container);
+        final first = Completer<void>();
+        final rest = Completer<void>();
+        final started = <String>[];
+        when(() => core.testDelay(_delayTest(_testUrl))).thenAnswer((
+          call,
+        ) async {
+          final name =
+              (call.positionalArguments.single as TestDelayParams).proxyName;
+          started.add(name);
+          await (name == 'Old 0' ? first : rest).future;
+          return Delay(name: name, url: _testUrl, value: 12);
+        });
+        final old = action.delayTestVisibleGroup(
+          _group('Old', [
+            for (var i = 0; i < maxConcurrentDelayTests * 3; i++)
+              Proxy(name: 'Old $i', type: 'ss'),
+          ]),
+        );
+        final independent = action.proxyDelayTest(_proxy);
+        final next = action.delayTestVisibleGroup(
+          _group('Next', const [Proxy(name: 'New', type: 'ss')]),
+        );
+        expect(started, hasLength(maxConcurrentDelayTests));
+        first.complete();
+        await Future<void>.delayed(Duration.zero);
+        expect(started.last, 'New');
+        expect(started, hasLength(maxConcurrentDelayTests + 1));
+        rest.complete();
+        await Future.wait([old, independent, next]);
+        expect(started.toSet(), hasLength(maxConcurrentDelayTests * 3 + 2));
+        expect(container.read(pendingDelayTestsProvider), isEmpty);
+      },
+    );
+
     test('measures every proxy and bumps the sort counter', () async {
       when(() => core.testDelay(_delayTest(_testUrl))).thenAnswer(
         (invocation) async => Delay(

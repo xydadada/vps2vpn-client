@@ -118,21 +118,10 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
 
   Future<String?> _replaceLink(Profile profile, String link) async {
     final container = ProviderScope.containerOf(context, listen: false);
-    final profiles = container.read(profilesProvider.notifier);
-    try {
-      await container
-          .read(profilesActionProvider.notifier)
-          .changeProfileSource(profile.copyWith(url: link), showLoading: true);
-    } catch (e) {
-      // The old link stays until a new one works.
-      final latest = container.read(profilesProvider).getProfile(profile.id);
-      if (latest != null && latest.url == link) {
-        profiles.put(latest.copyWith(url: profile.url));
-      }
-      return vpsUpdateErrorText(e);
-    }
+    final failure = await vpsReplaceProfileLink(container, profile, link);
+    if (failure != null) return failure;
     final health = container.read(vpsProfileHealthProvider)[profile.id];
-    if (mounted && health != null) {
+    if (mounted && health != null && health.ok) {
       dialogs.showBanner(
         vpsUpdateResultText(context, profile.realLabel, health),
       );
@@ -159,42 +148,46 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
       appSettingProvider.select((s) => s.advancedMode),
     );
     final smart = ref.watch(appSettingProvider.select((s) => s.smartLines));
+    final compact = VpsImportField.compactLayout(context);
 
     return VpsPage(
       title: tr(context, '设置', 'Settings'),
-      subtitle: tr(
-        context,
-        '订阅、外观与偏好',
-        'Subscriptions, appearance and preferences',
-      ),
+      subtitle: compact
+          ? null
+          : tr(
+              context,
+              '订阅、外观与偏好',
+              'Subscriptions, appearance and preferences',
+            ),
       children: [
-        VpsSectionTitle(
-          tr(context, '订阅', 'Subscriptions'),
-          // One subscription has its own refresh on its card.
-          trailing: remoteProfiles < 2
-              ? null
-              : VpsPressable(
-                  onTap: _updating ? null : () => _updateProfiles(profiles),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      VpsIconView(VpsIcon.refresh, size: 15, color: p.accent),
-                      const SizedBox(width: 5),
-                      Text(
-                        _updating
-                            ? context.appLocalizations.loading
-                            : tr(context, '全部更新', 'Update all'),
-                        style: vpsText(
-                          p,
-                          size: 13,
-                          weight: FontWeight.w600,
-                          color: p.accent,
+        if (!compact || profiles.isNotEmpty)
+          VpsSectionTitle(
+            tr(context, '订阅', 'Subscriptions'),
+            // One subscription has its own refresh on its card.
+            trailing: remoteProfiles < 2
+                ? null
+                : VpsPressable(
+                    onTap: _updating ? null : () => _updateProfiles(profiles),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        VpsIconView(VpsIcon.refresh, size: 15, color: p.accent),
+                        const SizedBox(width: 5),
+                        Text(
+                          _updating
+                              ? context.appLocalizations.loading
+                              : tr(context, '全部更新', 'Update all'),
+                          style: vpsText(
+                            p,
+                            size: 13,
+                            weight: FontWeight.w600,
+                            color: p.accent,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-        ),
+          ),
         const VpsAccountCard(),
         for (final profile in profiles)
           Padding(
@@ -220,16 +213,18 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
                     : tr(context, '导入更多订阅', 'Import another'),
                 style: vpsText(p, size: 14.5, weight: FontWeight.w600),
               ),
-              const SizedBox(height: 4),
-              Text(
-                tr(
-                  context,
-                  '粘贴或输入订阅链接后点击「导入」，也可以导入本地配置文件',
-                  'Paste or type the link, then ${vpsClick()} "Import"; or import '
-                      'a local config file',
+              if (!compact) ...[
+                const SizedBox(height: 4),
+                Text(
+                  tr(
+                    context,
+                    '粘贴或输入订阅链接后点击「导入」，也可以导入本地配置文件',
+                    'Paste or type the link, then ${vpsClick()} "Import"; or import '
+                        'a local config file',
+                  ),
+                  style: vpsText(p, size: 13, color: p.soft),
                 ),
-                style: vpsText(p, size: 13, color: p.soft),
-              ),
+              ],
               const SizedBox(height: 14),
               // Added: the next step is connecting, which lives on Home.
               VpsImportField(
@@ -717,8 +712,6 @@ class VpsAccentPicker extends ConsumerWidget {
     );
     final system = ref.watch(dynamicColorProvider).accentColor;
     return Wrap(
-      spacing: 10,
-      runSpacing: 10,
       children: [
         for (final (value, zh, en) in vpsThemeColors)
           VpsPressable(
@@ -727,40 +720,45 @@ class VpsAccentPicker extends ConsumerWidget {
             onTap: () => ref
                 .read(themeSettingProvider.notifier)
                 .update((s) => s.copyWith(primaryColor: value)),
-            child: AnimatedContainer(
-              duration: vpsTime(context, VpsMotion.medium),
-              curve: VpsMotion.settle,
-              width: 30,
-              height: 30,
-              padding: const EdgeInsets.all(3),
-              decoration: ShapeDecoration(
-                shape: CircleBorder(
-                  side: BorderSide(
-                    color: value == current ? p.text : const Color(0x00000000),
-                    width: 2,
+            child: Padding(
+              padding: const EdgeInsets.all(5),
+              child: AnimatedContainer(
+                duration: vpsTime(context, VpsMotion.medium),
+                curve: VpsMotion.settle,
+                width: 30,
+                height: 30,
+                padding: const EdgeInsets.all(3),
+                decoration: ShapeDecoration(
+                  shape: CircleBorder(
+                    side: BorderSide(
+                      color: value == current
+                          ? p.text
+                          : const Color(0x00000000),
+                      width: 2,
+                    ),
                   ),
                 ),
-              ),
-              child: DecoratedBox(
-                decoration: ShapeDecoration(
-                  color: value == null ? null : Color(value),
-                  gradient: value == null ? _rainbow : null,
-                  shape: const CircleBorder(),
-                ),
-                child: value == null
-                    ? Center(
-                        child: Container(
-                          width: 10,
-                          height: 10,
-                          decoration: ShapeDecoration(
-                            color: system,
-                            shape: CircleBorder(
-                              side: BorderSide(color: p.card, width: 1.5),
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: value == null ? null : Color(value),
+                    gradient: value == null ? _rainbow : null,
+                    shape: const CircleBorder(),
+                  ),
+                  child: value == null
+                      ? Center(
+                          child: Container(
+                            width: 10,
+                            height: 10,
+                            decoration: ShapeDecoration(
+                              color: system,
+                              shape: CircleBorder(
+                                side: BorderSide(color: p.card, width: 1.5),
+                              ),
                             ),
                           ),
-                        ),
-                      )
-                    : null,
+                        )
+                      : null,
+                ),
               ),
             ),
           ),
@@ -852,6 +850,19 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
   bool _qr = false;
 
   @override
+  void didUpdateWidget(_ProfileCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final before = oldWidget.profile;
+    final current = widget.profile;
+    if (before.url != current.url ||
+        before.ageSecretKey != current.ageSecretKey) {
+      _replacing = false;
+    }
+  }
+
+  void _closeReplacement() => setState(() => _replacing = false);
+
+  @override
   Widget build(BuildContext context) {
     final profile = widget.profile;
     final selected = widget.selected;
@@ -864,7 +875,7 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
     final health = ref.watch(
       vpsProfileHealthProvider.select((m) => m[profile.id]),
     );
-    final failing = busy ? null : vpsFailingText(context, health);
+    final failing = busy || _replacing ? null : vpsFailingText(context, health);
     // The panel no longer takes this link: the new one replaces it here
     // rather than being imported beside it, even before an update failed.
     final linkChanged =
@@ -974,7 +985,7 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
                     selected: _qr,
                     semanticLabel: tr(context, '手机扫码导入', 'Scan with a phone'),
                     child: Padding(
-                      padding: const EdgeInsets.all(8),
+                      padding: const EdgeInsets.all(12),
                       child: VpsIconView(
                         VpsIcon.qr,
                         size: 18,
@@ -987,7 +998,7 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
                   onTap: busy ? null : onUpdate,
                   semanticLabel: context.appLocalizations.update,
                   child: Padding(
-                    padding: const EdgeInsets.all(8),
+                    padding: const EdgeInsets.all(12),
                     child: VpsIconView(
                       VpsIcon.refresh,
                       size: 18,
@@ -1006,13 +1017,15 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
             ),
           ],
           if (profile.url.isNotEmpty &&
-              (linkChanged || health != null && !health.ok) &&
-              !busy) ...[
+              (_replacing ||
+                  (!busy && (linkChanged || health?.ok == false)))) ...[
             const SizedBox(height: 10),
             if (_replacing)
               VpsImportField(
+                key: ValueKey(profile.id),
                 replace: widget.onReplace,
-                onAdded: () => setState(() => _replacing = false),
+                onAdded: _closeReplacement,
+                onCancel: _closeReplacement,
               )
             else
               Align(
@@ -1021,8 +1034,7 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
                   label: tr(context, '替换链接', 'Replace link'),
                   icon: VpsIcon.paste,
                   filled:
-                      linkChanged ||
-                      (health?.deadAt(DateTime.now()) ?? false),
+                      linkChanged || (health?.deadAt(DateTime.now()) ?? false),
                   onTap: () => setState(() => _replacing = true),
                 ),
               ),

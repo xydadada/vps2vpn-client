@@ -2,18 +2,26 @@
 
 import 'dart:math';
 
+import 'package:collection/collection.dart' show UnorderedIterableEquality;
+import 'package:fl_clash/common/compute.dart'
+    show computeRealSelectedProxyState;
+import 'package:fl_clash/common/context.dart';
 import 'package:fl_clash/common/dialog.dart' show dialogs;
 import 'package:fl_clash/common/service_probe.dart';
+import 'package:fl_clash/common/string.dart' show StringNullExt;
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/features/form/selection_sheet.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/ui/nested_sheet.dart';
 import 'package:fl_clash/vps2vpn/account.dart' show vpsDateTimeText;
 import 'package:fl_clash/vps2vpn/home.dart';
 import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/node_status.dart';
 import 'package:fl_clash/vps2vpn/profile_health.dart';
 import 'package:fl_clash/vps2vpn/shell.dart';
-import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show listEquals, mapEquals, visibleForTesting;
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -85,31 +93,114 @@ class VpsServersPage extends ConsumerStatefulWidget {
   ConsumerState<VpsServersPage> createState() => _VpsServersPageState();
 }
 
-/// Groups already speed-tested for the current profile, so opening the page
-/// again does not fire another round of probes.
-final _autoTested = <String>{};
-(int?, DateTime?)? _autoTestedProfile;
+class _TestMembers {
+  const _TestMembers(this.proxies);
 
-void _syncAutoTestProfile(WidgetRef ref) {
-  final profile = ref.read(currentProfileProvider);
-  final key = (profile?.id, profile?.lastUpdateDate);
-  if (_autoTestedProfile != key) {
-    _autoTestedProfile = key;
-    _autoTested.clear();
+  final List<Proxy> proxies;
+  static const _equality = UnorderedIterableEquality<Proxy>();
+
+  @override
+  bool operator ==(Object other) =>
+      other is _TestMembers &&
+      (identical(proxies, other.proxies) ||
+          _equality.equals(proxies, other.proxies));
+
+  @override
+  int get hashCode => _equality.hash(proxies);
+}
+
+typedef _TestScope = ({
+  GroupProfileKey profile,
+  String group,
+  String url,
+  _TestMembers members,
+});
+
+typedef _GroupRun = ({_TestScope scope, Object? token});
+
+class _NodeTests extends Notifier<Map<String, _GroupRun>> {
+  @override
+  Map<String, _GroupRun> build() {
+    ref.watch(currentProfileProvider.select(groupProfileKey));
+    return const {};
+  }
+
+  Future<bool> run(
+    _TestScope scope,
+    Group group, {
+    bool manual = false,
+    bool visible = false,
+  }) async {
+    final previous = state[scope.group];
+    if (previous?.scope == scope && (!manual || previous?.token != null)) {
+      return false;
+    }
+    final token = Object();
+    state = {...state, scope.group: (scope: scope, token: token)};
+    try {
+      final action = ref.read(proxiesActionProvider.notifier);
+      if (visible) {
+        await action.delayTestVisibleGroup(group);
+      } else {
+        await action.delayTest(group.all, group.testUrl);
+      }
+    } finally {
+      if (ref.mounted && state[scope.group]?.token == token) {
+        state = {...state, scope.group: (scope: scope, token: null)};
+      }
+    }
+    return true;
   }
 }
 
-/// Speed-tests [group] once per profile session, after the current frame.
+final _nodeTests = NotifierProvider<_NodeTests, Map<String, _GroupRun>>(
+  _NodeTests.new,
+);
+
+final _members = Expando<_TestMembers>();
+
+GroupProfileKey? _publishedFor(List<Group> groups) =>
+    groups is ProfileGroups ? groups.profile : null;
+
+_TestScope? _watchTestScope(WidgetRef ref, Group group) {
+  final profile = ref.watch(currentProfileProvider.select(groupProfileKey));
+  final owner = ref.watch(groupsProvider.select(_publishedFor));
+  if (owner != null && owner != profile) return null;
+  return (
+    profile: profile,
+    group: group.name,
+    members: _members[group] ??= _TestMembers(group.all),
+    url: ref.watch(realTestUrlProvider(group.testUrl)),
+  );
+}
+
+bool _matchesTest(WidgetRef ref, Group group, _TestScope scope) =>
+    groupProfileKey(ref.read(currentProfileProvider)) == scope.profile &&
+    ref.read(realTestUrlProvider(group.testUrl)) == scope.url &&
+    ref.read(currentGroupsStateProvider).value.getGroup(scope.group) == group;
+
+void _scheduleAutoTest(
+  WidgetRef ref,
+  Group group,
+  _TestScope scope, {
+  bool Function()? isCurrent,
+}) {
+  if (ref.read(_nodeTests)[scope.group]?.scope == scope) return;
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!ref.context.mounted ||
+        isCurrent?.call() == false ||
+        !_matchesTest(ref, group, scope)) {
+      return;
+    }
+    ref.read(_nodeTests.notifier).run(scope, group, visible: isCurrent != null);
+  });
+}
+
+/// Speed-tests [group] once per profile, membership and test URL.
 void vpsAutoTestOnce(WidgetRef ref, Group group) {
   if (group.name.isEmpty || group.all.isEmpty) return;
-  _syncAutoTestProfile(ref);
-  if (!_autoTested.add(group.name)) return;
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (!ref.context.mounted) return;
-    ref
-        .read(proxiesActionProvider.notifier)
-        .delayTest(group.all, group.testUrl);
-  });
+  final scope = _watchTestScope(ref, group);
+  if (scope != null) _scheduleAutoTest(ref, group, scope);
 }
 
 /// Remembered for the whole app session, like the selected tab.
@@ -118,10 +209,7 @@ final _byLatency = ValueNotifier<bool>(true);
 /// Per node: whether Claude and ChatGPT both open through it, from the last
 /// "Test AI" this session.
 final _aiOk = ValueNotifier<Map<String, bool>>(const {});
-(int?, String?, DateTime?)? _aiOkProfile;
-
-(int?, String?, DateTime?) _profileKey(Profile? profile) =>
-    (profile?.id, profile?.url, profile?.lastUpdateDate);
+GroupProfileKey? _aiOkProfile;
 
 /// Sort key: answered lines by latency, then untested, then timeouts.
 int _rank(int? d) => switch (d) {
@@ -172,14 +260,56 @@ bool _isGroupType(String type) => const {
   return (servers: servers, folded: folded..remove(selected));
 }
 
+class _NodeDelays {
+  const _NodeDelays(this.values);
+  final Map<String, int?> values;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _NodeDelays && mapEquals(values, other.values);
+
+  @override
+  int get hashCode => Object.hashAllUnordered(
+    values.entries.map((e) => Object.hash(e.key, e.value)),
+  );
+}
+
+int? Function(String, DelayMap) _delayLookup(
+  Group group,
+  String url,
+  List<Group> groups,
+  Map<String, String> selected,
+) {
+  final targets = <String, (String, String)>{};
+  for (final proxy in group.all) {
+    if (groups.getGroup(proxy.name) == null) continue;
+    final state = computeRealSelectedProxyState(
+      proxy.name,
+      groups: groups,
+      selectedMap: selected,
+    );
+    targets[proxy.name] = (
+      state.testUrl.takeFirstValid([url]),
+      state.proxyName,
+    );
+  }
+  return (name, samples) {
+    final target = targets[name];
+    if (target == null) return samples[url]?[name];
+    return samples[target.$1]?[target.$2];
+  };
+}
+
 class _VpsServersPageState extends ConsumerState<VpsServersPage> {
   String? _groupName;
+  _TestScope? _testScope;
+  var _testEpoch = 0;
   bool _testing = false;
+
   // Cards hold their places while delays come in (#398): a run keeps the
   // order it started with and sorts once at the end, and a node being
   // retested ranks by its last result instead of dropping to the bottom.
   List<String> _shownOrder = const [];
-  List<String>? _heldOrder;
   final _settled = <String, int>{};
   bool _testingAi = false;
   var _aiRun = 0;
@@ -207,11 +337,11 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     if (_testingAi || !ref.read(isStartProvider)) return;
     setState(() => _testingAi = true);
     final run = ++_aiRun;
-    final key = _profileKey(ref.read(currentProfileProvider));
+    final key = groupProfileKey(ref.read(currentProfileProvider));
     bool isCurrent() =>
         mounted &&
         run == _aiRun &&
-        key == _profileKey(ref.read(currentProfileProvider)) &&
+        key == groupProfileKey(ref.read(currentProfileProvider)) &&
         ref.read(isStartProvider);
     if (_aiOkProfile != key) {
       _aiOkProfile = key;
@@ -268,32 +398,40 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
   }
 
   void _autoTest(Group group) {
-    if (group.name.isEmpty || group.all.isEmpty || _testing) return;
-    _syncAutoTestProfile(ref);
-    if (!_autoTested.add(group.name)) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _test(group);
-    });
+    final scope = group.name.isEmpty || group.all.isEmpty
+        ? null
+        : _watchTestScope(ref, group);
+    if (_testScope != scope) {
+      _testScope = scope;
+      _testEpoch++;
+      _shownOrder = const [];
+      _settled.clear();
+    }
+    _testing =
+        scope != null &&
+        ref.watch(
+          _nodeTests.select((tests) {
+            final run = tests[scope.group];
+            return run?.scope == scope && run?.token != null;
+          }),
+        );
+    if (scope == null || _testing) return;
+    final epoch = _testEpoch;
+    _scheduleAutoTest(ref, group, scope, isCurrent: () => _testEpoch == epoch);
   }
 
-  Future<void> _test(Group group, {bool tell = false}) async {
-    if (_testing) return;
-    setState(() {
-      _testing = true;
-      _heldOrder = _shownOrder;
-    });
-    try {
-      await ref
-          .read(proxiesActionProvider.notifier)
-          .delayTest(group.all, group.testUrl);
-      if (tell && mounted) _tellTested(group);
-    } finally {
-      if (mounted) {
-        setState(() {
-          _testing = false;
-          _heldOrder = null;
-        });
-      }
+  Future<void> _test(Group group) async {
+    final scope = _testScope;
+    if (_testing || scope == null || !_matchesTest(ref, group, scope)) return;
+    final epoch = _testEpoch;
+    final started = await ref
+        .read(_nodeTests.notifier)
+        .run(scope, group, visible: true, manual: true);
+    if (started &&
+        mounted &&
+        epoch == _testEpoch &&
+        _matchesTest(ref, group, scope)) {
+      _tellTested(group);
     }
   }
 
@@ -319,12 +457,16 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
           proxy,
     ];
     final nodes = servers.isEmpty ? choices : servers;
-    final ok = nodes.where((proxy) {
-      final delay = ref.read(
-        delayProvider(proxyName: proxy.name, testUrl: group.testUrl),
-      );
-      return delay != null && delay > 0;
-    }).length;
+    final lookup = _delayLookup(
+      group,
+      ref.read(realTestUrlProvider(group.testUrl)),
+      ref.read(groupsProvider),
+      ref.read(selectedMapProvider),
+    );
+    final samples = ref.read(delayDataSourceProvider);
+    final ok = nodes
+        .where((proxy) => (lookup(proxy.name, samples) ?? 0) > 0)
+        .length;
     dialogs.showBanner(
       tr(
         context,
@@ -337,7 +479,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(currentProfileProvider.select(_profileKey), (_, _) {
+    ref.listen(currentProfileProvider.select(groupProfileKey), (_, _) {
       _cancelAi();
     });
     ref.listen(isStartProvider, (_, running) {
@@ -364,6 +506,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     );
 
     if (groups.isEmpty) {
+      _autoTest(group);
       return VpsPage(
         title: tr(context, '节点', 'Nodes'),
         subtitle: tr(context, '订阅中的全部节点', 'Every node in your subscription'),
@@ -427,60 +570,68 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     ];
     _autoTest(group);
     final byLatency = _byLatency.value;
-    final aiOk = _aiOkProfile == _profileKey(ref.watch(currentProfileProvider))
+    final profileKey = groupProfileKey(ref.watch(currentProfileProvider));
+    final aiOk = _aiOkProfile == profileKey
         ? _aiOk.value
         : const <String, bool>{};
-    final delays = {
-      for (final proxy in group.all)
-        proxy.name: ref.watch(
-          delayProvider(proxyName: proxy.name, testUrl: group.testUrl),
-        ),
-    };
+    final lookup = _delayLookup(
+      group,
+      ref.watch(realTestUrlProvider(group.testUrl)),
+      ref.watch(groupsProvider),
+      ref.watch(selectedMapProvider),
+    );
     final status = ref.watch(vpsNodeStatusIndexProvider);
-    // Only a real node that is up can be recommended: not a group (its delay
-    // is some member's), not a server the panel says is in maintenance.
-    bool recommendable(Proxy proxy) =>
-        !_isPinned(proxy.name) &&
-        (!_isGroupType(proxy.type) || servers.contains(proxy.name)) &&
-        status[proxy.name]?.state != VpsNodeState.maintenance;
-    String? fastest;
-    var best = 1 << 30;
-    for (final proxy in shown) {
-      final d = delays[proxy.name];
-      if (!recommendable(proxy) || d == null || d <= 0) continue;
-      if (d < best) {
-        best = d;
-        fastest = proxy.name;
+    final eligible = [
+      for (final proxy in shown)
+        if (!_isPinned(proxy.name) &&
+            (!_isGroupType(proxy.type) || servers.contains(proxy.name)) &&
+            status[proxy.name]?.state != VpsNodeState.maintenance)
+          proxy.name,
+    ];
+    (String?, String?) recommendations(DelayMap samples) {
+      String? fastest, bestForAi;
+      var best = 1 << 30;
+      var bestAi = best;
+      for (final name in eligible) {
+        final d = lookup(name, samples);
+        if (d == null || d <= 0) continue;
+        if (d < best) {
+          best = d;
+          fastest = name;
+        }
+        if (d < bestAi && aiOk[name] == true) {
+          bestAi = d;
+          bestForAi = name;
+        }
       }
+      return (fastest, bestForAi);
     }
-    String? bestForAi;
-    var bestAi = 1 << 30;
-    for (final proxy in shown) {
-      final d = delays[proxy.name];
-      if (aiOk[proxy.name] != true ||
-          !recommendable(proxy) ||
-          d == null ||
-          d <= 0) {
-        continue;
-      }
-      if (d < bestAi) {
-        bestAi = d;
-        bestForAi = proxy.name;
-      }
-    }
+
+    final (fastest, bestForAi) = ref.watch(
+      delayDataSourceProvider.select(recommendations),
+    );
+    _NodeDelays snapshot(DelayMap samples) => _NodeDelays({
+      for (final proxy in group.all) proxy.name: lookup(proxy.name, samples),
+    });
+    // Cards update independently. When the order is held only a new
+    // recommendation needs to rebuild the page.
+    final delays = _testing
+        ? snapshot(ref.read(delayDataSourceProvider)).values
+        : ref.watch(delayDataSourceProvider.select(snapshot)).values;
     final proxies = [...shown];
     int standing(String name) => switch (status[name]?.state) {
       VpsNodeState.maintenance => 2,
       VpsNodeState.congested => 1,
       _ => 0,
     };
-    if (status.isNotEmpty) {
+    if (!byLatency && status.isNotEmpty) {
       final order = {for (final (i, x) in proxies.indexed) x.name: i};
       proxies.sort((a, b) {
         final c = standing(a.name).compareTo(standing(b.name));
         return c != 0 ? c : order[a.name]!.compareTo(order[b.name]!);
       });
     }
+    _settled.removeWhere((name, _) => delays[name] == null);
     for (final MapEntry(:key, :value) in delays.entries) {
       if (value != null && value != 0) _settled[key] = value;
     }
@@ -502,8 +653,8 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
         return c != 0 ? c : order[a.name]!.compareTo(order[b.name]!);
       });
     }
-    final held = _heldOrder;
-    if (held != null) {
+    final held = _shownOrder;
+    if (_testing && held.isNotEmpty) {
       final at = {for (final (i, name) in held.indexed) name: i};
       final order = {for (final (i, x) in proxies.indexed) x.name: i};
       proxies.sort((a, b) {
@@ -546,32 +697,10 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
                 ? tr(context, '测速中…', 'Testing…')
                 : tr(context, '测速', 'Test'),
             icon: VpsIcon.bolt,
-            onTap: _testing ? null : () => _test(group, tell: true),
+            onTap: _testing || _testScope == null ? null : () => _test(group),
           ),
         ],
       ),
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: groups.length > 1
-                  ? _GroupTabs(
-                      names: [for (final g in groups) g.name],
-                      selected: group.name,
-                      onSelect: (name) => setState(() => _groupName = name),
-                    )
-                  : const SizedBox.shrink(),
-            ),
-            const SizedBox(width: 12),
-            _SortPill(
-              byLatency: byLatency,
-              onChanged: (v) => setState(() => _byLatency.value = v),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-      ],
       // Rows of one to three cards, built as they scroll into view: a big
       // subscription no longer mounts every card at once (#197).
       lazy: (
@@ -616,6 +745,45 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
           );
         },
       ),
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final sort = _SortPill(
+              byLatency: byLatency,
+              onChanged: (v) => setState(() => _byLatency.value = v),
+            );
+            if (groups.length == 1) {
+              return Align(alignment: Alignment.centerRight, child: sort);
+            }
+            final tabs = _GroupTabs(
+              key: ValueKey((profileKey, mode)),
+              names: [for (final g in groups) g.name],
+              selected: group.name,
+              onSelect: (name) => setState(() => _groupName = name),
+            );
+            if (constraints.maxWidth <
+                MediaQuery.textScalerOf(context).scale(13.5) * 21) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  tabs,
+                  const SizedBox(height: 8),
+                  Align(alignment: Alignment.centerRight, child: sort),
+                ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: tabs),
+                const SizedBox(width: 12),
+                sort,
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 16),
+      ],
     );
   }
 }
@@ -649,13 +817,15 @@ class _SortPill extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                byLatency ? latency : listed,
-                style: vpsText(
-                  p,
-                  size: 12.5,
-                  weight: FontWeight.w500,
-                  color: p.soft,
+              Flexible(
+                child: Text(
+                  byLatency ? latency : listed,
+                  style: vpsText(
+                    p,
+                    size: 12.5,
+                    weight: FontWeight.w500,
+                    color: p.soft,
+                  ),
                 ),
               ),
               const SizedBox(width: 3),
@@ -685,11 +855,11 @@ class _SortPill extends StatelessWidget {
   }
 }
 
-/// The group tabs wrap onto two rows at most; past that they become one row
-/// that scrolls sideways, fades at the edge that has more, and keeps the
-/// selected tab in view.
+/// Show a picker when the selected label could be clipped. Wider views
+/// wrap up to two rows, then scroll sideways to the selected tab.
 class _GroupTabs extends StatefulWidget {
   const _GroupTabs({
+    super.key,
     required this.names,
     required this.selected,
     required this.onSelect,
@@ -787,37 +957,75 @@ class _GroupTabsState extends State<_GroupTabs> {
     return rows;
   }
 
+  Future<void> _pick() async {
+    final names = widget.names;
+    final selected = widget.selected;
+    final name = await showNestedSheet<String>(
+      context,
+      builder: (context) => SelectionSheet<String>(
+        title: context.appLocalizations.proxyGroup,
+        sections: [
+          SelectionSection(
+            items: names,
+            subtitleBuilder: (context, n) =>
+                vpsGroupLabel(context, n) == n ? null : n,
+          ),
+        ],
+        labelBuilder: (n) => vpsGroupLabel(context, n),
+        titleBuilder: (n, _) => Text(vpsGroupLabel(context, n)),
+        selectedOf: (_) => selected,
+        onSelected: (n) => Navigator.of(context).pop(n),
+      ),
+    );
+    if (mounted && name != null && widget.names.contains(name)) {
+      widget.onSelect(name);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
     final scaler = MediaQuery.textScalerOf(context);
-    final labels = [for (final n in widget.names) vpsGroupLabel(context, n)];
-    final widths = [
-      for (final label in labels)
-        (TextPainter(
-              text: TextSpan(
-                text: label,
-                style: vpsText(p, size: 13.5, weight: FontWeight.w600),
-              ),
-              textScaler: scaler,
-              textDirection: TextDirection.ltr,
-              maxLines: 1,
-            )..layout()).width +
-            30,
-    ];
-    Widget tab(int i) => _GroupTab(
-      key: widget.names[i] == widget.selected ? _selectedKey : null,
-      label: labels[i],
-      tooltip: widget.names[i],
-      selected: widget.names[i] == widget.selected,
-      onTap: () => widget.onSelect(widget.names[i]),
-    );
     return LayoutBuilder(
       builder: (context, c) {
         if (_layoutWidth != c.maxWidth) {
           _layoutWidth = c.maxWidth;
           _reveal();
         }
+        Widget picker() => _GroupTab(
+          label: vpsGroupLabel(context, widget.selected),
+          tooltip: widget.selected,
+          selected: true,
+          picker: true,
+          onTap: _pick,
+        );
+        if (c.maxWidth < 22 * scaler.scale(13.5)) return picker();
+        final labels = [
+          for (final n in widget.names) vpsGroupLabel(context, n),
+        ];
+        final widths = <double>[];
+        for (final label in labels) {
+          final painter = TextPainter(
+            text: TextSpan(
+              text: label,
+              style: vpsText(p, size: 13.5, weight: FontWeight.w600),
+            ),
+            textScaler: scaler,
+            textDirection: TextDirection.ltr,
+            maxLines: 1,
+          )..layout();
+          final width = painter.width + 30;
+          painter.dispose();
+          if (width > c.maxWidth) return picker();
+          widths.add(width);
+        }
+        Widget tab(int i) => _GroupTab(
+          key: widget.names[i] == widget.selected ? _selectedKey : null,
+          label: labels[i],
+          tooltip: widget.names[i],
+          selected: widget.names[i] == widget.selected,
+          onTap: () => widget.onSelect(widget.names[i]),
+        );
         if (_rows(widths, c.maxWidth) <= _maxRows) {
           return Wrap(
             spacing: _gap,
@@ -876,6 +1084,7 @@ class _GroupTab extends StatelessWidget {
     required this.tooltip,
     required this.selected,
     required this.onTap,
+    this.picker = false,
   });
 
   final String label;
@@ -883,14 +1092,28 @@ class _GroupTab extends StatelessWidget {
   /// The group's own name, shown on hover when [label] renames it.
   final String tooltip;
   final bool selected;
+  final bool picker;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
+    final text = Text(
+      label,
+      maxLines: picker ? 1 : null,
+      overflow: picker ? TextOverflow.ellipsis : null,
+      strutStyle: vpsStrut(13.5),
+      style: vpsText(
+        p,
+        size: 13.5,
+        weight: selected ? FontWeight.w600 : FontWeight.w500,
+        color: selected ? p.text : p.soft,
+      ),
+    );
     final tab = VpsPressable(
       onTap: onTap,
-      selected: selected,
+      selected: picker ? null : selected,
+      semanticLabel: picker ? context.appLocalizations.proxyGroup : null,
       child: AnimatedContainer(
         duration: vpsTime(context, VpsMotion.medium),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
@@ -904,19 +1127,27 @@ class _GroupTab extends StatelessWidget {
           ),
           shadows: selected ? p.raise : null,
         ),
-        child: Text(
-          label,
-          strutStyle: vpsStrut(13.5),
-          style: vpsText(
-            p,
-            size: 13.5,
-            weight: selected ? FontWeight.w600 : FontWeight.w500,
-            color: selected ? p.text : p.soft,
-          ),
-        ),
+        child: picker
+            ? Row(
+                children: [
+                  Expanded(child: text),
+                  const SizedBox(width: 6),
+                  RotatedBox(
+                    quarterTurns: 1,
+                    child: VpsIconView(
+                      VpsIcon.chevron,
+                      size: 14,
+                      color: p.soft,
+                    ),
+                  ),
+                ],
+              )
+            : text,
       ),
     );
-    return tooltip == label ? tab : Tooltip(message: tooltip, child: tab);
+    return !picker && tooltip == label
+        ? tab
+        : Tooltip(message: tooltip, child: tab);
   }
 }
 
@@ -993,6 +1224,7 @@ class _ProxyCard extends ConsumerWidget {
     };
     final subtitle = _subtitle(context, p, status, protocol, rate, using);
     final tagged = down || busy || fresh || fastest || bestForAi || ai != null;
+    final hasSubtitle = subtitle.toPlainText().isNotEmpty;
     return VpsCard(
       onTap: onTap,
       highlight: selected,
@@ -1018,18 +1250,24 @@ class _ProxyCard extends ConsumerWidget {
                 children: [
                   Text(
                     shown.name,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: vpsText(p, size: 14, weight: FontWeight.w600),
                   ),
-                  if (tagged || subtitle.toPlainText().isNotEmpty) ...[
+                  if (tagged || hasSubtitle) ...[
                     const SizedBox(height: 2),
-                    Row(
+                    // The fastest node can also be new and best for AI.
+                    // Share a line only when the whole badge fits beside
+                    // the description, keeping the delay control separate.
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Flexible(
-                          child: Text.rich(
+                        if (hasSubtitle)
+                          Text.rich(
                             subtitle,
-                            maxLines: 1,
+                            maxLines: 3,
                             overflow: TextOverflow.ellipsis,
                             style: vpsText(
                               p,
@@ -1041,34 +1279,21 @@ class _ProxyCard extends ConsumerWidget {
                                   : p.soft,
                             ),
                           ),
-                        ),
-                        if (down) ...[
-                          const SizedBox(width: 8),
-                          _Tag(tr(context, '维护中', 'Maintenance'), p.muted),
-                        ] else if (busy) ...[
-                          const SizedBox(width: 8),
+                        if (down)
+                          _Tag(tr(context, '维护中', 'Maintenance'), p.muted)
+                        else if (busy)
                           _Tag(tr(context, '拥挤', 'Busy'), p.warn),
-                        ],
-                        if (fresh) ...[
-                          const SizedBox(width: 8),
-                          _Tag(tr(context, '新', 'New'), p.accent),
-                        ],
-                        if (fastest) ...[
-                          const SizedBox(width: 8),
-                          _Tag(tr(context, '最快', 'Fastest'), p.good),
-                        ],
-                        if (bestForAi) ...[
-                          const SizedBox(width: 8),
-                          _Tag(tr(context, '适合 AI', 'Best for AI'), p.accent),
-                        ] else if (ai != null) ...[
-                          const SizedBox(width: 8),
+                        if (fresh) _Tag(tr(context, '新', 'New'), p.accent),
+                        if (fastest) _Tag(tr(context, '最快', 'Fastest'), p.good),
+                        if (bestForAi)
+                          _Tag(tr(context, '适合 AI', 'Best for AI'), p.accent)
+                        else if (ai != null)
                           _Tag(
                             ai!
                                 ? tr(context, 'AI 可用', 'AI works')
                                 : tr(context, 'AI 不可用', 'No AI'),
                             ai! ? p.accent : p.muted,
                           ),
-                        ],
                       ],
                     ),
                   ],
@@ -1220,7 +1445,7 @@ class _DelayCellState extends State<_DelayCell> {
         semanticLabel: tr(context, '重测这个节点', 'Test this node again'),
         child: SizedBox(
           width: 52,
-          height: 28,
+          height: 44,
           child: Align(
             alignment: Alignment.centerRight,
             child: AnimatedSwitcher(
@@ -1251,9 +1476,13 @@ class _Tag extends StatelessWidget {
           borderRadius: BorderRadius.circular(VpsRadius.small),
         ),
       ),
-      child: Text(
-        label,
-        style: vpsText(p, size: 10.5, weight: FontWeight.w600, color: color),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          label,
+          maxLines: 1,
+          style: vpsText(p, size: 10.5, weight: FontWeight.w600, color: color),
+        ),
       ),
     );
   }

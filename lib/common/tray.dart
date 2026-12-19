@@ -108,7 +108,7 @@ class AppTray implements TrayPort {
         ),
         toolTip: trayState.safeMode
             ? currentAppLocalizations.safeModeAppTitle(appName)
-            : vpsTrayTip(trayState, appName),
+            : vpsTrayTip(trayState, appName, read),
         menu: _buildMenu(trayState: trayState, read: read),
       ),
     );

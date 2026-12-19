@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -40,11 +41,14 @@ import (
 // half: the bar is relative, measured on this network now, not a fixed speed.
 // An idle client measures nothing; a network change clears the hold.
 const (
-	udpCheckTick = 30 * time.Second
+	udpCheckTick     = 30 * time.Second
+	udpConfirmWindow = 2 * udpCheckTick
 	// Traffic through a group within the last tick that counts as "in use".
 	udpCheckActiveBytes = 1 << 20
 	// How long a verdict holds before an in-use group is measured again.
 	udpCheckEvery = 30 * time.Minute
+	// One comparison, a confirmation and one restart if the pair changes.
+	udpCheckBudget = 3
 	// One bulk download: stop at this size or time, whichever comes first.
 	udpCheckBytes   = 4_000_000
 	udpCheckTimeout = 8 * time.Second
@@ -73,6 +77,7 @@ const (
 	udpKeep udpVerdict = iota
 	udpThrottled
 	udpRecovered
+	udpPairRemoved
 )
 
 // udpJudge compares two goodputs (bytes/s). udpOK false means the QUIC line's
@@ -97,12 +102,18 @@ func udpJudge(udp float64, udpOK bool, tcp float64, tcpOK bool) udpVerdict {
 // udpGroupState is what the check knows about one server group of the
 // current config.
 type udpGroupState struct {
-	id        any       // the group object; a config load makes new ones
-	lastBytes int64     // download total of its live connections last tick
-	checked   time.Time // last measurement
-	strikes   int       // throttled verdicts in a row
-	heldOn    string    // TCP line the check holds the group on
-	heldFrom  string    // QUIC line it held the group off
+	id              any       // the group object; a config load makes new ones
+	lastBytes       int64     // download total of its live connections last tick
+	checked         time.Time // last measurement
+	windowStart     time.Time
+	probes          int
+	pendingUDP      string
+	pendingTCP      string
+	pendingVersions []uint32
+	pendingTarget   string
+	cancel          context.CancelFunc
+	heldOn          string // TCP line the check holds the group on
+	heldFrom        string // QUIC line it held the group off
 }
 
 type udpCheck struct {
@@ -118,35 +129,50 @@ func newUDPCheck(clock func() time.Time) *udpCheck {
 
 // udpCandidate is a server group the check may measure now.
 type udpCandidate struct {
+	// Replacing the state invalidates in-flight checks even when the group survives.
+	state     *udpGroupState
+	versions  []uint32
 	group     string
 	udpLine   string
 	tcpLine   string
+	target    string
 	confirm   bool // a second, confirming measurement
 	releasing bool // the group is held; measure whether to let go
 }
 
 type udpGroupView struct {
-	name    string
-	id      any
-	now     string
-	fixed   string
-	udpNow  bool
-	bestTCP string // alive TCP line with the lowest delay, "" if none
-	bytes   int64  // download total of its live connections
+	versions []uint32
+	name     string
+	id       any
+	now      string
+	fixed    string
+	udpNow   bool
+	bestTCP  string // alive TCP line with the lowest delay, "" if none
+	bytes    int64  // download total of its live connections
 }
 
 // plan updates the per-group state from this tick's view and answers at most
 // one group to measure.
 func (c *udpCheck) plan(views []udpGroupView) *udpCandidate {
+	pick, removed := c.planGroups(views)
+	for _, cand := range removed {
+		c.apply(cand, cand.state.id.(udpGroup), udpPairRemoved)
+	}
+	return pick
+}
+
+func (c *udpCheck) planGroups(views []udpGroupView) (*udpCandidate, []*udpCandidate) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.clock()
 	present := map[string]bool{}
 	var pick *udpCandidate
+	var removed []*udpCandidate
 	for _, v := range views {
 		present[v.name] = true
 		st, ok := c.groups[v.name]
 		if !ok || st.id != v.id {
+			st.stopProbe()
 			st = &udpGroupState{id: v.id, lastBytes: v.bytes}
 			c.groups[v.name] = st
 			continue
@@ -156,8 +182,8 @@ func (c *udpCheck) plan(views []udpGroupView) *udpCandidate {
 		if delta < udpCheckActiveBytes || pick != nil {
 			continue
 		}
-		due := st.checked.IsZero() || now.Sub(st.checked) >= udpCheckEvery || st.strikes > 0
-		if !due {
+		due := st.checked.IsZero() || now.Sub(st.checked) >= udpCheckEvery || st.pendingUDP != ""
+		if !due || (st.probes >= udpCheckBudget && now.Sub(st.windowStart) < udpCheckEvery) {
 			continue
 		}
 		switch {
@@ -167,19 +193,59 @@ func (c *udpCheck) plan(views []udpGroupView) *udpCandidate {
 				st.heldOn, st.heldFrom = "", ""
 				continue
 			}
-			pick = &udpCandidate{group: v.name, udpLine: st.heldFrom, tcpLine: st.heldOn, releasing: true}
+			cand := &udpCandidate{state: st, versions: v.versions, group: v.name, udpLine: st.heldFrom, tcpLine: st.heldOn, releasing: true}
+			if group, ok := v.id.(udpGroup); ok {
+				udp, tcp := lineIn(group, st.heldFrom), lineIn(group, st.heldOn)
+				if udp == nil || !isQUICLine(udp) || tcp == nil || !isTCPLine(tcp) {
+					removed = append(removed, cand)
+					continue
+				}
+			}
+			pick = cand
 		case v.fixed != "":
 			// A line picked by hand (or by the app) stays.
 		case v.udpNow && v.bestTCP != "":
-			pick = &udpCandidate{group: v.name, udpLine: v.now, tcpLine: v.bestTCP, confirm: st.strikes > 0}
+			confirm := st.fresh(now) && st.pendingUDP == v.now && st.pendingTCP == v.bestTCP && slices.Equal(st.pendingVersions, v.versions)
+			pick = &udpCandidate{state: st, versions: v.versions, group: v.name, udpLine: v.now, tcpLine: v.bestTCP, confirm: confirm}
 		}
 	}
 	for name := range c.groups {
 		if !present[name] {
+			c.groups[name].stopProbe()
 			delete(c.groups, name)
 		}
 	}
-	return pick
+	return pick, removed
+}
+
+func (st *udpGroupState) fresh(now time.Time) bool {
+	// Include device sleep even on systems whose monotonic clock stops.
+	age := now.Round(0).Sub(st.checked.Round(0))
+	return age >= 0 && age <= udpConfirmWindow
+}
+
+func (st *udpGroupState) stopProbe() {
+	if st != nil && st.cancel != nil {
+		st.cancel()
+	}
+}
+
+func (c *udpCheck) beginProbe(cand *udpCandidate) (context.Context, context.CancelFunc) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	if c.groups[cand.group] != cand.state {
+		cancel()
+	} else {
+		st := cand.state
+		now := c.clock()
+		if st.probes == 0 || now.Sub(st.windowStart) >= udpCheckEvery {
+			st.windowStart, st.probes = now, 0
+		}
+		st.probes++
+		st.cancel = cancel
+	}
+	return ctx, cancel
 }
 
 // record applies a measurement and answers what to do with the group:
@@ -188,43 +254,54 @@ func (c *udpCheck) record(cand *udpCandidate, id any, verdict udpVerdict) (hold,
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	st, ok := c.groups[cand.group]
-	if !ok || st.id != id {
+	if !ok || st.id != id || st != cand.state {
 		return false, false
 	}
-	st.checked = c.clock()
+	now := c.clock()
+	fresh := st.fresh(now)
+	st.checked = now
 	if cand.releasing {
-		if verdict == udpRecovered {
+		if verdict == udpRecovered || verdict == udpPairRemoved {
 			st.heldOn, st.heldFrom = "", ""
 			return false, true
 		}
 		return false, false
 	}
-	if verdict != udpThrottled {
-		st.strikes = 0
+	confirmed := cand.confirm && st.pendingUDP == cand.udpLine && st.pendingTCP == cand.tcpLine
+	sameTarget := st.pendingTarget == cand.target
+	st.pendingUDP, st.pendingTCP, st.pendingVersions, st.pendingTarget = "", "", nil, ""
+	if verdict != udpThrottled || (confirmed && (!sameTarget || !fresh)) {
 		return false, false
 	}
-	st.strikes++
-	if st.strikes < 2 {
+	if !confirmed {
+		st.pendingUDP, st.pendingTCP, st.pendingVersions, st.pendingTarget = cand.udpLine, cand.tcpLine, cand.versions, cand.target
 		return false, false
 	}
-	st.strikes = 0
 	st.heldOn, st.heldFrom = cand.tcpLine, cand.udpLine
 	return true, false
 }
 
 // reset forgets every verdict: a new network is measured afresh. It answers
 // the groups that were held, to be let go.
-func (c *udpCheck) reset() map[string]string {
+func (c *udpCheck) reset() map[string]*udpGroupState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	held := map[string]string{}
+	held := map[string]*udpGroupState{}
 	for name, st := range c.groups {
+		st.stopProbe()
 		if st.heldOn != "" {
-			held[name] = st.heldOn
+			held[name] = st
 		}
-		st.checked, st.strikes, st.heldOn, st.heldFrom = time.Time{}, 0, "", ""
+		c.groups[name] = &udpGroupState{id: st.id, lastBytes: st.lastBytes}
 	}
 	return held
+}
+
+func (c *udpCheck) forget(group string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.groups[group].stopProbe()
+	delete(c.groups, group)
 }
 
 func isQUICLine(p constant.Proxy) bool {
@@ -247,8 +324,18 @@ func isTCPLine(p constant.Proxy) bool {
 }
 
 type udpGroup interface {
+	providerGroup
 	watchedGroup
 	ForceSet(name string)
+}
+
+func udpProviderVersions(group udpGroup) []uint32 {
+	providers := group.Providers()
+	versions := make([]uint32, len(providers))
+	for i, p := range providers {
+		versions[i] = p.Version()
+	}
+	return versions
 }
 
 func asUDPGroup(proxy constant.Proxy) (group udpGroup, fallback bool) {
@@ -324,9 +411,10 @@ func currentUDPGroupsWithBytes(bytes map[string]int64) ([]udpGroupView, map[stri
 		if group == nil {
 			continue
 		}
+		versions := udpProviderVersions(group)
 		url := groupTestURL(group)
 		hasUDP, now := false, group.Now()
-		view := udpGroupView{name: name, id: group, now: now, bytes: bytes[name]}
+		view := udpGroupView{versions: versions, name: name, id: group, now: now, bytes: bytes[name]}
 		nowHost := ""
 		if fallback {
 			if line := lineIn(group, now); line != nil {
@@ -350,11 +438,8 @@ func currentUDPGroupsWithBytes(bytes map[string]int64) ([]udpGroupView, map[stri
 				}
 			}
 		}
-		if !hasUDP {
-			continue
-		}
 		view.fixed = groupFixed(group)
-		if view.bestTCP == "" && view.fixed == "" {
+		if view.fixed == "" && (!hasUDP || view.bestTCP == "") {
 			continue
 		}
 		views = append(views, view)
@@ -364,10 +449,21 @@ func currentUDPGroupsWithBytes(bytes map[string]int64) ([]udpGroupView, map[stri
 	return views, groups
 }
 
-func (c *udpCheck) hasTrackedGroups() bool {
+func (c *udpCheck) idle() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.groups) > 0
+	if len(c.groups) == 0 {
+		return
+	}
+	proxies := tunnel.AllProxies()
+	for name, st := range c.groups {
+		if group, _ := asUDPGroup(proxies[name]); group != st.id {
+			st.stopProbe()
+			delete(c.groups, name)
+			continue
+		}
+		st.lastBytes = 0
+	}
 }
 
 func udpProbeURLs() []string {
@@ -384,65 +480,111 @@ func udpProbeURLs() []string {
 	return urls
 }
 
-// goodput downloads through one line and answers bytes/s after the first byte.
-func goodput(ctx context.Context, line constant.Proxy) (float64, error) {
+type udpSample struct {
+	source string
+	target string // Empty when the test service gave no usable measurement.
+	rate   float64
+	err    error
+}
+
+func compareGoodput(udp, tcp udpSample) udpVerdict {
+	if udp.target == "" || udp.target != tcp.target {
+		return udpKeep
+	}
+	return udpJudge(udp.rate, udp.err == nil, tcp.rate, tcp.err == nil)
+}
+
+func measurePair(ctx context.Context, udpLine, tcpLine constant.Proxy) (udpSample, udpSample) {
+	udp := goodput(ctx, udpLine, udpProbeURLs())
+	if udp.target == "" || ctx.Err() != nil {
+		return udp, udpSample{}
+	}
+	return udp, goodput(ctx, tcpLine, []string{udp.source})
+}
+
+func goodput(ctx context.Context, line constant.Proxy, urls []string) udpSample {
 	tlsConfig, err := ca.GetTLSConfig(ca.Option{})
 	if err != nil {
-		return 0, err
+		return udpSample{err: err}
 	}
 	ctx, cancel := context.WithTimeout(ctx, udpCheckTimeout)
 	defer cancel()
 	transport := &http.Transport{
-		DialContext: func(ctx context.Context, _ string, address string) (net.Conn, error) {
+		// The transport detaches dial cancellation. This probe owns the whole transport.
+		DialContext: func(_ context.Context, _ string, address string) (net.Conn, error) {
 			metadata, err := probeMetadata(address)
 			if err != nil {
 				return nil, err
 			}
 			return line.DialContext(ctx, metadata)
 		},
-		TLSClientConfig:   tlsConfig,
-		DisableKeepAlives: true,
+		TLSClientConfig:    tlsConfig,
+		DisableKeepAlives:  true,
+		DisableCompression: true,
 	}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport}
-	buf := make([]byte, 128<<10)
-	var lastErr error
-	for _, targetURL := range udpProbeURLs() {
-		if ctx.Err() != nil {
-			break
-		}
-		rate, retryable, err := goodputFromURL(ctx, client, targetURL, buf)
-		if err == nil {
-			return rate, nil
-		}
-		lastErr = err
-		if !retryable {
-			return 0, err
-		}
-	}
-	if lastErr == nil {
-		lastErr = ctx.Err()
-	}
-	return 0, lastErr
+	return probeGoodput(ctx, &http.Client{Transport: transport}, urls)
 }
 
-func goodputFromURL(ctx context.Context, client *http.Client, targetURL string, buf []byte) (rate float64, retryable bool, err error) {
+func probeGoodput(ctx context.Context, client *http.Client, urls []string) udpSample {
+	buf := make([]byte, 128<<10)
+	var sample udpSample
+	for _, targetURL := range urls {
+		if ctx.Err() != nil {
+			return udpSample{err: ctx.Err()}
+		}
+		var retryable bool
+		sample, retryable = goodputFromURL(ctx, client, targetURL, buf)
+		sample.source = targetURL
+		if !retryable {
+			break
+		}
+	}
+	return sample
+}
+
+type goodputTransport struct {
+	http.RoundTripper
+	failedTarget string
+}
+
+func (t *goodputTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.RoundTripper.RoundTrip(req)
+	if err != nil {
+		t.failedTarget = req.URL.String()
+	}
+	return resp, err
+}
+
+func goodputFromURL(ctx context.Context, client *http.Client, targetURL string, buf []byte) (udpSample, bool) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
-		return 0, false, err
+		return udpSample{err: err}, false
 	}
-	response, err := client.Do(request)
+	transport := &goodputTransport{RoundTripper: client.Transport}
+	if transport.RoundTripper == nil {
+		transport.RoundTripper = http.DefaultTransport
+	}
+	probe := *client
+	probe.Transport = transport
+	response, err := probe.Do(request)
 	if err != nil {
-		return 0, false, err
+		if response != nil || errors.Is(err, context.Canceled) {
+			return udpSample{err: err}, false
+		}
+		return udpSample{target: transport.failedTarget, err: err}, false
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return 0, response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500, fmt.Errorf("status %d", response.StatusCode)
+		retry := response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500
+		return udpSample{err: fmt.Errorf("status %d", response.StatusCode)}, retry
 	}
+	targetURL = response.Request.URL.String()
 	var first time.Time
 	var got int64
-	for got < udpCheckBytes {
-		n, readErr := response.Body.Read(buf)
+	body := io.LimitReader(response.Body, udpCheckBytes)
+	for {
+		n, readErr := body.Read(buf)
 		if n > 0 {
 			if first.IsZero() {
 				first = time.Now()
@@ -450,19 +592,27 @@ func goodputFromURL(ctx context.Context, client *http.Client, targetURL string, 
 				got += int64(n)
 			}
 		}
-		if readErr != nil {
-			if readErr == io.EOF || errors.Is(readErr, context.DeadlineExceeded) || ctx.Err() != nil {
-				break
-			}
-			return 0, false, readErr
+		if readErr == nil {
+			continue
 		}
+		if errors.Is(readErr, context.Canceled) || errors.Is(readErr, io.ErrUnexpectedEOF) {
+			return udpSample{err: readErr}, false
+		}
+		if readErr != io.EOF && !errors.Is(readErr, context.DeadlineExceeded) {
+			return udpSample{target: targetURL, err: readErr}, false
+		}
+		if got < udpCheckMinBytes {
+			if readErr == io.EOF {
+				return udpSample{err: errors.New("short speed test response")}, false
+			}
+			return udpSample{target: targetURL, err: readErr}, false
+		}
+		elapsed := time.Since(first).Seconds()
+		if elapsed <= 0 {
+			return udpSample{err: errors.New("speed test interval too short")}, false
+		}
+		return udpSample{target: targetURL, rate: float64(got) / elapsed}, false
 	}
-	elapsed := time.Since(first).Seconds()
-	if first.IsZero() || got < udpCheckMinBytes || elapsed <= 0 {
-		// Too little to measure in the time given: as good as nothing.
-		return 0, false, nil
-	}
-	return float64(got) / elapsed, false, nil
 }
 
 func lineIn(group watchedGroup, name string) constant.Proxy {
@@ -482,7 +632,8 @@ func runUDPCheck(c *udpCheck) {
 		return
 	}
 	bytes := collectUDPBytes()
-	if len(bytes) == 0 && !c.hasTrackedGroups() {
+	if len(bytes) == 0 {
+		c.idle()
 		return
 	}
 	views, groups := currentUDPGroupsWithBytes(bytes)
@@ -497,42 +648,81 @@ func runUDPCheck(c *udpCheck) {
 		if udpLine == nil || tcpLine == nil {
 			return
 		}
-		ctx := context.Background()
-		udp, udpErr := goodput(ctx, udpLine)
-		tcp, tcpErr := goodput(ctx, tcpLine)
-		verdict := udpJudge(udp, udpErr == nil, tcp, tcpErr == nil)
-		log.Infoln("[vps2vpn] %s: %s %.1f Mbit/s (%v), %s %.1f Mbit/s (%v)", cand.group,
-			cand.udpLine, udp*8/1e6, udpErr, cand.tcpLine, tcp*8/1e6, tcpErr)
-		hold, release := c.record(cand, group, verdict)
-		if current, _ := asUDPGroup(tunnel.AllProxies()[cand.group]); current == nil || current != group {
+		ctx, cancel := c.beginProbe(cand)
+		defer cancel()
+		udp, tcp := measurePair(ctx, udpLine, tcpLine)
+		if ctx.Err() != nil {
 			return
 		}
-		switch {
-		case hold:
-			group.ForceSet(cand.tcpLine)
-			closed := closeOnMovedLines(trackedConns(), []lineMove{{group: cand.group, from: cand.udpLine, to: cand.tcpLine}})
+		cand.target = udp.target
+		verdict := compareGoodput(udp, tcp)
+		if udp.target == "" {
+			log.Infoln("[vps2vpn] %s: no comparable sample on %s (%v), skipped TCP check", cand.group, cand.udpLine, udp.err)
+		} else {
+			log.Infoln("[vps2vpn] %s: %s %.1f Mbit/s (%v), %s %.1f Mbit/s (%v)", cand.group,
+				cand.udpLine, udp.rate*8/1e6, udp.err, cand.tcpLine, tcp.rate*8/1e6, tcp.err)
+		}
+		if conns, held := c.apply(cand, group, verdict); held {
+			closed := closeOnMovedLines(conns, []lineMove{{group: cand.group, from: cand.udpLine, to: cand.tcpLine}})
 			log.Infoln("[vps2vpn] %s: UDP looks throttled, holding %s (closed %d connections on %s)",
 				cand.group, cand.tcpLine, closed, cand.udpLine)
-		case release:
-			group.ForceSet("")
-			log.Infoln("[vps2vpn] %s: %s is fast again, back to automatic", cand.group, cand.udpLine)
 		}
 	})
 }
 
-// udpCheckNetworkChanged lets every held group go: the new network gets
-// measured afresh once it is in use.
+// Serialize the final ownership check and selection with reloads and manual picks.
+func (c *udpCheck) apply(cand *udpCandidate, group udpGroup, verdict udpVerdict) ([]lineConn, bool) {
+	configMu.Lock()
+	defer configMu.Unlock()
+	selectMu.Lock()
+	defer selectMu.Unlock()
+	current, _ := asUDPGroup(tunnel.AllProxies()[cand.group])
+	if current != group || !isRunning.Load() || !vpsSmartEnabled.Load() {
+		return nil, false
+	}
+	fixed := groupFixed(group)
+	if cand.releasing {
+		if fixed != cand.tcpLine {
+			return nil, false
+		}
+	} else if fixed != "" || group.Now() != cand.udpLine {
+		return nil, false
+	} else if tcp := lineIn(group, cand.tcpLine); tcp == nil || !tcp.AliveForTestUrl(groupTestURL(group)) {
+		return nil, false
+	}
+	if !slices.Equal(cand.versions, udpProviderVersions(group)) {
+		return nil, false
+	}
+	hold, release := c.record(cand, group, verdict)
+	switch {
+	case hold:
+		group.ForceSet(cand.tcpLine)
+		refreshRouteLocked(routeUnchanged)
+		return trackedConns(), true
+	case release:
+		group.ForceSet("")
+		refreshRouteLocked(routeUnchanged)
+		log.Infoln("[vps2vpn] %s: released temporary hold on %s, back to automatic", cand.group, cand.tcpLine)
+	}
+	return nil, false
+}
+
 func udpCheckNetworkChanged() {
+	configMu.Lock()
+	defer configMu.Unlock()
+	selectMu.Lock()
+	defer selectMu.Unlock()
 	held := udpCheckState.reset()
 	if len(held) == 0 {
 		return
 	}
 	proxies := tunnel.AllProxies()
-	for name, line := range held {
-		if group, _ := asUDPGroup(proxies[name]); group != nil && groupFixed(group) == line {
+	for name, st := range held {
+		if group, _ := asUDPGroup(proxies[name]); group != nil && group == st.id && groupFixed(group) == st.heldOn {
 			group.ForceSet("")
 		}
 	}
+	refreshRouteLocked(routeUnchanged)
 }
 
 var udpCheckOnce sync.Once

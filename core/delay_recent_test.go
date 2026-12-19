@@ -61,3 +61,33 @@ func TestTestDelayDialsWhenTheRecordIsForAnotherURL(t *testing.T) {
 		t.Fatalf("delay = %+v, want a dial to the closed server rather than another URL's record", delay)
 	}
 }
+
+func TestManualDelaySuppressesOnlyItsOwnEventKey(t *testing.T) {
+	node := namedProxy("node")
+	tunnel.UpdateProxies(map[string]constant.Proxy{"node": node}, nil)
+	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		url := "http://" + r.Host + r.URL.Path
+		if !manualProbeActive(delayProbeKey{"node", url}) || manualProbeActive(delayProbeKey{"other", url}) ||
+			manualProbeActive(delayProbeKey{"node", url + "/other"}) {
+			t.Error("manual event suppression was not scoped to the running probe")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+	url := server.URL + "/probe"
+	key := delayProbeKey{"node", url}
+	result := handleTestDelay(&TestDelayParams{ProxyName: "node", TestUrl: url, Timeout: 5000})
+	if result == nil || result.Value <= 0 || manualProbeActive(key) {
+		t.Fatalf("manual reply = %+v, or event suppression outlived the probe", result)
+	}
+	first, second := beginManualProbe(key), beginManualProbe(key)
+	first()
+	if !manualProbeActive(key) {
+		t.Error("the first completion released a second concurrent probe")
+	}
+	second()
+	if manualProbeActive(key) {
+		t.Error("events stayed suppressed after both completions")
+	}
+}
