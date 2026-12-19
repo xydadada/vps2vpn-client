@@ -24,22 +24,26 @@ import androidx.test.uiautomator.Until;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.io.BufferedReader;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.regex.Pattern;
 
 /**
- * Imports the subscription handed in as the hex argument "sub", connects,
- * keeps the VPN up for a minute while checking the phone still answers and
- * traffic leaves through the line, then disconnects. Never logs the link or
- * an address.
+ * Checks a subscription and its public exit, or a development APK against
+ * the local fixture. Never logs the link or an address.
  */
 @RunWith(AndroidJUnit4.class)
 public class ConnectTest {
     private static final String PKG = "com.vps2vpn.client";
+    private static final String DEV_PKG = PKG + ".dev";
     private static final String TAG = "vps2vpn-testlab";
 
     private Instrumentation instrumentation;
@@ -53,6 +57,12 @@ public class ConnectTest {
         device = UiDevice.getInstance(instrumentation);
         context = instrumentation.getTargetContext();
         Bundle args = InstrumentationRegistry.getArguments();
+        if ("true".equals(args.getString("localPreview"))) {
+            try (PreviewFixture fixture = new PreviewFixture()) {
+                localPreview(fixture);
+            }
+            return;
+        }
         String hex = args.getString("sub");
         assertNotNull("no subscription argument", hex);
         String sub = new String(fromHex(hex), StandardCharsets.UTF_8);
@@ -75,12 +85,7 @@ public class ConnectTest {
         check(ExitAddressCheck.available(directIp), "no direct address baseline; the exit route cannot be verified");
         step("the direct address baseline is available");
 
-        Intent launch = context.getPackageManager().getLaunchIntentForPackage(PKG);
-        assertNotNull("vps2vpn is not installed", launch);
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-        context.startActivity(launch);
-        check(device.wait(Until.hasObject(By.pkg(PKG).depth(0)), 30_000), "the app did not open");
-        step("the app opened");
+        Intent launch = openApp(PKG);
         note("first screen");
 
         if (tap(".*(I have read and understand this statement|我已阅读并理解此声明).*", 10_000)) {
@@ -129,9 +134,113 @@ public class ConnectTest {
         step("the VPN is down after disconnecting");
     }
 
+    private Intent openApp(String pkg) {
+        Intent launch = context.getPackageManager().getLaunchIntentForPackage(pkg);
+        assertNotNull("vps2vpn is not installed", launch);
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        context.startActivity(launch);
+        check(device.wait(Until.hasObject(By.pkg(pkg).depth(0)), 30_000), "the app did not open");
+        step("the app opened");
+        return launch;
+    }
+
+    private void localPreview(PreviewFixture fixture) throws Exception {
+        check(waitVpn(false, 3_000), "another VPN is already active");
+        shell("appops set " + DEV_PKG + " ACTIVATE_VPN allow");
+        shell("pm grant " + DEV_PKG + " android.permission.POST_NOTIFICATIONS");
+        Intent launch = openApp(DEV_PKG);
+        check(readyToImport(), "the first import page did not open");
+        step("the first import page opened");
+        Intent view = new Intent(Intent.ACTION_VIEW,
+                Uri.parse("vps2vpn://install-config?url=" + Uri.encode(fixture.subscriptionUrl())));
+        view.setPackage(DEV_PKG);
+        view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        context.startActivity(view);
+        check(previewControl("(import subscription|导入订阅)", 20_000, false), "no import confirmation");
+        check(previewControl("(import|导入)", 5_000, true), "the import button was not ready");
+        for (int i = 0; i < 40 && !fixture.downloaded(); i++) {
+            sleep(500);
+        }
+        check(fixture.downloaded(), "the app did not download the local subscription");
+        step("the app downloaded the local subscription");
+        context.startActivity(launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+        for (int round = 1; round <= 3; round++) {
+            check(previewControl("(connect|连接|tap to connect|点击连接|启动|start)", 30_000, true), "no connect button");
+            tap("(ok|确定)", 3_000);
+            check(waitVpn(true, 45_000), "the VPN did not come up");
+            step("round " + round + " connected");
+            int samples = round == 1 ? 6 : 1;
+            for (int sample = 1; sample <= samples; sample++) {
+                sleep(round == 1 ? 10_000 : 2_000);
+                Network vpn = vpnNetwork();
+                check(vpn != null, "VPN dropped before the sample");
+                int before = fixture.received();
+                check(probe(vpn), "the device did not receive the expected 204 and marker");
+                check(fixture.received() > before, "the test endpoint did not receive the request");
+                step("round " + round + " sample " + sample + ": request and marked 204 confirmed");
+            }
+            if (!previewControl("(disconnect|断开|断开连接|stop|停止)", 10_000, true)) {
+                check(previewControl("(connected|已连接)", 5_000, true), "no disconnect button");
+            }
+            check(waitVpn(false, 30_000), "the VPN did not go down");
+            step("round " + round + " disconnected");
+        }
+        step("all three local preview rounds completed");
+    }
+
+    private boolean readyToImport() {
+        long deadline = System.currentTimeMillis() + 35_000;
+        while (System.currentTimeMillis() < deadline) {
+            if (previewControl("(paste|paste from clipboard|粘贴|从剪贴板粘贴)", 500, false)) {
+                return true;
+            }
+            if (previewControl("(agree|同意)", 500, true)) {
+                continue;
+            }
+            if (previewControl("(I have read and understand this statement|我已阅读并理解此声明)", 500, false)) {
+                UiObject2 box = device.findObject(By.pkg(DEV_PKG).checkable(true).checked(false).enabled(true));
+                if (box != null) {
+                    try {
+                        box.click();
+                    } catch (androidx.test.uiautomator.StaleObjectException stale) {
+                        continue;
+                    }
+                }
+            } else {
+                tap("(allow|允许)", 500);
+            }
+        }
+        return false;
+    }
+
+    private boolean probe(Network vpn) {
+        try (Socket socket = vpn.getSocketFactory().createSocket()) {
+            socket.connect(new InetSocketAddress("192.0.2.1", 18081), 8_000);
+            socket.setSoTimeout(8_000);
+            socket.getOutputStream().write(("GET /android-check HTTP/1.1\r\n"
+                    + "Host: 192.0.2.1:18081\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+            if (!"HTTP/1.1 204 No Content".equals(in.readLine())) {
+                return false;
+            }
+            boolean marker = false;
+            String line;
+            while ((line = in.readLine()) != null) {
+                if (line.isEmpty()) {
+                    return marker;
+                }
+                marker |= line.equalsIgnoreCase("X-Check: android-upstream");
+            }
+            return false;
+        } catch (IOException e) {
+            Log.i(TAG, "NOTE  local sample failed: " + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
     private void check(boolean ok, String message) {
         if (!ok) {
-            throw new AssertionError(message + " | screen: " + screen());
+            throw new AssertionError(secrets.isEmpty() ? message : message + " | screen: " + screen());
         }
     }
 
@@ -171,15 +280,31 @@ public class ConnectTest {
     }
 
     private boolean tap(String regex, long timeoutMs) {
+        return find(regex, timeoutMs, null, true);
+    }
+
+    private boolean previewControl(String regex, long timeoutMs, boolean click) {
+        return find(regex, timeoutMs, DEV_PKG, click);
+    }
+
+    private boolean find(String regex, long timeoutMs, String pkg, boolean click) {
         // Flutter puts a button's words in content-desc, sometimes with a second line under them.
         Pattern pattern = Pattern.compile("^\\s*(?:" + regex + ")\\s*(?:\\n.*)?$", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
         long end = System.currentTimeMillis() + timeoutMs;
         do {
             for (BySelector selector : new BySelector[]{By.text(pattern), By.desc(pattern)}) {
+                if (pkg != null) {
+                    selector.pkg(pkg);
+                    if (click) {
+                        selector.enabled(true);
+                    }
+                }
                 UiObject2 found = device.findObject(selector);
                 if (found != null) {
                     try {
-                        found.click();
+                        if (click) {
+                            found.click();
+                        }
                         return true;
                     } catch (RuntimeException stale) {
                         // The node went away between finding and clicking; look again.
@@ -191,18 +316,21 @@ public class ConnectTest {
         return false;
     }
 
-    private boolean waitVpn(boolean up, long timeoutMs) {
+    private Network vpnNetwork() {
         ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
+        for (Network network : cm.getAllNetworks()) {
+            NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+            if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                return network;
+            }
+        }
+        return null;
+    }
+
+    private boolean waitVpn(boolean up, long timeoutMs) {
         long end = System.currentTimeMillis() + timeoutMs;
         do {
-            boolean vpn = false;
-            for (Network network : cm.getAllNetworks()) {
-                NetworkCapabilities caps = cm.getNetworkCapabilities(network);
-                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
-                    vpn = true;
-                }
-            }
-            if (vpn == up) {
+            if ((vpnNetwork() != null) == up) {
                 return true;
             }
             sleep(1_000);
