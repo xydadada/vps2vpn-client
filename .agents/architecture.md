@@ -18,7 +18,9 @@ Android lib mode:
   a `MethodChannel.Result` may be answered from any thread. `${packageName}/core` is handled on a serial background
   task queue and answered from the Core's goroutine, an event batch is encoded on the Core's thread and only sent on
   the main one, `ForceGC` (called from `onLowMemory`/`onTrimMemory`) collects on its own goroutine, and
-  `NetworkObserver` refreshes DNS on its own looper.
+  `NetworkObserver` refreshes DNS on its own looper. `NetworkSelection` keeps usable DNS while a new link is
+  waiting for validation or portal sign-in. The Android bridge publishes a complete resolver list before a network
+  reset can start fresh probes. Losing every link defers that reset until connectivity returns.
 - `lib/core/lib.dart` (`CoreLib`) implements the shared Core interface, gates method calls on its connection completer,
   initializes and synchronizes Android shared state, and closes the native service path exactly once.
 - Because Core is in the application process on Android, application RSS already includes Core memory.
