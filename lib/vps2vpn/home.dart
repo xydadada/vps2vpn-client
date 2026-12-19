@@ -561,7 +561,7 @@ class VpsHomePage extends ConsumerWidget {
       title: title,
       children: [
         ...header,
-        if (!firstUse) ...[const SizedBox(height: 16), const _Stats()],
+        if (!firstUse) const _Stats(),
         const SizedBox(height: 16),
         LayoutBuilder(
           builder: (context, c) {
@@ -815,19 +815,25 @@ class _HeroState extends ConsumerState<_Hero> {
           if (mounted && widget.firstUse) vpsAmbient.value = null;
         });
       }
+      final short =
+          VpsImportField.compactLayout(context) &&
+          MediaQuery.sizeOf(context).height < 480;
       return VpsCard(
+        padding: EdgeInsets.all(short ? 12 : 20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              tr(
-                context,
-                '粘贴服务商提供的链接，或选择文件。',
-                'Paste the link from your provider or open a file.',
+            if (!short) ...[
+              Text(
+                tr(
+                  context,
+                  '粘贴服务商提供的链接，或选择文件。',
+                  'Paste the link from your provider or open a file.',
+                ),
+                style: vpsText(p, size: 14, color: p.soft, height: 1.45),
               ),
-              style: vpsText(p, size: 14, color: p.soft, height: 1.45),
-            ),
-            const SizedBox(height: 20),
+              const SizedBox(height: 20),
+            ],
             const VpsImportField(withFile: true),
           ],
         ),
@@ -1716,34 +1722,32 @@ class _Stats extends ConsumerWidget {
     }
     // Separate tiles with air between them (like iOS widgets), not one
     // table with rules: each number reads as its own thing.
+    final showLive = on || !VpsImportField.compactLayout(context);
     return LayoutBuilder(
       builder: (context, c) {
-        final count =
-            2 +
-            (left != null || unknownQuota ? 1 : 0) +
-            (expire == null ? 0 : 1);
-        final cols = c.maxWidth >= 680 ? count : 2;
         const gap = 12.0;
         final tiles = <Widget>[
-          // Down and up in one tile: one number big, the other its footnote.
-          _Stat(
-            icon: VpsIcon.arrowDown,
-            label: tr(context, '实时速度', 'Speed'),
-            value: on ? now.down.traffic.value : '—',
-            unit: on ? '${now.down.traffic.unit}/s' : null,
-            foot: on
-                ? '↑ ${now.up.traffic.value} ${now.up.traffic.unit}/s'
-                : tr(context, '连接后显示', 'Shown once connected'),
-            spark: on ? [for (final t in recent) t.down + t.up] : null,
-            sparkColor: p.good,
-            curveStrip: true,
-          ),
-          _Stat(
-            icon: VpsIcon.sparkle,
-            label: tr(context, '本次流量', 'This session'),
-            value: on ? (total.up + total.down).traffic.value : '—',
-            unit: on ? (total.up + total.down).traffic.unit : null,
-          ),
+          if (showLive) ...[
+            // Down and up in one tile: one number big, the other its footnote.
+            _Stat(
+              icon: VpsIcon.arrowDown,
+              label: tr(context, '实时速度', 'Speed'),
+              value: on ? now.down.traffic.value : '—',
+              unit: on ? '${now.down.traffic.unit}/s' : null,
+              foot: on
+                  ? '↑ ${now.up.traffic.value} ${now.up.traffic.unit}/s'
+                  : tr(context, '连接后显示', 'Shown once connected'),
+              spark: on ? [for (final t in recent) t.down + t.up] : null,
+              sparkColor: p.good,
+              curveStrip: true,
+            ),
+            _Stat(
+              icon: VpsIcon.sparkle,
+              label: tr(context, '本次流量', 'This session'),
+              value: on ? (total.up + total.down).traffic.value : '—',
+              unit: on ? (total.up + total.down).traffic.unit : null,
+            ),
+          ],
           if (left != null || unknownQuota)
             _Stat(
               icon: VpsIcon.shield,
@@ -1783,7 +1787,11 @@ class _Stats extends ConsumerWidget {
             ),
           // Latency is not repeated here: the hero's capsule already shows it.
         ];
-        final rows = <Widget>[];
+        if (tiles.isEmpty) return const SizedBox.shrink();
+        final cols = c.maxWidth >= 680
+            ? tiles.length
+            : math.min(2, tiles.length);
+        final rows = <Widget>[const SizedBox(height: 16)];
         for (var i = 0; i < tiles.length; i += cols) {
           final slice = tiles.sublist(i, math.min(i + cols, tiles.length));
           if (i > 0) rows.add(const SizedBox(height: gap));
@@ -1989,7 +1997,7 @@ class _Stat extends StatelessWidget {
             padding: const EdgeInsets.only(top: 2),
             child: Text(
               foot!,
-              maxLines: curveStrip && spark == null ? null : 1,
+              maxLines: curveStrip && spark == null ? 2 : 1,
               overflow: TextOverflow.ellipsis,
               style: vpsText(p, size: 11.5, color: p.muted, tabular: true),
             ),

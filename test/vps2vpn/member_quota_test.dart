@@ -108,6 +108,20 @@ Future<void> _pump(
 }
 
 void main() {
+  testWidgets('a phone still shows the plan before it connects', (
+    tester,
+  ) async {
+    await _pump(tester, const VpsHomePage(), _member('10'));
+    expect(find.text('This session'), findsOneWidget);
+    tester.view.physicalSize = const Size(320, 640);
+    await tester.pump();
+    expect(find.text('Data left'), findsOneWidget);
+    expect(find.text('This session'), findsNothing);
+    expect(find.text('Speed'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test('finite JSON quotas cannot overflow the byte conversion', () {
     for (final value in ['1e100', '1e308', '1.7976931348623157e308']) {
       final member = _member(value);

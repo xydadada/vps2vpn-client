@@ -724,6 +724,7 @@ class VpsPage extends StatelessWidget {
       builder: (context, c) {
         final wide = c.maxWidth >= 600;
         final side = wide ? 36.0 : 16.0;
+        final short = !wide && MediaQuery.sizeOf(context).height < 480;
         // Narrow, the actions keep the title's row and the subtitle runs the
         // full width under both.
         final under = !wide && action != null && subtitle != null;
@@ -738,7 +739,11 @@ class VpsPage extends StatelessWidget {
               );
         final padding = EdgeInsets.fromLTRB(
           side,
-          wide ? 30 : 18,
+          wide
+              ? 30
+              : short
+              ? 8
+              : 18,
           side,
           // Below 760 the floating bar's clearance comes as bottom padding.
           (MediaQuery.sizeOf(context).width < 760 ? 10 : 36) +
@@ -780,7 +785,7 @@ class VpsPage extends StatelessWidget {
                 ],
               ),
               if (under) ?note,
-              const SizedBox(height: 22),
+              SizedBox(height: short ? 8 : 22),
               const VpsErrorNotice(),
               // Blocks arrive one after another, top to bottom.
               for (final (i, child) in children.indexed)
