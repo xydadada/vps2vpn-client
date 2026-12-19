@@ -24,6 +24,13 @@ var fallbackPatch = patchSpec{
 	after:    "c712aee4c8ee69dcfb15e674addb330bf4bed589",
 }
 
+var urlTestNetworkPatch = patchSpec{
+	revision: "5b453f80dbcee6b3ecfb0415bcace24a48c88707",
+	diff:     "b41a9d9568d704649e04abb99c63481616cd3e8b",
+	before:   "791d10f37f613ace1cadf0467240e04e487c0231",
+	after:    "875586e7ee41f6a55c28dfaafc236363e3a0ae2c",
+}
+
 var controllerPatch = patchSpec{
 	revision: "5b453f80dbcee6b3ecfb0415bcace24a48c88707",
 	diff:     "7e5d6c980ab7f5e514fde3e43ba4be8e46346442",
@@ -59,6 +66,13 @@ var groupDialFailuresPatch = patchSpec{
 	after:    "fc08eb90ef7c1f8ef2f71be403deb78d736362f8",
 }
 
+var networkHealthPatch = patchSpec{
+	revision: "5b453f80dbcee6b3ecfb0415bcace24a48c88707",
+	diff:     "737e8689b7eb0e2b786f1fe37a5646602fb31f9a",
+	before:   "c8729ed0cfd46c8413197fc11bf72ef541356853",
+	after:    "53945f633087fac705dfcca6dddd7c78685f19ea",
+}
+
 var queueRacePatch = patchSpec{
 	revision: "5b453f80dbcee6b3ecfb0415bcace24a48c88707",
 	diff:     "ec943f15cd47c1f0f74557d59fdf3407a8b0fb4c",
@@ -71,6 +85,8 @@ const controllerSource = "hub/route/server.go"
 const controllerDiff = "tool/patches/clash-meta-controller-lifecycle.patch"
 const fallbackSource = "adapter/outboundgroup/fallback.go"
 const fallbackDiff = "tool/patches/clash-meta-fallback-concurrency.patch"
+const urlTestNetworkSource = "adapter/outboundgroup/urltest.go"
+const urlTestNetworkDiff = "tool/patches/clash-meta-urltest-network-cache.patch"
 const websocketSource = "transport/vmess/websocket.go"
 const websocketDiff = "tool/patches/clash-meta-websocket-control-bounds.patch"
 const expectedStatusSource = "adapter/provider/patch.go"
@@ -79,6 +95,8 @@ const tuicColdDialSource = "transport/tuic/v5/client.go"
 const tuicColdDialDiff = "tool/patches/clash-meta-tuic-cold-dial-cancel.patch"
 const groupDialFailuresSource = "adapter/outboundgroup/groupbase.go"
 const groupDialFailuresDiff = "tool/patches/clash-meta-group-dial-failures.patch"
+const networkHealthSource = "adapter/provider/healthcheck.go"
+const networkHealthDiff = "tool/patches/clash-meta-network-health.patch"
 const queueRaceSource = "common/queue/queue.go"
 const queueRaceDiff = "tool/patches/clash-meta-queue-race.patch"
 
@@ -174,6 +192,9 @@ func main() {
 			err = applyVerifiedCorePatch(root, fallbackPatch, fallbackSource, fallbackDiff)
 		}
 		if err == nil {
+			err = applyVerifiedCorePatch(root, urlTestNetworkPatch, urlTestNetworkSource, urlTestNetworkDiff)
+		}
+		if err == nil {
 			err = applyVerifiedCorePatch(root, websocketPatch, websocketSource, websocketDiff)
 		}
 		if err == nil {
@@ -184,6 +205,9 @@ func main() {
 		}
 		if err == nil {
 			err = applyVerifiedCorePatch(root, groupDialFailuresPatch, groupDialFailuresSource, groupDialFailuresDiff)
+		}
+		if err == nil {
+			err = applyVerifiedCorePatch(root, networkHealthPatch, networkHealthSource, networkHealthDiff)
 		}
 		if err == nil {
 			err = applyVerifiedCorePatch(root, queueRacePatch, queueRaceSource, queueRaceDiff)

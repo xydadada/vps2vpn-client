@@ -1,0 +1,94 @@
+diff --git a/adapter/outboundgroup/urltest.go b/adapter/outboundgroup/urltest.go
+index 791d10f37f61..875586e7ee41 100644
+--- a/adapter/outboundgroup/urltest.go
++++ b/adapter/outboundgroup/urltest.go
+@@ -5,6 +5,7 @@ import (
+ 	"encoding/json"
+ 	"errors"
+ 	"math"
++	"sync"
+ 	"time"
+ 
+ 	"github.com/metacubex/mihomo/common/callback"
+@@ -23,6 +24,7 @@ type URLTestOption struct {
+ 
+ type URLTest struct {
+ 	*GroupBase
++	pickMu         sync.RWMutex
+ 	selected       string
+ 	testUrl        string
+ 	expectedStatus string
+@@ -52,6 +54,8 @@ func (u *URLTest) Set(name string) error {
+ }
+ 
+ func (u *URLTest) ForceSet(name string) {
++	u.pickMu.Lock()
++	defer u.pickMu.Unlock()
+ 	u.selected = name
+ 	u.fastSingle.Reset()
+ }
+@@ -97,13 +101,33 @@ func (u *URLTest) Unwrap(metadata *C.Metadata, touch bool) C.Proxy {
+ 	return u.fast(touch)
+ }
+ 
+-func (u *URLTest) healthCheck() {
++func (u *URLTest) InvalidateNetworkPick() {
++	u.pickMu.Lock()
++	defer u.pickMu.Unlock()
++	u.fastNode = nil
+ 	u.fastSingle.Reset()
+-	u.GroupBase.healthCheck()
++}
++
++func (u *URLTest) resetFastCache() {
++	u.pickMu.Lock()
++	defer u.pickMu.Unlock()
+ 	u.fastSingle.Reset()
+ }
+ 
++func (u *URLTest) healthCheck() {
++	u.resetFastCache()
++	u.GroupBase.healthCheck()
++	u.resetFastCache()
++}
++
+ func (u *URLTest) fast(touch bool) C.Proxy {
++	u.pickMu.RLock()
++	defer u.pickMu.RUnlock()
++	return u.fastLocked(touch)
++}
++
++// Reset can detach an active Do. Keep it outside the entire pick so only one Do writes fastNode.
++func (u *URLTest) fastLocked(touch bool) C.Proxy {
+ 	// A rebuilt group starts on its first member, which subscriptions often fill
+ 	// with a traffic notice; held for the whole cache window, that pick outlasts
+ 	// the first health check and fails every connection meanwhile. The hold keeps
+@@ -177,19 +201,26 @@ func (u *URLTest) MarshalJSON() ([]byte, error) {
+ 	for _, proxy := range u.GetProxies(false) {
+ 		all = append(all, proxy.Name())
+ 	}
++	now, fixed := u.pickSnapshot()
+ 	return json.Marshal(map[string]any{
+ 		"type":           u.Type().String(),
+-		"now":            u.Now(),
++		"now":            now,
+ 		"all":            all,
+ 		"testUrl":        u.testUrl,
+ 		"expectedStatus": u.expectedStatus,
+-		"fixed":          u.selected,
++		"fixed":          fixed,
+ 		"hidden":         u.Hidden(),
+ 		"icon":           u.Icon(),
+ 		"emptyFallback":  u.EmptyFallback().Name(),
+ 	})
+ }
+ 
++func (u *URLTest) pickSnapshot() (string, string) {
++	u.pickMu.RLock()
++	defer u.pickMu.RUnlock()
++	return u.fastLocked(false).Name(), u.selected
++}
++
+ func (u *URLTest) Providers() []P.ProxyProvider {
+ 	return u.providers
+ }
