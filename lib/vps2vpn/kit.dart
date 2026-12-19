@@ -27,13 +27,26 @@ const vpsViolet = Color(0xFF8B5CF6);
 String vpsClick({bool start = false}) =>
     Platform.isAndroid ? (start ? 'Tap' : 'tap') : (start ? 'Click' : 'click');
 
-/// The logo keeps the brand colours whatever theme colour is picked.
-const vpsBrandGradient = LinearGradient(
+// The Android emulator paints a dotted seam at the internal stop (#471).
+// Use a single span there and keep the third colour in the end tint.
+LinearGradient vpsAccentGradient(
+  List<Color> colours, {
+  required bool android,
+}) => LinearGradient(
   begin: Alignment.topLeft,
   end: Alignment.bottomRight,
-  colors: [vpsCoralSoft, vpsCoralDeep, vpsViolet],
-  stops: [0, 0.65, 1],
+  colors: android
+      ? [colours.first, Color.lerp(colours[1], colours.last, 0.30)!]
+      : colours,
+  stops: android ? null : const [0, 0.65, 1],
 );
+
+/// The logo keeps the brand colours whatever theme colour is picked.
+final vpsBrandGradient = vpsAccentGradient(const [
+  vpsCoralSoft,
+  vpsCoralDeep,
+  vpsViolet,
+], android: Platform.isAndroid);
 
 /// The theme colour simple mode draws its accent from, per brightness.
 class VpsAccentScope extends InheritedWidget {
@@ -313,12 +326,8 @@ class VpsPalette {
   static HSLColor _turn(HSLColor c, double degrees) =>
       c.withHue((c.hue + degrees) % 360);
 
-  LinearGradient get accentGradient => LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: gradient,
-    stops: const [0, 0.65, 1],
-  );
+  LinearGradient get accentGradient =>
+      vpsAccentGradient(gradient, android: Platform.isAndroid);
 
   List<BoxShadow> get raise => dark
       ? const []

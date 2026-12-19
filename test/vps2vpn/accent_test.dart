@@ -60,6 +60,31 @@ void main() {
     Color(0xFFFFCC00),
   ];
 
+  testWidgets(
+    'Android avoids the intermediate colour stop without losing the theme',
+    (tester) async {
+      for (final seed in [vpsCoral, ...seeds]) {
+        final palette = await _paletteUnder(
+          tester,
+          seed: seed,
+          brightness: Brightness.light,
+        );
+        final colours = palette.gradient;
+        final mobile = vpsAccentGradient(colours, android: true);
+        expect(mobile.stops, isNull);
+        expect(mobile.colors, [
+          colours.first,
+          Color.lerp(colours[1], colours.last, 0.30),
+        ]);
+        final desktop = vpsAccentGradient(colours, android: false);
+        expect(desktop.colors, colours);
+        expect(desktop.stops, [0.0, 0.65, 1.0]);
+        expect(mobile.begin, desktop.begin);
+        expect(mobile.end, desktop.end);
+      }
+    },
+  );
+
   testWidgets('coral, and no theme colour at all, keep the drawn palette', (
     tester,
   ) async {
