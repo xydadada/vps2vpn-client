@@ -105,8 +105,10 @@ database once instead of watching them. Content is applied explicitly by whateve
 the last listener start handed it. The route list is subtracted in an isolate by `vpnRouteAddressProvider`, which
 reruns only when the route lists or `bypassPrivateRoute` change, so `vpnOptionsProvider` is async: a start awaits it
 before recording, the Android Core awaits it before its first `syncState`, and the shared state keeps the last options
-while new routes compute rather than handing the service an empty list. `SetupAction` owns every start and stop: it
-sets the record on a start and clears it on a stop, on-demand SSID suspension included.
+while new routes compute. Only an unconfigured plan uses an empty list for default routes. An explicit plan must
+leave at least one route for a usable address family. Flutter checks the IPv6 setting and Android checks again after
+adding the tunnel addresses. `SetupAction` records the options on a start and clears them on a stop, including SSID
+suspension.
 
 `VpnManager` shows the notifier whenever a change leaves `VpnOptions.effective` different from the recorded options.
 Repeated changes refresh the same notifier instead of stacking new ones. Changing a setting back to the running value

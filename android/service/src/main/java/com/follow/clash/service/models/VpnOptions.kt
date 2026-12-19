@@ -3,7 +3,6 @@ package com.follow.clash.service.models
 import com.follow.clash.common.AccessControlMode
 import com.google.gson.Gson
 import java.net.Inet4Address
-import java.net.Inet6Address
 import java.net.InetAddress
 
 data class AccessControlProps(
@@ -52,13 +51,22 @@ data class CIDR(
     val prefixLength: Int,
 )
 
-fun VpnOptions.getIpv4RouteAddress(): List<CIDR> = routeAddress
+internal fun VpnOptions.routesForTunnel(ipv6Ready: Boolean): List<CIDR> = routeAddress
     .map(String::toCIDR)
-    .filter { it.address is Inet4Address }
+    .filter { ipv6Ready || it.address is Inet4Address }
 
-fun VpnOptions.getIpv6RouteAddress(): List<CIDR> = routeAddress
-    .map(String::toCIDR)
-    .filter { it.address is Inet6Address }
+// An empty wire list is the unconfigured default. In a non-empty plan a
+// missing family was explicitly excluded. Never broaden a rejected plan.
+internal fun VpnOptions.installRoutes(ipv6Ready: Boolean, add: (InetAddress, Int) -> Unit) {
+    if (routeAddress.isEmpty()) {
+        add(InetAddress.getByName("0.0.0.0"), 0)
+        if (ipv6Ready) add(InetAddress.getByName("::"), 0)
+        return
+    }
+    val routes = routesForTunnel(ipv6Ready)
+    require(routes.isNotEmpty()) { "No VPN routes for the available address families" }
+    routes.forEach { add(it.address, it.prefixLength) }
+}
 
 fun String.toCIDR(): CIDR {
     val parts = split("/")

@@ -603,7 +603,11 @@ void main() {
 
   test('the outbounds and the built profile cross as plain JSON', () async {
     final handler = _RecordingCoreHandler();
-    const base = SetupBase(path: '/profiles/1.yaml', overlay: 'mode: rule');
+    const base = SetupBase(
+      path: '/profiles/1.yaml',
+      overlay: 'mode: rule',
+      digest: 'version-a',
+    );
 
     final outbounds = await handler.getProfileOutbounds('/profiles/1.yaml');
     final built = await handler.buildProfile(base);
@@ -615,6 +619,10 @@ void main() {
       {'name': 'a', 'type': 'ss'},
     ]);
     expect(handler.calls[CoreMethod.profileBuild], base.toJson());
+    expect(
+      (handler.calls[CoreMethod.profileBuild] as Map)['digest'],
+      'version-a',
+    );
     expect(built, '/home/responses/1.yaml');
   });
 
@@ -656,6 +664,16 @@ void main() {
       'path': '/profiles/1.yaml',
       'overlay': 'mode: rule',
     });
+    await handler.setupConfig(
+      params.copyWith(
+        base: const SetupBase(
+          path: '/profiles/1.yaml',
+          overlay: 'mode: rule',
+          digest: 'version-b',
+        ),
+      ),
+    );
+    expect(((sent()! as Map)['base'] as Map)['digest'], 'version-b');
   });
 
   test('readConfig preserves structured core errors', () async {

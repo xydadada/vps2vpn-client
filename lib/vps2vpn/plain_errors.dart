@@ -8,6 +8,12 @@ String? vpsPlainError(String raw, AppLocalizations l10n) {
   final t = raw.toLowerCase();
   bool has(List<String> words) => words.any(t.contains);
 
+  if (t == 'profile changed while preparing configuration') {
+    return say(
+      '订阅还在更新，请稍后重试。',
+      'The profile is still updating. Try again in a moment.',
+    );
+  }
   if (has([
     'bind:',
     'address already in use',

@@ -206,15 +206,44 @@ func handleChangeProxy(params *ChangeProxyParams) *ChangeProxyResult {
 	return &ChangeProxyResult{Changed: changed}
 }
 
-func patchSelectGroup(mapping map[string]string) {
+func patchSelectGroup(mapping map[string]string, raw *config.RawConfig) {
 	selectMu.Lock()
 	defer selectMu.Unlock()
 	proxies := tunnel.AllProxies()
 	for name, selected := range mapping {
-		if selector, ok := adapterAs[outboundgroup.SelectAble](proxies[name]); ok {
-			selector.ForceSet(selected)
+		selector, ok := adapterAs[outboundgroup.SelectAble](proxies[name])
+		if !ok {
+			continue
 		}
+		// Only the built-in GLOBAL has a complete, static membership at
+		// load time. Provider-backed groups can receive their saved pick later.
+		if name == globalProxyName && selected != "" && isBuiltInGlobal(proxies[name]) {
+			if selector.Set(selected) == nil {
+				continue
+			}
+			target := globalRecoveryTarget(raw)
+			group, isGroup := adapterAs[outboundgroup.ProxyGroup](proxies[target])
+			if target != "" && (!isGroup || !group.Hidden()) && selector.Set(target) == nil {
+				continue
+			}
+			selected = ""
+		}
+		selector.ForceSet(selected)
 	}
+}
+
+func globalRecoveryTarget(raw *config.RawConfig) string {
+	if raw == nil {
+		return ""
+	}
+	if target := vpsMatchTarget(raw.Rule); target != "" {
+		return target
+	}
+	if i, _ := vpsMainSelector(raw.ProxyGroup, nil); i >= 0 {
+		name, _ := raw.ProxyGroup[i]["name"].(string)
+		return name
+	}
+	return ""
 }
 
 // Tailscale and EasyTier register a DNS client under the proxy name when built

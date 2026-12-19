@@ -1237,7 +1237,23 @@ extension TunExt on Tun {
     if (routeAddress.isEmpty && excluded.isEmpty) {
       return const [];
     }
-    return subtractCidrsTask(routeAddress, excluded, wholeWhenEmpty: true);
+    if (!routeAddress.every(isCidr) || !excluded.every(isCidr)) {
+      throw InvalidVpnRoutes(currentAppLocalizations.invalidCidrContent);
+    }
+    final result = await subtractCidrsTask(
+      routeAddress,
+      excluded,
+      wholeWhenEmpty: true,
+    );
+    // Android reserves [] for the unconfigured, route-all default.
+    if (result.isEmpty) {
+      throw InvalidVpnRoutes(
+        currentAppLocalizations.localeName.startsWith('zh')
+            ? '排除后没有可用的 VPN 路由。请调整包含或排除的 IP 段。'
+            : 'No VPN routes remain. Check the included and excluded IP ranges.',
+      );
+    }
+    return result;
   }
 
   Map<String, Object?> get coreJson {
