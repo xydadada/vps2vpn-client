@@ -88,6 +88,7 @@ func handleResetNetwork() {
 // their lines at once, as after a reset, instead of up to two minutes later.
 func handleHostNetworkChanged() {
 	handleNetworkChanged()
+	udpCheckNetworkChanged()
 	checkSmartGroups()
 }
 

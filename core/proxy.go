@@ -201,6 +201,7 @@ func handleChangeProxy(params *ChangeProxyParams) *ChangeProxyResult {
 	} else if err := selector.Set(params.ProxyName); err != nil {
 		return &ChangeProxyResult{Message: err.Error()}
 	}
+	udpCheckState.forget(params.GroupName)
 	udpStallState.forget(params.GroupName)
 	changed := selector.Now() != before
 	refreshRouteLocked(routeUnchanged)
