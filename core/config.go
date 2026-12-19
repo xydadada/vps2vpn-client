@@ -344,6 +344,9 @@ func applyOptions(options CoreOptions) {
 	provider.SetDefaultTestTimeout(timeoutFromMillis(options.DelayTestTimeout, 0))
 	skipCertVerify.Store(options.SkipCertVerify)
 	vpsSmartEnabled.Store(options.SmartLines)
+	if !options.SmartLines {
+		udpStallState.releaseHolds()
+	}
 	vpsSmartHighRate.Store(options.SmartHighRate)
 	vpsStoreLineStatus(options.DownLines, options.BusyLines)
 }

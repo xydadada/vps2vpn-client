@@ -536,6 +536,7 @@ func startLineWatch() {
 			for range ticker.C {
 				runLineCheck(func() { checkLineMoves(lineWatchState) })
 				runLineCheck(func() { holdSmartServers(smartServerHolds) })
+				runLineCheck(func() { runUDPStall(udpStallState) })
 				runLineCheck(idleMemory.tick)
 			}
 		}()
