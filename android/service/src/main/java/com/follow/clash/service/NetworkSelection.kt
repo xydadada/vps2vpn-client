@@ -1,5 +1,18 @@
 package com.follow.clash.service
 
+import java.net.Inet6Address
+import java.net.InetAddress
+
+internal class NetworkProperties(servers: List<String>, addresses: List<InetAddress> = emptyList()) {
+    val dns = servers.distinct()
+
+    // Keep IPv6 privacy address rotations on one /64 from interrupting active streams.
+    val sources = addresses.asSequence()
+        .filterNot { it.isLinkLocalAddress || it.isLoopbackAddress || it.isAnyLocalAddress || it.isMulticastAddress }
+        .map { if (it is Inet6Address) InetAddress.getByAddress(it.address.apply { fill(0, 8) }) else it }
+        .toSet()
+}
+
 internal data class NetworkQuality(
     val transportPriority: Int,
     val validated: Boolean,
@@ -15,7 +28,7 @@ internal data class NetworkChange(val dns: List<String>?, val reset: Boolean)
 internal class NetworkSelection<N : Any> {
     private class Link {
         var quality: NetworkQuality? = null
-        var dns: List<String>? = null
+        var properties: NetworkProperties? = null
         var blocked = false
         var losingUntil = 0L
     }
@@ -23,6 +36,7 @@ internal class NetworkSelection<N : Any> {
     private val links = linkedMapOf<N, Link>()
     private var current: N? = null
     private var currentDns = emptyList<String>()
+    private var currentSources = emptySet<InetAddress>()
     private var disconnected = false
 
     fun available(network: N) {
@@ -40,8 +54,8 @@ internal class NetworkSelection<N : Any> {
         links[network]?.quality = value
     }
 
-    fun dns(network: N, value: List<String>) {
-        links[network]?.dns = value.distinct()
+    fun properties(network: N, value: NetworkProperties) {
+        links[network]?.properties = value
     }
 
     fun blocked(network: N, value: Boolean) {
@@ -53,10 +67,10 @@ internal class NetworkSelection<N : Any> {
     }
 
     // Before API 26 availability did not guarantee both initial callbacks.
-    fun fillMissing(network: N, quality: () -> NetworkQuality?, dns: () -> List<String>?) {
+    fun fillMissing(network: N, quality: () -> NetworkQuality?, properties: () -> NetworkProperties?) {
         val link = links[network] ?: return
         if (link.quality == null) link.quality = quality()
-        if (link.dns == null) link.dns = dns()?.distinct()
+        if (link.properties == null) link.properties = properties()
     }
 
     fun select(now: Long): NetworkChange {
@@ -66,11 +80,11 @@ internal class NetworkSelection<N : Any> {
         val preferred = links.entries
             .filter { (network, link) ->
                 val quality = link.quality ?: return@filter false
-                !link.blocked && !quality.vpn && link.dns != null &&
+                !link.blocked && !quality.vpn && link.properties != null &&
                     (!quality.suspended || network == current)
             }
             .minWithOrNull(
-                compareBy<Map.Entry<N, Link>> { it.value.dns.isNullOrEmpty() }
+                compareBy<Map.Entry<N, Link>> { it.value.properties!!.dns.isEmpty() }
                     .thenBy { it.value.quality!!.suspended }
                     .thenBy { it.value.quality!!.captive }
                     .thenBy { !it.value.quality!!.validated }
@@ -78,7 +92,8 @@ internal class NetworkSelection<N : Any> {
                     .thenBy { it.value.quality!!.transportPriority }
                     .thenBy { it.key != current },
             )
-        val dns = preferred?.value?.dns.orEmpty()
+        val properties = preferred?.value?.properties
+        val dns = properties?.dns.orEmpty()
         val changedDns = dns.takeIf { it != currentDns }
         currentDns = dns
 
@@ -90,7 +105,10 @@ internal class NetworkSelection<N : Any> {
         }
         // Recheck on recovery, even when the OS reuses the same network or
         // DNS addresses. A first registration has no stale sockets to close.
-        val reset = disconnected || (current != null && current != next)
+        val sources = properties?.sources.orEmpty()
+        val replaced = currentSources.isNotEmpty() && sources.isNotEmpty() && sources.none { it in currentSources }
+        val reset = disconnected || (current != null && current != next) || replaced
+        if (reset || sources.isNotEmpty()) currentSources = sources
         disconnected = false
         current = next
         return NetworkChange(changedDns, reset)

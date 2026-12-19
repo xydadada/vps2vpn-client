@@ -48,7 +48,7 @@ object NetworkObserver {
                     selection.fillMissing(
                         network,
                         { connectivity?.getNetworkCapabilities(network)?.quality() },
-                        { connectivity?.getLinkProperties(network)?.dnsAddresses() },
+                        { connectivity?.getLinkProperties(network)?.snapshot() },
                     )
                 }
             }
@@ -73,8 +73,8 @@ object NetworkObserver {
         }
 
         override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-            val servers = linkProperties.dnsAddresses()
-            observe { selection.dns(network, servers) }
+            val properties = linkProperties.snapshot()
+            observe { selection.properties(network, properties) }
         }
 
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
@@ -139,7 +139,10 @@ private fun NetworkCapabilities.quality() = NetworkQuality(
 private const val DNS_PORT = 53
 private const val DNS_UPDATE_DELAY_MILLIS = 200L
 
-private fun LinkProperties.dnsAddresses() = dnsServers.map { it.asSocketAddressText(DNS_PORT) }
+private fun LinkProperties.snapshot() = NetworkProperties(
+    dnsServers.map { it.asSocketAddressText(DNS_PORT) },
+    linkAddresses.map { it.address },
+)
 
 private fun InetAddress.asSocketAddressText(port: Int): String = when (this) {
     is Inet6Address -> "[$hostAddress]:$port"
