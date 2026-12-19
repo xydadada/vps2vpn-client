@@ -85,6 +85,9 @@ $script:subPort = 18000
 $script:subDir = Join-Path $script:work 'sub'
 $script:probeUrl = 'https://www.gstatic.com/generate_204'
 
+function Start-UpstreamProxy {
+  $script:upstreamProcess = Start-Tracked 'python' @('-I', (Join-Path $script:work 'coexist_upstream.py'), $script:upstreamLog, "$($script:upstreamPort)")
+}
 function Start-Upstream($out) {
   $script:upstreamLog = Join-Path $out 'upstream.log'
   New-Item -ItemType Directory -Force $script:subDir | Out-Null
@@ -100,7 +103,7 @@ rules:
   - PROCESS-NAME,python.exe,DIRECT
   - MATCH,Proxy
 "@
-  Start-Tracked 'python' @('-I', (Join-Path $script:work 'coexist_upstream.py'), $script:upstreamLog, "$($script:upstreamPort)") | Out-Null
+  Start-UpstreamProxy
   Start-Tracked 'python' @('-I', '-m', 'http.server', '--bind', '127.0.0.1', '--directory', $script:subDir, "$($script:subPort)") | Out-Null
   Check (Wait-Until 20 { (Get-Listener $script:upstreamPort) -and (Get-Listener $script:subPort) }) 'CI upstream proxy and subscription server listen'
 }
