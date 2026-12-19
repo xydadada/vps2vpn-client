@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:fl_clash/common/app_localizations.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/manager/locale_manager.dart';
 import 'package:fl_clash/manager/tray_manager.dart';
+import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
+import 'package:fl_clash/vps2vpn/flags.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -152,6 +155,46 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(_RecordingSystemAction.updateTrayCount, 1);
+  });
+
+  testWidgets('only a changed live route refreshes the simple tray', (
+    tester,
+  ) async {
+    final upstream = vps2vpnUpstreamUi;
+    addTearDown(() => vps2vpnUpstreamUi = upstream);
+    vps2vpnUpstreamUi = false;
+    await pumpTrayManager(tester);
+    const group = Group(
+      name: 'Proxy',
+      type: GroupType.Selector,
+      hidden: false,
+      now: 'A',
+    );
+    final other = group.copyWith(name: 'Other');
+    container.read(runTimeProvider.notifier).value = 1;
+    container.read(groupsProvider.notifier).value = [group, other];
+    await tester.pumpAndSettle();
+    _RecordingSystemAction.updateTrayCount = 0;
+    container.read(groupsProvider.notifier).value = [
+      group,
+      other.copyWith(now: 'B'),
+    ];
+    await tester.pumpAndSettle();
+    expect(_RecordingSystemAction.updateTrayCount, 0);
+    container.read(groupsProvider.notifier).value = [
+      group.copyWith(now: 'B'),
+      other,
+    ];
+    await tester.pumpAndSettle();
+    expect(_RecordingSystemAction.updateTrayCount, 1);
+    container
+        .read(appSettingProvider.notifier)
+        .update((s) => s.copyWith(advancedMode: true));
+    await tester.pumpAndSettle();
+    _RecordingSystemAction.updateTrayCount = 0;
+    container.read(groupsProvider.notifier).value = [group, other];
+    await tester.pumpAndSettle();
+    expect(_RecordingSystemAction.updateTrayCount, 0);
   });
 
   testWidgets('an unchanged tray state does not touch the tray', (
