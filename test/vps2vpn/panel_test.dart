@@ -7,6 +7,15 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _tok = 'AbCdEf0123456789xyzQ';
 
+class _SocketOverrides extends HttpOverrides {}
+
+void _loopbackTest(String name, Future<void> Function() body) {
+  test(
+    name,
+    () => HttpOverrides.runWithHttpOverrides(body, _SocketOverrides()),
+  );
+}
+
 void main() {
   group('another provider with a link shaped like ours', () {
     test('only our own profile marks the panel as ours', () {
@@ -432,7 +441,7 @@ void main() {
       'http://127.0.0.1:${server.port}/s/$_tok',
     )!.replace(scheme: 'http'); // plain local test server
 
-    test('replies can be read without marking them, then marked', () async {
+    _loopbackTest('peek at replies before marking them read', () async {
       final items = await vpsFetchFeedback(base(), peek: true);
       expect(items?.single.id, 4);
       expect(await vpsFetchFeedback(base()), hasLength(1));
@@ -478,7 +487,7 @@ void main() {
     });
 
     for (final legacy in [false, true]) {
-      test('requests a compact poll (legacy response $legacy)', () async {
+      _loopbackTest('compact poll (legacy response $legacy)', () async {
         legacyPanel = legacy;
         final result = await fetchMember(base());
         expect(memberQueries, ['part=client']);
@@ -493,14 +502,15 @@ void main() {
       });
     }
 
-    test('a 404 over plain HTTP does not mean the link was replaced', () async {
+    _loopbackTest('a plain HTTP 404 cannot confirm link rotation', () async {
       meStatus = HttpStatus.notFound;
       final r = await fetchMember(base());
+      expect(memberQueries, ['part=client']);
       expect(r!.linkChanged, isFalse);
       expect(r.problem, VpsPanelProblem.unavailable);
     });
 
-    test('a report carries the header and the line', () async {
+    _loopbackTest('a report carries the header and the line', () async {
       expect(
         await reportLine(base(), line: 'hy2', ok: false, host: '1.2.3.4'),
         isTrue,
@@ -516,7 +526,7 @@ void main() {
       '[]',
       '<html>',
     ]) {
-      test('a report rejects an unconfirmed 200 response: $body', () async {
+      _loopbackTest('reject an unconfirmed 200 report: $body', () async {
         reportBody = body;
         expect(
           await reportLine(
@@ -527,11 +537,12 @@ void main() {
           ),
           isFalse,
         );
+        expect(posts, hasLength(1));
       });
     }
   });
 
-  test(
+  _loopbackTest(
     'a report the panel cannot take directly goes through our proxy',
     () async {
       // Nothing listens on the panel's port, as when its address is blocked.
