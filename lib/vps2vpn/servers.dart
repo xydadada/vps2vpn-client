@@ -3,8 +3,11 @@
 import 'dart:math';
 
 import 'package:collection/collection.dart' show UnorderedIterableEquality;
+import 'package:fl_clash/common/compute.dart'
+    show computeRealSelectedProxyState;
 import 'package:fl_clash/common/dialog.dart' show dialogs;
 import 'package:fl_clash/common/service_probe.dart';
+import 'package:fl_clash/common/string.dart' show StringNullExt;
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
@@ -14,7 +17,8 @@ import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/node_status.dart';
 import 'package:fl_clash/vps2vpn/profile_health.dart';
 import 'package:fl_clash/vps2vpn/shell.dart';
-import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show listEquals, mapEquals, visibleForTesting;
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -109,8 +113,46 @@ typedef _TestScope = ({
   _TestMembers members,
 });
 
-final _autoTested = <String, _TestScope>{};
-GroupProfileKey? _autoTestedProfile;
+typedef _GroupRun = ({_TestScope scope, Object? token});
+
+class _NodeTests extends Notifier<Map<String, _GroupRun>> {
+  @override
+  Map<String, _GroupRun> build() {
+    ref.watch(currentProfileProvider.select(groupProfileKey));
+    return const {};
+  }
+
+  Future<bool> run(
+    _TestScope scope,
+    Group group, {
+    bool manual = false,
+    bool visible = false,
+  }) async {
+    final previous = state[scope.group];
+    if (previous?.scope == scope && (!manual || previous?.token != null)) {
+      return false;
+    }
+    final token = Object();
+    state = {...state, scope.group: (scope: scope, token: token)};
+    try {
+      final action = ref.read(proxiesActionProvider.notifier);
+      if (visible) {
+        await action.delayTestVisibleGroup(group);
+      } else {
+        await action.delayTest(group.all, group.testUrl);
+      }
+    } finally {
+      if (ref.mounted && state[scope.group]?.token == token) {
+        state = {...state, scope.group: (scope: scope, token: null)};
+      }
+    }
+    return true;
+  }
+}
+
+final _nodeTests = NotifierProvider<_NodeTests, Map<String, _GroupRun>>(
+  _NodeTests.new,
+);
 
 final _members = Expando<_TestMembers>();
 
@@ -137,25 +179,17 @@ bool _matchesTest(WidgetRef ref, Group group, _TestScope scope) =>
 void _scheduleAutoTest(
   WidgetRef ref,
   Group group,
-  _TestScope scope,
-  VoidCallback start, {
+  _TestScope scope, {
   bool Function()? isCurrent,
 }) {
-  if (_autoTestedProfile != scope.profile) {
-    _autoTestedProfile = scope.profile;
-    _autoTested.clear();
-  }
-  if (_autoTested[scope.group] == scope) return;
+  if (ref.read(_nodeTests)[scope.group]?.scope == scope) return;
   WidgetsBinding.instance.addPostFrameCallback((_) {
     if (!ref.context.mounted ||
         isCurrent?.call() == false ||
-        _autoTestedProfile != scope.profile ||
-        _autoTested[scope.group] == scope ||
         !_matchesTest(ref, group, scope)) {
       return;
     }
-    _autoTested[scope.group] = scope;
-    start();
+    ref.read(_nodeTests.notifier).run(scope, group, visible: isCurrent != null);
   });
 }
 
@@ -163,12 +197,7 @@ void _scheduleAutoTest(
 void vpsAutoTestOnce(WidgetRef ref, Group group) {
   if (group.name.isEmpty || group.all.isEmpty) return;
   final scope = _watchTestScope(ref, group);
-  if (scope == null) return;
-  _scheduleAutoTest(ref, group, scope, () {
-    ref
-        .read(proxiesActionProvider.notifier)
-        .delayTest(group.all, group.testUrl);
-  });
+  if (scope != null) _scheduleAutoTest(ref, group, scope);
 }
 
 /// Remembered for the whole app session, like the selected tab.
@@ -228,17 +257,56 @@ bool _isGroupType(String type) => const {
   return (servers: servers, folded: folded..remove(selected));
 }
 
+class _NodeDelays {
+  const _NodeDelays(this.values);
+  final Map<String, int?> values;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _NodeDelays && mapEquals(values, other.values);
+
+  @override
+  int get hashCode => Object.hashAllUnordered(
+    values.entries.map((e) => Object.hash(e.key, e.value)),
+  );
+}
+
+int? Function(String, DelayMap) _delayLookup(
+  Group group,
+  String url,
+  List<Group> groups,
+  Map<String, String> selected,
+) {
+  final targets = <String, (String, String)>{};
+  for (final proxy in group.all) {
+    if (groups.getGroup(proxy.name) == null) continue;
+    final state = computeRealSelectedProxyState(
+      proxy.name,
+      groups: groups,
+      selectedMap: selected,
+    );
+    targets[proxy.name] = (
+      state.testUrl.takeFirstValid([url]),
+      state.proxyName,
+    );
+  }
+  return (name, samples) {
+    final target = targets[name];
+    if (target == null) return samples[url]?[name];
+    return samples[target.$1]?[target.$2];
+  };
+}
+
 class _VpsServersPageState extends ConsumerState<VpsServersPage> {
   String? _groupName;
   _TestScope? _testScope;
   var _testEpoch = 0;
-  bool get _testing => _heldOrder != null;
+  bool _testing = false;
 
   // Cards hold their places while delays come in (#398): a run keeps the
   // order it started with and sorts once at the end, and a node being
   // retested ranks by its last result instead of dropping to the bottom.
   List<String> _shownOrder = const [];
-  List<String>? _heldOrder;
   final _settled = <String, int>{};
   bool _testingAi = false;
   var _aiRun = 0;
@@ -333,40 +401,34 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     if (_testScope != scope) {
       _testScope = scope;
       _testEpoch++;
-      _heldOrder = null;
       _shownOrder = const [];
       _settled.clear();
     }
+    _testing =
+        scope != null &&
+        ref.watch(
+          _nodeTests.select((tests) {
+            final run = tests[scope.group];
+            return run?.scope == scope && run?.token != null;
+          }),
+        );
     if (scope == null || _testing) return;
     final epoch = _testEpoch;
-    _scheduleAutoTest(
-      ref,
-      group,
-      scope,
-      () => _test(group),
-      isCurrent: () => _testEpoch == epoch && !_testing,
-    );
+    _scheduleAutoTest(ref, group, scope, isCurrent: () => _testEpoch == epoch);
   }
 
-  Future<void> _test(Group group, {bool tell = false}) async {
+  Future<void> _test(Group group) async {
     final scope = _testScope;
-    if (_testing || scope == null) return;
+    if (_testing || scope == null || !_matchesTest(ref, group, scope)) return;
     final epoch = _testEpoch;
-    setState(() => _heldOrder = _shownOrder);
-    try {
-      await ref
-          .read(proxiesActionProvider.notifier)
-          .delayTestVisibleGroup(group);
-      if (tell &&
-          mounted &&
-          epoch == _testEpoch &&
-          _matchesTest(ref, group, scope)) {
-        _tellTested(group);
-      }
-    } finally {
-      if (mounted && epoch == _testEpoch) {
-        setState(() => _heldOrder = null);
-      }
+    final started = await ref
+        .read(_nodeTests.notifier)
+        .run(scope, group, visible: true, manual: true);
+    if (started &&
+        mounted &&
+        epoch == _testEpoch &&
+        _matchesTest(ref, group, scope)) {
+      _tellTested(group);
     }
   }
 
@@ -392,12 +454,16 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
           proxy,
     ];
     final nodes = servers.isEmpty ? choices : servers;
-    final ok = nodes.where((proxy) {
-      final delay = ref.read(
-        delayProvider(proxyName: proxy.name, testUrl: group.testUrl),
-      );
-      return delay != null && delay > 0;
-    }).length;
+    final lookup = _delayLookup(
+      group,
+      ref.read(realTestUrlProvider(group.testUrl)),
+      ref.read(groupsProvider),
+      ref.read(selectedMapProvider),
+    );
+    final samples = ref.read(delayDataSourceProvider);
+    final ok = nodes
+        .where((proxy) => (lookup(proxy.name, samples) ?? 0) > 0)
+        .length;
     dialogs.showBanner(
       tr(
         context,
@@ -505,51 +571,57 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
         _aiOkProfile == groupProfileKey(ref.watch(currentProfileProvider))
         ? _aiOk.value
         : const <String, bool>{};
-    final delays = {
-      for (final proxy in group.all)
-        proxy.name: ref.watch(
-          delayProvider(proxyName: proxy.name, testUrl: group.testUrl),
-        ),
-    };
+    final lookup = _delayLookup(
+      group,
+      ref.watch(realTestUrlProvider(group.testUrl)),
+      ref.watch(groupsProvider),
+      ref.watch(selectedMapProvider),
+    );
     final status = ref.watch(vpsNodeStatusIndexProvider);
-    // Only a real node that is up can be recommended: not a group (its delay
-    // is some member's), not a server the panel says is in maintenance.
-    bool recommendable(Proxy proxy) =>
-        !_isPinned(proxy.name) &&
-        (!_isGroupType(proxy.type) || servers.contains(proxy.name)) &&
-        status[proxy.name]?.state != VpsNodeState.maintenance;
-    String? fastest;
-    var best = 1 << 30;
-    for (final proxy in shown) {
-      final d = delays[proxy.name];
-      if (!recommendable(proxy) || d == null || d <= 0) continue;
-      if (d < best) {
-        best = d;
-        fastest = proxy.name;
+    final eligible = [
+      for (final proxy in shown)
+        if (!_isPinned(proxy.name) &&
+            (!_isGroupType(proxy.type) || servers.contains(proxy.name)) &&
+            status[proxy.name]?.state != VpsNodeState.maintenance)
+          proxy.name,
+    ];
+    (String?, String?) recommendations(DelayMap samples) {
+      String? fastest, bestForAi;
+      var best = 1 << 30;
+      var bestAi = best;
+      for (final name in eligible) {
+        final d = lookup(name, samples);
+        if (d == null || d <= 0) continue;
+        if (d < best) {
+          best = d;
+          fastest = name;
+        }
+        if (d < bestAi && aiOk[name] == true) {
+          bestAi = d;
+          bestForAi = name;
+        }
       }
+      return (fastest, bestForAi);
     }
-    String? bestForAi;
-    var bestAi = 1 << 30;
-    for (final proxy in shown) {
-      final d = delays[proxy.name];
-      if (aiOk[proxy.name] != true ||
-          !recommendable(proxy) ||
-          d == null ||
-          d <= 0) {
-        continue;
-      }
-      if (d < bestAi) {
-        bestAi = d;
-        bestForAi = proxy.name;
-      }
-    }
+
+    final (fastest, bestForAi) = ref.watch(
+      delayDataSourceProvider.select(recommendations),
+    );
+    _NodeDelays snapshot(DelayMap samples) => _NodeDelays({
+      for (final proxy in group.all) proxy.name: lookup(proxy.name, samples),
+    });
+    // Cards update independently. When the order is held only a new
+    // recommendation needs to rebuild the page.
+    final delays = _testing
+        ? snapshot(ref.read(delayDataSourceProvider)).values
+        : ref.watch(delayDataSourceProvider.select(snapshot)).values;
     final proxies = [...shown];
     int standing(String name) => switch (status[name]?.state) {
       VpsNodeState.maintenance => 2,
       VpsNodeState.congested => 1,
       _ => 0,
     };
-    if (status.isNotEmpty) {
+    if (!byLatency && status.isNotEmpty) {
       final order = {for (final (i, x) in proxies.indexed) x.name: i};
       proxies.sort((a, b) {
         final c = standing(a.name).compareTo(standing(b.name));
@@ -578,8 +650,8 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
         return c != 0 ? c : order[a.name]!.compareTo(order[b.name]!);
       });
     }
-    final held = _heldOrder;
-    if (held != null) {
+    final held = _shownOrder;
+    if (_testing && held.isNotEmpty) {
       final at = {for (final (i, name) in held.indexed) name: i};
       final order = {for (final (i, x) in proxies.indexed) x.name: i};
       proxies.sort((a, b) {
@@ -622,9 +694,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
                 ? tr(context, '测速中…', 'Testing…')
                 : tr(context, '测速', 'Test'),
             icon: VpsIcon.bolt,
-            onTap: _testing || _testScope == null
-                ? null
-                : () => _test(group, tell: true),
+            onTap: _testing || _testScope == null ? null : () => _test(group),
           ),
         ],
       ),
