@@ -100,6 +100,9 @@ class TestCommonAction extends CommonAction {
 }
 
 class TestSetupAction extends SetupAction {
+  @override
+  bool usesAndroidVpn = true;
+
   final List<bool> coreRunningCalls = [];
   final List<Completer<void>> pendingCoreCalls = [];
   int trafficResets = 0;
@@ -347,6 +350,34 @@ void main() {
       expect(container.read(runningVpnOptionsProvider), isNull);
       expect(action.trafficResets, 1);
     });
+
+    test('a VPN restart cannot reconnect after an unanswered stop', () async {
+      markInitialized();
+      await action.setRunning(true);
+      action.unansweredCoreCalls.add(false);
+
+      await expectLater(action.restartVpn(), throwsA(unanswered));
+
+      expect(action.coreRunningCalls, [true, false]);
+      expect(container.read(isStartProvider), isFalse);
+      expect(container.read(runningVpnOptionsProvider), isNull);
+    });
+
+    test(
+      'a rejected VPN stop keeps the original run without restarting',
+      () async {
+        markInitialized();
+        await action.setRunning(true);
+        final options = container.read(runningVpnOptionsProvider);
+        action.coreRunningError = StateError('stop failed');
+
+        await expectLater(action.restartVpn(), throwsStateError);
+
+        expect(action.coreRunningCalls, [true, false]);
+        expect(container.read(isStartProvider), isTrue);
+        expect(container.read(runningVpnOptionsProvider), options);
+      },
+    );
 
     test(
       'an initial start the core leaves unanswered is stopped again',
@@ -629,6 +660,33 @@ void main() {
       expect(container.read(runningVpnOptionsProvider), isNull);
     });
 
+    test(
+      'invalid edited routes never prevent disconnect or become a new run',
+      () async {
+        markInitialized();
+        final setup = container.read(setupActionProvider.notifier);
+        await setup.setRunning(true);
+        container
+            .read(patchClashConfigProvider.notifier)
+            .update(
+              (state) => state.copyWith(
+                tun: const Tun(routeExcludeAddress: ['0.0.0.0/0', '::/0']),
+              ),
+            );
+        await setup.setRunning(false);
+        expect(action.coreRunningCalls, [true, false]);
+        await expectLater(
+          setup.setRunning(true),
+          throwsA(isA<InvalidVpnRoutes>()),
+        );
+        expect(container.read(isStartProvider), isFalse);
+        expect(action.coreRunningCalls, [true, false]);
+        action.usesAndroidVpn = false;
+        await setup.setRunning(true);
+        expect(action.coreRunningCalls, [true, false, true]);
+      },
+    );
+
     test('a restart stops and starts with the current options', () async {
       markInitialized();
       final setup = container.read(setupActionProvider.notifier);
@@ -658,6 +716,28 @@ void main() {
   });
 
   group('latest-intent arbitration', () {
+    for (final running in [false, true]) {
+      final command = running ? 'start' : 'stop';
+      test('a newer $command supersedes a pending VPN restart', () async {
+        markInitialized();
+        await action.setRunning(true);
+        action.blockCoreCalls = true;
+
+        final restart = action.restartVpn();
+        await Future<void>.delayed(Duration.zero);
+        expect(action.pendingCoreCalls, hasLength(1));
+        final latest = action.setRunning(running);
+        action.blockCoreCalls = false;
+        action.pendingCoreCalls.single.complete();
+        await restart;
+        await latest;
+
+        expect(action.coreRunningCalls, [true, false, running]);
+        expect(container.read(isStartProvider), running);
+        expect(container.read(runningVpnOptionsProvider) != null, running);
+      });
+    }
+
     test('a superseded stop does not run the post-stop cleanup', () async {
       markInitialized();
       final notifier = container.read(setupActionProvider.notifier);

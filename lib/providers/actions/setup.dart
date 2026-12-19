@@ -159,7 +159,7 @@ class SetupAction extends _$SetupAction {
     _startTime = await serviceStartTime();
     if (_isRunning) {
       globalState.lastConfigMd5 = await preferences.getAppliedConfigMd5();
-      await _run(true, initialize: true, resume: true);
+      await _start(_beginRun(true, initialize: true, resume: true));
     } else if (ref.read(appSettingProvider).autoRun) {
       await setRunning(true, initialize: true);
     } else {
@@ -189,10 +189,11 @@ class SetupAction extends _$SetupAction {
     if (running && !initialize && !ref.read(initProvider)) {
       return Future.value(true);
     }
-    return _run(running, initialize: running && initialize);
+    final request = _beginRun(running, initialize: running && initialize);
+    return running ? _start(request) : _stop(request);
   }
 
-  Future<bool> _run(
+  _RunRequest _beginRun(
     bool running, {
     required bool initialize,
     bool resume = false,
@@ -209,7 +210,7 @@ class SetupAction extends _$SetupAction {
     if (request.initialize) {
       globalState.needInitStatus = false;
     }
-    return running ? _start(request) : _stop(request);
+    return request;
   }
 
   Future<bool> _start(_RunRequest request) async {
@@ -325,8 +326,22 @@ class SetupAction extends _$SetupAction {
     });
   }
 
+  @protected
+  bool get usesAndroidVpn => system.isAndroid;
+
+  Future<VpnOptions?> _listenerOptions() async {
+    try {
+      return await ref.read(vpnOptionsProvider.future);
+    } on InvalidVpnRoutes {
+      // The desktop listener never consumes Android's route list.
+      if (usesAndroidVpn) rethrow;
+      return null;
+    }
+  }
+
   Future<void> _setListening(bool running) async {
-    final vpnOptions = await ref.read(vpnOptionsProvider.future);
+    // Stopping a working tunnel must not depend on the next configuration.
+    final vpnOptions = running ? await _listenerOptions() : null;
     try {
       await setCoreRunning(running);
     } catch (error) {
@@ -335,9 +350,7 @@ class SetupAction extends _$SetupAction {
       }
       rethrow;
     }
-    ref.read(runningVpnOptionsProvider.notifier).value = running
-        ? vpnOptions
-        : null;
+    ref.read(runningVpnOptionsProvider.notifier).value = vpnOptions;
   }
 
   bool _isUnanswered(Object error) =>
@@ -353,6 +366,8 @@ class SetupAction extends _$SetupAction {
         }
         try {
           await _setListening(!ref.read(suspendProvider));
+        } on InvalidVpnRoutes catch (error) {
+          dialogs.showBanner(error.message, level: BannerLevel.error);
         } catch (error) {
           if (!_isUnanswered(error)) {
             rethrow;
@@ -366,8 +381,22 @@ class SetupAction extends _$SetupAction {
     if (!ref.read(isStartProvider)) {
       return;
     }
-    await setRunning(false);
-    await setRunning(true);
+    final before = _latestRunRequest;
+    try {
+      await _listenerOptions();
+    } on InvalidVpnRoutes catch (error) {
+      dialogs.showBanner(error.message, level: BannerLevel.error);
+      return;
+    }
+    if (!ref.mounted ||
+        !identical(_latestRunRequest, before) ||
+        !ref.read(isStartProvider)) {
+      return;
+    }
+    final request = _beginRun(false, initialize: false);
+    if (await _stop(request) && ref.mounted && _isCurrent(request)) {
+      await setRunning(true);
+    }
   }
 
   void _rollbackRunning(_RunRequest request) {
