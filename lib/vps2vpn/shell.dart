@@ -22,7 +22,8 @@ import 'package:fl_clash/vps2vpn/servers.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:prism_ui/prism_ui.dart' show SliverPrismList;
+import 'package:prism_ui/prism_ui.dart'
+    show SliverPrismList, sheetScrollController;
 import 'package:prism_ui/prism_ui.dart' show Theme;
 
 /// The open tab; pages switch it (e.g. the home button opens "Me").
@@ -64,6 +65,7 @@ class VpsShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     // Our pages sit outside prism_ui's Scaffold, so give them the app's font
     // (and no debug underline) here.
     final page = DefaultTextStyle(
@@ -76,6 +78,7 @@ class VpsShell extends StatelessWidget {
       child: VpsBackdrop(
         // Pages and the tab bar keep clear of Android's system bars.
         child: SafeArea(
+          minimum: EdgeInsets.only(bottom: keyboard),
           child: LayoutBuilder(
             builder: (context, c) {
               final wide = c.maxWidth >= _wideFrom;
@@ -110,6 +113,7 @@ class VpsShell extends StatelessWidget {
                       ],
                     );
                   }
+                  final margin = c.maxWidth < 360 ? 8.0 : 16.0;
                   return Stack(
                     children: [
                       // Pages run under the glass bar, as its acrylic
@@ -119,19 +123,20 @@ class VpsShell extends StatelessWidget {
                       Positioned.fill(
                         child: MediaQuery(
                           data: MediaQuery.of(context).copyWith(
-                            padding: MediaQuery.paddingOf(
-                              context,
-                            ).copyWith(bottom: _barClearance),
+                            padding: MediaQuery.paddingOf(context).copyWith(
+                              bottom: keyboard > 0 ? 0 : _barClearance,
+                            ),
                           ),
                           child: body,
                         ),
                       ),
-                      Positioned(
-                        left: 16,
-                        right: 16,
-                        bottom: 16,
-                        child: _BottomNav(tab: tab),
-                      ),
+                      if (keyboard == 0)
+                        Positioned(
+                          left: margin,
+                          right: margin,
+                          bottom: 16,
+                          child: _BottomNav(tab: tab),
+                        ),
                     ],
                   );
                 },
@@ -226,13 +231,32 @@ List<(VpsIcon, String)> _tabs(BuildContext context) => [
   (VpsIcon.me, tr(context, '设置', 'Settings')),
 ];
 
-class _SideNav extends ConsumerWidget {
+class _SideNav extends StatefulWidget {
   const _SideNav({required this.tab});
 
   final int tab;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  State<_SideNav> createState() => _SideNavState();
+}
+
+class _SideNavState extends State<_SideNav> {
+  late final ScrollController _scroll;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll = sheetScrollController(context);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
     // Frosted glass, like the macOS sidebar: the state's light behind the
     // window shows through, blurred, so the sidebar sits above the content
@@ -247,7 +271,19 @@ class _SideNav extends ConsumerWidget {
             border: Border(right: BorderSide(color: p.line)),
           ),
           padding: const EdgeInsets.fromLTRB(16, 22, 16, 18),
-          child: _sideColumn(context, p),
+          child: LayoutBuilder(
+            builder: (context, bounds) => SingleChildScrollView(
+              controller: _scroll,
+              clipBehavior: Clip.none,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: bounds.maxHeight),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [_sideColumn(context, p), const _SideStatus()],
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -297,12 +333,10 @@ class _SideNav extends ConsumerWidget {
             child: _NavItem(
               icon: icon,
               label: label,
-              selected: i == tab,
+              selected: i == widget.tab,
               onTap: () => vpsTab.value = i,
             ),
           ),
-        const Spacer(),
-        const _SideStatus(),
       ],
     );
   }
@@ -596,9 +630,12 @@ class _BottomNav extends StatelessWidget {
   }
 
   Widget _bar(BuildContext context, VpsPalette p) {
+    final width = MediaQuery.sizeOf(context).width;
+    final compact = width < 390;
+    final tabs = _tabs(context);
     return Row(
       children: [
-        for (final (i, (icon, label)) in _tabs(context).indexed)
+        for (final (i, (icon, label)) in tabs.indexed)
           Expanded(
             child: VpsPressable(
               onTap: () => vpsTab.value = i,
@@ -606,6 +643,7 @@ class _BottomNav extends StatelessWidget {
               child: _TabFill(
                 selected: i == tab,
                 radius: VpsRadius.large,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -615,13 +653,27 @@ class _BottomNav extends StatelessWidget {
                       color: i == tab ? p.accent : p.muted,
                     ),
                     const SizedBox(height: 3),
-                    Text(
-                      label,
-                      style: vpsText(
-                        p,
-                        size: 11,
-                        weight: FontWeight.w600,
-                        color: i == tab ? p.text : p.soft,
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          compact && i == vpsTabHome
+                              ? tr(context, '概览', 'Home')
+                              : label,
+                          semanticsLabel: label,
+                          maxLines: 1,
+                          textScaler: MediaQuery.textScalerOf(
+                            context,
+                          ).clamp(maxScaleFactor: compact ? 1.1 : 1.3),
+                          style: vpsText(
+                            p,
+                            size: 11,
+                            weight: i == tab
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            color: i == tab ? p.accent : p.soft,
+                          ),
+                        ),
                       ),
                     ),
                   ],
