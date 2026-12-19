@@ -159,7 +159,7 @@ class SetupAction extends _$SetupAction {
     _startTime = await serviceStartTime();
     if (_isRunning) {
       globalState.lastConfigMd5 = await preferences.getAppliedConfigMd5();
-      await _run(true, initialize: true, resume: true);
+      await _start(_beginRun(true, initialize: true, resume: true));
     } else if (ref.read(appSettingProvider).autoRun) {
       await setRunning(true, initialize: true);
     } else {
@@ -189,10 +189,11 @@ class SetupAction extends _$SetupAction {
     if (running && !initialize && !ref.read(initProvider)) {
       return Future.value(true);
     }
-    return _run(running, initialize: running && initialize);
+    final request = _beginRun(running, initialize: running && initialize);
+    return running ? _start(request) : _stop(request);
   }
 
-  Future<bool> _run(
+  _RunRequest _beginRun(
     bool running, {
     required bool initialize,
     bool resume = false,
@@ -209,7 +210,7 @@ class SetupAction extends _$SetupAction {
     if (request.initialize) {
       globalState.needInitStatus = false;
     }
-    return running ? _start(request) : _stop(request);
+    return request;
   }
 
   Future<bool> _start(_RunRequest request) async {
@@ -380,7 +381,7 @@ class SetupAction extends _$SetupAction {
     if (!ref.read(isStartProvider)) {
       return;
     }
-    final request = _latestRunRequest;
+    final before = _latestRunRequest;
     try {
       await _listenerOptions();
     } on InvalidVpnRoutes catch (error) {
@@ -388,12 +389,14 @@ class SetupAction extends _$SetupAction {
       return;
     }
     if (!ref.mounted ||
-        !identical(_latestRunRequest, request) ||
+        !identical(_latestRunRequest, before) ||
         !ref.read(isStartProvider)) {
       return;
     }
-    await setRunning(false);
-    await setRunning(true);
+    final request = _beginRun(false, initialize: false);
+    if (await _stop(request) && ref.mounted && _isCurrent(request)) {
+      await setRunning(true);
+    }
   }
 
   void _rollbackRunning(_RunRequest request) {
