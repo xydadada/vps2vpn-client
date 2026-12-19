@@ -963,36 +963,17 @@ mod tests {
     #[cfg(target_os = "linux")]
     const ALLOWED_CORE_ADDRESS: &str = "/tmp/FlClashSocket_4821.sock";
 
-    fn spawn_placeholder_core() -> Child {
-        #[cfg(windows)]
-        let mut command = {
-            let mut command = Command::new("cmd");
-            command.args(["/c", "exit"]);
-            command
-        };
-        #[cfg(not(windows))]
-        let mut command = Command::new("true");
-        command
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn placeholder Core")
-    }
-
     fn spawn_running_core() -> Child {
         #[cfg(windows)]
         let mut command = {
-            let mut command = Command::new("ping");
-            command.args(["-n", "60", "127.0.0.1"]);
+            let mut command = Command::new("cmd");
+            command.args(["/d", "/q", "/c", "set /p ready="]);
             command
         };
         #[cfg(not(windows))]
-        let mut command = {
-            let mut command = Command::new("sleep");
-            command.arg("60");
-            command
-        };
+        let mut command = Command::new("cat");
         command
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -1002,6 +983,15 @@ mod tests {
     fn adopt_core(session_id: &str) {
         *lock_surviving_poison(&MANAGED_CORE) =
             Some(ManagedCore::adopt(session_id.to_string(), spawn_running_core()).unwrap());
+    }
+
+    fn adopt_exiting_core(session_id: &str) {
+        adopt_core(session_id);
+        let mut managed = lock_surviving_poison(&MANAGED_CORE);
+        let child = &mut managed.as_mut().unwrap().child;
+        assert!(child.try_wait().unwrap().is_none());
+        // A Windows job cannot adopt an exited process. Send EOF only after adoption.
+        drop(child.stdin.take().expect("piped stdin"));
     }
 
     #[test]
@@ -1205,13 +1195,7 @@ mod tests {
     #[allow(clippy::await_holding_lock)]
     async fn launch_releases_the_managed_core_before_rejecting_an_unverified_core() {
         let _state = lock_process_state();
-        *lock_surviving_poison(&MANAGED_CORE) = Some(
-            ManagedCore::adopt(
-                "fedcba9876543210fedcba9876543210".to_string(),
-                spawn_placeholder_core(),
-            )
-            .unwrap(),
-        );
+        adopt_core("fedcba9876543210fedcba9876543210");
 
         let response = launch(StartParams {
             address: ALLOWED_CORE_ADDRESS.to_string(),
@@ -1233,8 +1217,7 @@ mod tests {
     fn a_core_that_exits_on_its_own_is_reaped() {
         let _state = lock_process_state();
         let session_id = "0123456789abcdef0123456789abcdef";
-        *lock_surviving_poison(&MANAGED_CORE) =
-            Some(ManagedCore::adopt(session_id.to_string(), spawn_placeholder_core()).unwrap());
+        adopt_exiting_core(session_id);
 
         reap_exited_core(session_id);
 
@@ -1245,11 +1228,12 @@ mod tests {
     fn reaping_leaves_a_running_or_newer_core_owned() {
         let _state = lock_process_state();
         let session_id = "0123456789abcdef0123456789abcdef";
-        *lock_surviving_poison(&MANAGED_CORE) =
-            Some(ManagedCore::adopt(session_id.to_string(), spawn_placeholder_core()).unwrap());
+        adopt_exiting_core(session_id);
 
         reap_exited_core("fedcba9876543210fedcba9876543210");
         assert!(lock_surviving_poison(&MANAGED_CORE).is_some());
+        reap_exited_core(session_id);
+        assert!(lock_surviving_poison(&MANAGED_CORE).is_none());
 
         adopt_core(session_id);
         reap_exited_core(session_id);
