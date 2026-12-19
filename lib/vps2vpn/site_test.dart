@@ -151,21 +151,22 @@ class _VpsSiteTestCardState extends ConsumerState<VpsSiteTestCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(
-                child: Text(
-                  on
-                      ? tr(
-                          context,
-                          '通过当前节点测试这些网站的延迟',
-                          'Latency to these sites through your node',
-                        )
-                      : tr(context, '连接后可以测试', 'Connect to test'),
-                  style: vpsText(p, size: 15, weight: FontWeight.w600),
-                ),
+              Text(
+                on
+                    ? tr(
+                        context,
+                        '通过当前节点测试这些网站的延迟',
+                        'Latency to these sites through your node',
+                      )
+                    : tr(context, '连接后可以测试', 'Connect to test'),
+                style: vpsText(p, size: 15, weight: FontWeight.w600),
               ),
-              const SizedBox(width: 12),
               VpsButton(
                 label: _testing
                     ? tr(context, '测速中…', 'Testing…')
@@ -188,29 +189,43 @@ class _VpsSiteTestCardState extends ConsumerState<VpsSiteTestCard> {
             ),
           ],
           const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: VpsField(
-                  controller: _input,
-                  keyboardType: TextInputType.url,
-                  onSubmitted: (_) => _add(),
-                  hint: tr(
-                    context,
-                    '添加网站，例如 github.com',
-                    'Add a site, e.g. github.com',
-                  ),
-                  error: _error,
-                ),
-              ),
-              const SizedBox(width: 10),
-              VpsButton(
+          LayoutBuilder(
+            builder: (context, c) {
+              final narrow =
+                  c.maxWidth < MediaQuery.textScalerOf(context).scale(320);
+              final field = VpsField(
+                controller: _input,
+                keyboardType: TextInputType.url,
+                onSubmitted: (_) => _add(),
+                hint: narrow
+                    ? 'github.com'
+                    : tr(
+                        context,
+                        '添加网站，例如 github.com',
+                        'Add a site, e.g. github.com',
+                      ),
+                error: _error,
+              );
+              final add = VpsButton(
                 label: tr(context, '添加', 'Add'),
                 icon: VpsIcon.plus,
                 onTap: _add,
-              ),
-            ],
+              );
+              if (narrow) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [field, const SizedBox(height: 8), add],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: field),
+                  const SizedBox(width: 10),
+                  add,
+                ],
+              );
+            },
           ),
         ],
       ),

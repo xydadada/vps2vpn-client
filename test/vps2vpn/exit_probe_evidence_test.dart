@@ -44,6 +44,38 @@ void main() {
     expect(parseEdnsAnswer('{"dns":{"ip":"invalid","geo":"Japan"}}'), isNull);
   });
 
+  testWidgets('local preferences and an unknown exit are not network faults', (
+    tester,
+  ) async {
+    final context = await _context(tester);
+    final rows = vpsExitFindings(
+      context,
+      exit: _exit,
+      quality: null,
+      facts: const VpsExitFacts(hasGlobalIpv6: false, dns: _dns),
+      offset: Duration.zero,
+      localeName: 'en_US',
+    );
+    expect(
+      rows.where((row) => row.value.contains('differs from exit')),
+      hasLength(2),
+    );
+    expect(vpsExitHeading(context, rows), 'All good');
+    final unknown = vpsExitFindings(
+      context,
+      exit: null,
+      quality: null,
+      facts: const VpsExitFacts(
+        hasGlobalIpv6: false,
+        dns: (ip: '192.0.2.53', geo: 'China - Example'),
+      ),
+      offset: Duration.zero,
+      localeName: 'en_US',
+    );
+    expect(vpsExitHeading(context, unknown), 'Checks incomplete');
+    expect(unknown.singleWhere((row) => row.title == 'DNS').problem, isNull);
+  });
+
   testWidgets('failed IPv6 and DNS probes leave the report incomplete', (
     tester,
   ) async {
@@ -99,9 +131,7 @@ void main() {
     expect(vpsExitHeading(context, rows), 'All good');
   });
 
-  testWidgets('a device without IPv6 completes the IPv6 check', (
-    tester,
-  ) async {
+  testWidgets('a device without IPv6 completes the IPv6 check', (tester) async {
     final context = await _context(tester);
     for (final facts in const [
       VpsExitFacts(dns: _dns, hasGlobalIpv6: false),
