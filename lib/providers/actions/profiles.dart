@@ -5,6 +5,7 @@ class _ProfileSuperseded implements Exception {}
 @Riverpod(keepAlive: true)
 class ProfilesAction extends _$ProfilesAction {
   final Map<int, Future<void>> _profileUpdates = {};
+  final _sourceEdits = <int, Object>{};
 
   @visibleForTesting
   final autoUpdateBackoff = AutoUpdateBackoff();
@@ -232,7 +233,7 @@ class ProfilesAction extends _$ProfilesAction {
   Future<void> refreshProfileSource(Profile profile) =>
       _updateProfile(profile, sourceOnly: true);
 
-  void Function() _commitGuard(Profile existing) {
+  void Function() _commitGuard(Profile existing, {Object? edit}) {
     final owner = ref.read(profilesProvider.notifier);
     final id = existing.id;
     final source = owner.sourceIdentity(id);
@@ -241,6 +242,7 @@ class ProfilesAction extends _$ProfilesAction {
           ? ref.read(profilesProvider).getProfile(id)
           : null;
       if (latest == null ||
+          (edit != null && !identical(_sourceEdits[id], edit)) ||
           source == null ||
           !identical(source, owner.sourceIdentity(id)) ||
           latest.type != existing.type ||
@@ -259,16 +261,12 @@ class ProfilesAction extends _$ProfilesAction {
   }) {
     final owner = ref.read(profilesProvider.notifier);
     final source = owner.sourceIdentity(profile.id);
-    void checkSource() {
-      if (sourceOnly &&
-          (!ref.mounted ||
-              source == null ||
-              !identical(owner.sourceIdentity(profile.id), source) ||
-              ref.read(profilesProvider).getProfile(profile.id)?.url !=
-                  profile.url)) {
-        throw StateError('Subscription source changed');
-      }
-    }
+    final edit = sourceEdit ? Object() : null;
+    if (edit != null) _sourceEdits[profile.id] = edit;
+    bool sameSource() =>
+        ref.mounted &&
+        source != null &&
+        identical(owner.sourceIdentity(profile.id), source);
 
     final previous = _profileUpdates[profile.id];
     final completer = Completer<void>();
@@ -282,7 +280,16 @@ class ProfilesAction extends _$ProfilesAction {
         if (previous != null) {
           await previous.catchError((Object _) {});
         }
-        checkSource();
+        if (sourceOnly &&
+            (!sameSource() ||
+                ref.read(profilesProvider).getProfile(profile.id)?.url !=
+                    profile.url)) {
+          throw StateError('Subscription source changed');
+        }
+        if (edit != null &&
+            (!sameSource() || !identical(_sourceEdits[profile.id], edit))) {
+          return false;
+        }
         final existing = ref.read(profilesProvider).getProfile(profile.id);
         if (existing == null) {
           return false;
@@ -305,7 +312,7 @@ class ProfilesAction extends _$ProfilesAction {
         } else {
           target = existing;
         }
-        final checkCommit = _commitGuard(existing);
+        final checkCommit = _commitGuard(existing, edit: edit);
         // vps2vpn: the subscription card says what the update brought.
         final health = ref.read(vpsProfileHealthProvider.notifier);
         final before = await vpsReadSnapshot(target.id);
@@ -357,6 +364,9 @@ class ProfilesAction extends _$ProfilesAction {
         }
         return applied;
       } finally {
+        if (edit != null && identical(_sourceEdits[profile.id], edit)) {
+          _sourceEdits.remove(profile.id);
+        }
         if (identical(_profileUpdates[profile.id], completer.future)) {
           unawaited(_profileUpdates.remove(profile.id));
         }

@@ -497,7 +497,7 @@ void main() {
       expect(await File(tmp).exists(), isFalse);
     });
 
-    test('switching from A to B and back invalidates the old file', () async {
+    Future<ProviderContainer> withDatabase() async {
       final database = db.Database(NativeDatabase.memory());
       db.database = database;
       addTearDown(database.close);
@@ -511,6 +511,86 @@ void main() {
       real.listen(profilesProvider, (_, _) {});
       await pumpEventQueue();
       request.attach(real.read);
+      return real;
+    }
+
+    test(
+      'a queued edit cannot replace an adopted credential or its metadata',
+      () async {
+        final real = await withDatabase();
+        final current = real.read(profilesProvider.notifier);
+        final action = real.read(profilesActionProvider.notifier);
+        final file = await original.file;
+        await file.writeAsString('proxies: [current]');
+        final refresh = action.updateProfileApplied(original);
+        await validating.future;
+        final edit = action.changeProfileSource(
+          original.copyWith(
+            url: 'https://sub.example.invalid/candidate',
+            label: 'Stale',
+          ),
+        );
+        current.put(original.copyWith(label: 'Renamed'));
+        final moved = await current.adoptUrl(
+          id: original.id,
+          source: current.sourceIdentity(original.id)!,
+          oldUrl: original.url,
+          newUrl: 'https://sub.example.invalid/adopted',
+        );
+        expect(moved?.label, 'Renamed');
+        when(() => core.validateConfig(any())).thenAnswer((_) async => null);
+        release.complete(null);
+        expect(await refresh, isFalse);
+        expect(await edit, isFalse);
+        expect(real.read(profilesProvider).single, moved);
+        expect(await db.database.profilesDao.get(original.id), moved);
+        expect(await file.readAsString(), 'proxies: [current]');
+        verify(() => core.validateConfig(any())).called(1);
+      },
+    );
+
+    test('a queued edit cannot revive a deleted subscription', () async {
+      final refresh = actions.updateProfileApplied(original);
+      await validating.future;
+      final edit = actions.changeProfileSource(
+        original.copyWith(url: 'https://sub.example.invalid/candidate'),
+      );
+      await owner.del(original.id);
+      release.complete(null);
+      expect(await refresh, isFalse);
+      expect(await edit, isFalse);
+      expect(container.read(profilesProvider), isEmpty);
+      expect(await original.waitsForFirstDownload, isTrue);
+    });
+
+    test(
+      'the last of two explicit changes wins while the first validates',
+      () async {
+        final real = await withDatabase();
+        final action = real.read(profilesActionProvider.notifier);
+        final first = action.changeProfileSource(
+          original.copyWith(url: 'https://sub.example.invalid/first'),
+        );
+        await validating.future;
+        final latest = original.copyWith(
+          url: 'https://sub.example.invalid/latest',
+        );
+        final second = action.changeProfileSource(latest);
+        when(() => core.validateConfig(any())).thenAnswer((_) async => null);
+        release.complete(null);
+        expect(await first, isFalse);
+        expect(await second, isTrue);
+        expect(real.read(profilesProvider).single.url, latest.url);
+        await pumpEventQueue();
+        expect(
+          (await db.database.profilesDao.get(original.id))?.url,
+          latest.url,
+        );
+      },
+    );
+
+    test('switching from A to B and back invalidates the old file', () async {
+      final real = await withDatabase();
       final current = real.read(profilesProvider.notifier);
       final file = await original.file;
       await file.writeAsString('proxies: [current]');
