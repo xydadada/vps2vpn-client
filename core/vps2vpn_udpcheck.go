@@ -77,6 +77,7 @@ const (
 	udpKeep udpVerdict = iota
 	udpThrottled
 	udpRecovered
+	udpPairRemoved
 )
 
 // udpJudge compares two goodputs (bytes/s). udpOK false means the QUIC line's
@@ -153,11 +154,20 @@ type udpGroupView struct {
 // plan updates the per-group state from this tick's view and answers at most
 // one group to measure.
 func (c *udpCheck) plan(views []udpGroupView) *udpCandidate {
+	pick, removed := c.planGroups(views)
+	for _, cand := range removed {
+		c.apply(cand, cand.state.id.(udpGroup), udpPairRemoved)
+	}
+	return pick
+}
+
+func (c *udpCheck) planGroups(views []udpGroupView) (*udpCandidate, []*udpCandidate) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.clock()
 	present := map[string]bool{}
 	var pick *udpCandidate
+	var removed []*udpCandidate
 	for _, v := range views {
 		present[v.name] = true
 		st, ok := c.groups[v.name]
@@ -183,7 +193,15 @@ func (c *udpCheck) plan(views []udpGroupView) *udpCandidate {
 				st.heldOn, st.heldFrom = "", ""
 				continue
 			}
-			pick = &udpCandidate{state: st, versions: v.versions, group: v.name, udpLine: st.heldFrom, tcpLine: st.heldOn, releasing: true}
+			cand := &udpCandidate{state: st, versions: v.versions, group: v.name, udpLine: st.heldFrom, tcpLine: st.heldOn, releasing: true}
+			if group, ok := v.id.(udpGroup); ok {
+				udp, tcp := lineIn(group, st.heldFrom), lineIn(group, st.heldOn)
+				if udp == nil || !isQUICLine(udp) || tcp == nil || !isTCPLine(tcp) {
+					removed = append(removed, cand)
+					continue
+				}
+			}
+			pick = cand
 		case v.fixed != "":
 			// A line picked by hand (or by the app) stays.
 		case v.udpNow && v.bestTCP != "":
@@ -197,7 +215,7 @@ func (c *udpCheck) plan(views []udpGroupView) *udpCandidate {
 			delete(c.groups, name)
 		}
 	}
-	return pick
+	return pick, removed
 }
 
 func (st *udpGroupState) fresh(now time.Time) bool {
@@ -243,7 +261,7 @@ func (c *udpCheck) record(cand *udpCandidate, id any, verdict udpVerdict) (hold,
 	fresh := st.fresh(now)
 	st.checked = now
 	if cand.releasing {
-		if verdict == udpRecovered {
+		if verdict == udpRecovered || verdict == udpPairRemoved {
 			st.heldOn, st.heldFrom = "", ""
 			return false, true
 		}
@@ -420,11 +438,8 @@ func currentUDPGroupsWithBytes(bytes map[string]int64) ([]udpGroupView, map[stri
 				}
 			}
 		}
-		if !hasUDP {
-			continue
-		}
 		view.fixed = groupFixed(group)
-		if view.bestTCP == "" && view.fixed == "" {
+		if view.fixed == "" && (!hasUDP || view.bestTCP == "") {
 			continue
 		}
 		views = append(views, view)
@@ -687,7 +702,7 @@ func (c *udpCheck) apply(cand *udpCandidate, group udpGroup, verdict udpVerdict)
 	case release:
 		group.ForceSet("")
 		refreshRouteLocked(routeUnchanged)
-		log.Infoln("[vps2vpn] %s: %s is fast again, back to automatic", cand.group, cand.udpLine)
+		log.Infoln("[vps2vpn] %s: released temporary hold on %s, back to automatic", cand.group, cand.tcpLine)
 	}
 	return nil, false
 }
