@@ -19,9 +19,9 @@ type patchSpec struct {
 
 var fallbackPatch = patchSpec{
 	revision: "5b453f80dbcee6b3ecfb0415bcace24a48c88707",
-	diff:     "bed09cb88c6e1f9f8fa8d945ced19a76e9aea0c0",
+	diff:     "25a7998cdfd7296149b903090b6b8a6371d51687",
 	before:   "d6f61348844ca88c64bd017a8bb8255dfadfe8a6",
-	after:    "c712aee4c8ee69dcfb15e674addb330bf4bed589",
+	after:    "5472c92ffe8ab5289c304060d73f03d7f6869c0c",
 }
 
 var controllerPatch = patchSpec{
