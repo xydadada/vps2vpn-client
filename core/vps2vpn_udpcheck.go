@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -97,13 +98,14 @@ func udpJudge(udp float64, udpOK bool, tcp float64, tcpOK bool) udpVerdict {
 // udpGroupState is what the check knows about one server group of the
 // current config.
 type udpGroupState struct {
-	id         any       // the group object; a config load makes new ones
-	lastBytes  int64     // download total of its live connections last tick
-	checked    time.Time // last measurement
-	pendingUDP string
-	pendingTCP string
-	heldOn     string // TCP line the check holds the group on
-	heldFrom   string // QUIC line it held the group off
+	id              any       // the group object; a config load makes new ones
+	lastBytes       int64     // download total of its live connections last tick
+	checked         time.Time // last measurement
+	pendingUDP      string
+	pendingTCP      string
+	pendingVersions []uint32
+	heldOn          string // TCP line the check holds the group on
+	heldFrom        string // QUIC line it held the group off
 }
 
 type udpCheck struct {
@@ -121,6 +123,7 @@ func newUDPCheck(clock func() time.Time) *udpCheck {
 type udpCandidate struct {
 	// Replacing the state invalidates in-flight checks even when the group survives.
 	state     *udpGroupState
+	versions  []uint32
 	group     string
 	udpLine   string
 	tcpLine   string
@@ -129,13 +132,14 @@ type udpCandidate struct {
 }
 
 type udpGroupView struct {
-	name    string
-	id      any
-	now     string
-	fixed   string
-	udpNow  bool
-	bestTCP string // alive TCP line with the lowest delay, "" if none
-	bytes   int64  // download total of its live connections
+	versions []uint32
+	name     string
+	id       any
+	now      string
+	fixed    string
+	udpNow   bool
+	bestTCP  string // alive TCP line with the lowest delay, "" if none
+	bytes    int64  // download total of its live connections
 }
 
 // plan updates the per-group state from this tick's view and answers at most
@@ -170,11 +174,12 @@ func (c *udpCheck) plan(views []udpGroupView) *udpCandidate {
 				st.heldOn, st.heldFrom = "", ""
 				continue
 			}
-			pick = &udpCandidate{state: st, group: v.name, udpLine: st.heldFrom, tcpLine: st.heldOn, releasing: true}
+			pick = &udpCandidate{state: st, versions: v.versions, group: v.name, udpLine: st.heldFrom, tcpLine: st.heldOn, releasing: true}
 		case v.fixed != "":
 			// A line picked by hand (or by the app) stays.
 		case v.udpNow && v.bestTCP != "":
-			pick = &udpCandidate{state: st, group: v.name, udpLine: v.now, tcpLine: v.bestTCP, confirm: st.pendingUDP == v.now && st.pendingTCP == v.bestTCP}
+			confirm := st.pendingUDP == v.now && st.pendingTCP == v.bestTCP && slices.Equal(st.pendingVersions, v.versions)
+			pick = &udpCandidate{state: st, versions: v.versions, group: v.name, udpLine: v.now, tcpLine: v.bestTCP, confirm: confirm}
 		}
 	}
 	for name := range c.groups {
@@ -203,12 +208,12 @@ func (c *udpCheck) record(cand *udpCandidate, id any, verdict udpVerdict) (hold,
 		return false, false
 	}
 	confirmed := cand.confirm && st.pendingUDP == cand.udpLine && st.pendingTCP == cand.tcpLine
-	st.pendingUDP, st.pendingTCP = "", ""
+	st.pendingUDP, st.pendingTCP, st.pendingVersions = "", "", nil
 	if verdict != udpThrottled {
 		return false, false
 	}
 	if !confirmed {
-		st.pendingUDP, st.pendingTCP = cand.udpLine, cand.tcpLine
+		st.pendingUDP, st.pendingTCP, st.pendingVersions = cand.udpLine, cand.tcpLine, cand.versions
 		return false, false
 	}
 	st.heldOn, st.heldFrom = cand.tcpLine, cand.udpLine
@@ -256,8 +261,18 @@ func isTCPLine(p constant.Proxy) bool {
 }
 
 type udpGroup interface {
+	providerGroup
 	watchedGroup
 	ForceSet(name string)
+}
+
+func udpProviderVersions(group udpGroup) []uint32 {
+	providers := group.Providers()
+	versions := make([]uint32, len(providers))
+	for i, p := range providers {
+		versions[i] = p.Version()
+	}
+	return versions
 }
 
 func asUDPGroup(proxy constant.Proxy) (group udpGroup, fallback bool) {
@@ -333,9 +348,10 @@ func currentUDPGroupsWithBytes(bytes map[string]int64) ([]udpGroupView, map[stri
 		if group == nil {
 			continue
 		}
+		versions := udpProviderVersions(group)
 		url := groupTestURL(group)
 		hasUDP, now := false, group.Now()
-		view := udpGroupView{name: name, id: group, now: now, bytes: bytes[name]}
+		view := udpGroupView{versions: versions, name: name, id: group, now: now, bytes: bytes[name]}
 		nowHost := ""
 		if fallback {
 			if line := lineIn(group, now); line != nil {
@@ -579,6 +595,11 @@ func (c *udpCheck) apply(cand *udpCandidate, group udpGroup, verdict udpVerdict)
 			return nil, false
 		}
 	} else if fixed != "" || group.Now() != cand.udpLine {
+		return nil, false
+	} else if tcp := lineIn(group, cand.tcpLine); tcp == nil || !tcp.AliveForTestUrl(groupTestURL(group)) {
+		return nil, false
+	}
+	if !slices.Equal(cand.versions, udpProviderVersions(group)) {
 		return nil, false
 	}
 	hold, release := c.record(cand, group, verdict)
