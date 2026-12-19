@@ -64,11 +64,17 @@ Stream<Uri> androidLinks([MethodChannel channel = _linkChannel]) {
 
   controller = StreamController<Uri>(
     onListen: () async {
+      List<Object?>? arriving = [];
       channel.setMethodCallHandler((call) async {
         if (call.method != 'link') {
           throw MissingPluginException();
         }
-        add(call.arguments);
+        final waiting = arriving;
+        if (waiting == null) {
+          add(call.arguments);
+        } else {
+          waiting.add(call.arguments);
+        }
       });
       try {
         final pending = await channel.invokeListMethod<String>('takeLinks');
@@ -77,6 +83,9 @@ Stream<Uri> androidLinks([MethodChannel channel = _linkChannel]) {
         // onListen is async: an unhandled platform error would otherwise
         // escape instead of reaching the stream's onError handler.
         if (!controller.isClosed) controller.addError(error, stack);
+      } finally {
+        arriving.forEach(add);
+        arriving = null;
       }
     },
     onCancel: () {
@@ -92,6 +101,7 @@ Stream<Uri> androidLinks([MethodChannel channel = _linkChannel]) {
 class LinkManager {
   static LinkManager? _instance;
   StreamSubscription? subscription;
+  Set<String> _pending = {};
 
   LinkManager._internal();
 
@@ -100,11 +110,12 @@ class LinkManager {
       Platform.isAndroid ? androidLinks() : desktopLinks();
 
   Future<void> initAppLinksListen(
-    Function(String url) installConfigCallBack,
+    FutureOr<void> Function(String url) installConfigCallBack,
   ) async {
     destroy();
+    final pending = _pending = <String>{};
     subscription = uriLinkStream().listen(
-      (uri) => _handle(uri, installConfigCallBack),
+      (uri) => _handle(uri, pending, installConfigCallBack),
       onError: (Object _, StackTrace _) {
         // A deep link can contain a full subscription credential. Do not
         // include exception.toString(), source URL, or query in logs.
@@ -113,26 +124,32 @@ class LinkManager {
     );
   }
 
-  void _handle(Uri uri, Function(String url) installConfigCallBack) {
+  Future<void> _handle(
+    Uri uri,
+    Set<String> pending,
+    FutureOr<void> Function(String url) installConfigCallBack,
+  ) async {
     if (!linkSchemes.contains(uri.scheme)) {
       return;
     }
     commonPrint.log('onAppLink: ${uri.scheme}');
     final url = _installConfigUrl(uri);
-    if (url != null && url.isUrl) {
-      // Catch both synchronous callbacks and rejected async callbacks.
-      // Logging the original error would expose user subscription tokens.
-      unawaited(
-        Future<void>.sync(() async {
-          await installConfigCallBack(url);
-        }).catchError((Object _) {
-          commonPrint.log('App link handling failed');
-        }),
-      );
+    if (url == null || !url.isUrl || !pending.add(url)) return;
+    if (pending.length > 1) return;
+    while (pending.isNotEmpty) {
+      final next = pending.first;
+      try {
+        await installConfigCallBack(next);
+      } catch (_) {
+        commonPrint.log('App link handling failed');
+      } finally {
+        pending.remove(next);
+      }
     }
   }
 
   void destroy() {
+    _pending.clear();
     if (subscription != null) {
       subscription?.cancel();
       subscription = null;

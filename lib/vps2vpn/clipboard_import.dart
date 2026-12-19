@@ -89,18 +89,19 @@ Future<String?> vpsReplaceProfileLink(
   Profile profile,
   String link,
 ) async {
+  final current = container.read(profilesProvider).getProfile(profile.id);
+  if (current == null ||
+      current.type != profile.type ||
+      current.url != profile.url ||
+      current.ageSecretKey != profile.ageSecretKey) {
+    return currentAppLocalizations.updateFailed;
+  }
   try {
-    await container
+    final applied = await container
         .read(profilesActionProvider.notifier)
-        .changeProfileSource(profile.copyWith(url: link), showLoading: true);
-    return null;
+        .changeProfileSource(current.copyWith(url: link), showLoading: true);
+    return applied ? null : currentAppLocalizations.updateFailed;
   } catch (e) {
-    final latest = container.read(profilesProvider).getProfile(profile.id);
-    if (latest != null && latest.url == link) {
-      container
-          .read(profilesProvider.notifier)
-          .put(latest.copyWith(url: profile.url));
-    }
     return vpsUpdateErrorText(e);
   }
 }
@@ -350,11 +351,13 @@ class VpsImportField extends ConsumerStatefulWidget {
   const VpsImportField({
     super.key,
     this.onAdded,
+    this.onCancel,
     this.withFile = false,
     this.replace,
   });
 
   final VoidCallback? onAdded;
+  final VoidCallback? onCancel;
   final bool withFile;
 
   /// Replaces a subscription's link; answers why it failed, or null.
@@ -468,6 +471,7 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
         VpsField(
           controller: _controller,
           focusNode: _focus,
+          readOnly: _busy && widget.replace != null,
           minLines: 1,
           maxLines: 4,
           keyboardType: TextInputType.url,
@@ -505,6 +509,11 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
               icon: VpsIcon.paste,
               onTap: _busy ? null : _paste,
             ),
+            if (widget.onCancel != null)
+              VpsButton(
+                label: context.appLocalizations.cancel,
+                onTap: _busy ? null : widget.onCancel,
+              ),
             if (widget.withFile && widget.replace == null)
               VpsButton(
                 label: tr(context, '本地文件', 'Local file'),

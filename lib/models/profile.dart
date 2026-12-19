@@ -206,7 +206,10 @@ extension ProfileExtension on Profile {
     return _getFile();
   }
 
-  Future<Profile> update({required ValidateConfig validate}) async {
+  Future<Profile> update({
+    required ValidateConfig validate,
+    void Function()? checkCommit,
+  }) async {
     final response = await request.getSubscriptionResponse(url);
     final bytes = decompressUnlabeled(response.data ?? Uint8List(0));
     if (_isBlank(bytes)) {
@@ -214,7 +217,7 @@ extension ProfileExtension on Profile {
     }
     return withSubscriptionHeaders(
       (name) => response.headers[name]?.firstOrNull,
-    ).saveFile(bytes, validate: validate);
+    ).saveFile(bytes, validate: validate, checkCommit: checkCommit);
   }
 
   Profile withSubscriptionHeaders(SubscriptionHeader header) {
@@ -254,6 +257,7 @@ extension ProfileExtension on Profile {
   Future<Profile> saveFile(
     Uint8List bytes, {
     required ValidateConfig validate,
+    void Function()? checkCommit,
   }) async {
     final mFile = await _getFile(false);
     final tempFile = File('${mFile.path}.$pid.$uniqueId.tmp');
@@ -263,10 +267,11 @@ extension ProfileExtension on Profile {
       if (await validate(tempFile.path, ageSecretKey) case final issue?) {
         throw MessageException(issue);
       }
-      await _renameProfileFileRetrying(tempFile, mFile.path);
+      await _renameProfileFileRetrying(tempFile, mFile.path, checkCommit);
       return copyWith(lastUpdateDate: DateTime.now());
-    } finally {
+    } catch (_) {
       await tempFile.safeDelete().then((_) {}, onError: (Object _) {});
+      rethrow;
     }
   }
 }
@@ -281,10 +286,20 @@ bool _isBlank(Uint8List bytes) {
 const _profileReplaceAttempts = 10;
 const _profileReplaceRetryDelay = Duration(milliseconds: 50);
 
-Future<void> _renameProfileFileRetrying(File source, String target) async {
+Future<void> _renameProfileFileRetrying(
+  File source,
+  String target,
+  void Function()? checkCommit,
+) async {
   for (var attempt = 1; ; attempt++) {
     try {
-      await source.rename(target);
+      if (checkCommit == null) {
+        await source.rename(target);
+      } else {
+        // No async gap between checking the source and replacing its file.
+        checkCommit();
+        source.renameSync(target);
+      }
       return;
     } on FileSystemException {
       if (attempt == _profileReplaceAttempts) rethrow;
