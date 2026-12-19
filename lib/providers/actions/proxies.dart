@@ -45,15 +45,21 @@ class ProxiesAction extends _$ProxiesAction {
 
   final Map<String, Object> _proxySelectionIntents = {};
 
+  int _groupRefresh = 0;
+
   @override
   void build() {
     ref.onDispose(() {
       _delayFlushTimer?.cancel();
       _cancelProxySelections();
     });
-    ref.listen(currentProfileIdProvider, (_, _) => _cancelProxySelections());
+    ref.listen(currentProfileIdProvider, (_, _) {
+      _groupRefresh++;
+      _cancelProxySelections();
+    });
     ref.listen(coreStatusProvider, (_, next) {
       if (next != CoreStatus.connected) {
+        _groupRefresh++;
         cancelDelayTests();
       }
     });
@@ -96,7 +102,10 @@ class ProxiesAction extends _$ProxiesAction {
   }
 
   void updateGroupsDebounce([Duration? duration]) {
-    debouncer.call(FunctionTag.updateGroups, updateGroups, duration: duration);
+    final revision = _groupRefresh;
+    debouncer.call(FunctionTag.updateGroups, () async {
+      if (ref.mounted && revision == _groupRefresh) await updateGroups();
+    }, duration: duration);
   }
 
   void changeProxyDebounce(String groupName, String proxyName) {
@@ -142,9 +151,12 @@ class ProxiesAction extends _$ProxiesAction {
   }
 
   Future<void> updateGroups() async {
+    final revision = ++_groupRefresh;
+    bool current() => ref.mounted && revision == _groupRefresh;
     try {
-      ref.read(groupsProvider.notifier).value = await retry(
+      final groups = await retry<List<Group>>(
         task: () async {
+          if (!current()) return [];
           final sortType = ref.read(
             proxiesStyleSettingProvider.select((state) => state.sortType),
           );
@@ -170,8 +182,10 @@ class ProxiesAction extends _$ProxiesAction {
             return [];
           }
         },
-        retryIf: (res) => res.isEmpty,
+        retryIf: (res) => current() && res.isEmpty,
       );
+      if (!current()) return;
+      ref.read(groupsProvider.notifier).value = groups;
       ensureGlobalOutbound();
     } catch (e) {
       // The Core failure path already runs inside the retry task above; a
