@@ -156,15 +156,18 @@ void main() {
     clipboard = first;
     await pump(tester, const VpsClipboardOffer());
     clipboard = second;
-    await tester.tap(find.widgetWithText(VpsButton, 'Import'));
+    await tester.tap(find.widgetWithText(VpsButton, 'Import from clipboard'));
     await tester.pumpAndSettle();
     expect(imports.links, isEmpty);
-    await tester.tap(find.widgetWithText(VpsButton, 'Import'));
+    await tester.tap(find.widgetWithText(VpsButton, 'Import from clipboard'));
     await tester.pump();
     expect(imports.links, [second]);
     imports.receipt.complete(_profile(1, second));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(VpsButton, 'Import'), findsNothing);
+    expect(
+      find.widgetWithText(VpsButton, 'Import from clipboard'),
+      findsNothing,
+    );
   });
 
   testWidgets('a new link for a dead one replaces it instead of adding', (
@@ -201,10 +204,13 @@ void main() {
     clipboard = 'https://example.com/subscription/stale-offer';
     await pump(tester, const VpsClipboardOffer());
     clipboard = 'ordinary text';
-    await tester.tap(find.widgetWithText(VpsButton, 'Import'));
+    await tester.tap(find.widgetWithText(VpsButton, 'Import from clipboard'));
     await tester.pumpAndSettle();
     expect(imports.links, isEmpty);
-    expect(find.widgetWithText(VpsButton, 'Import'), findsNothing);
+    expect(
+      find.widgetWithText(VpsButton, 'Import from clipboard'),
+      findsNothing,
+    );
   });
 
   testWidgets(

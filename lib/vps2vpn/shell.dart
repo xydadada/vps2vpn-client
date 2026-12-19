@@ -38,8 +38,16 @@ const vpsTabCheck = 2;
 const vpsTabClaude = 3;
 const vpsTabMe = 4;
 
-class VpsShell extends StatelessWidget {
+class VpsShell extends StatefulWidget {
   const VpsShell({super.key});
+
+  @override
+  State<VpsShell> createState() => _VpsShellState();
+}
+
+class _VpsShellState extends State<VpsShell> {
+  // Move the existing page between the sidebar and bottom bar layouts.
+  final _bodyKey = GlobalKey();
 
   /// Ctrl+1 to Ctrl+5 (⌘ on macOS) open the pages in the sidebar's order.
   static final _shortcuts = <ShortcutActivator, VoidCallback>{
@@ -86,6 +94,7 @@ class VpsShell extends StatelessWidget {
                 valueListenable: vpsTab,
                 builder: (context, tab, _) {
                   final body = AnimatedSwitcher(
+                    key: _bodyKey,
                     duration: vpsTime(context, VpsMotion.medium),
                     switchInCurve: VpsMotion.settle,
                     // Cross-fading two pages superimposes their headings and
@@ -708,6 +717,7 @@ class VpsPage extends StatelessWidget {
       builder: (context, c) {
         final wide = c.maxWidth >= 600;
         final side = wide ? 36.0 : 16.0;
+        final short = !wide && MediaQuery.sizeOf(context).height < 480;
         // A Wrap inside a Row gets unbounded width. Move text actions
         // below the title when there is little room for both.
         final separate =
@@ -727,7 +737,11 @@ class VpsPage extends StatelessWidget {
               );
         final padding = EdgeInsets.fromLTRB(
           side,
-          wide ? 30 : 18,
+          wide
+              ? 30
+              : short
+              ? 8
+              : 18,
           side,
           (MediaQuery.sizeOf(context).width < _wideFrom ? 24 : 36) +
               MediaQuery.paddingOf(context).bottom,
@@ -772,7 +786,7 @@ class VpsPage extends StatelessWidget {
                 Align(alignment: Alignment.centerLeft, child: action),
               ],
               if (under) ?note,
-              const SizedBox(height: 22),
+              SizedBox(height: short ? 8 : 22),
               const VpsErrorNotice(),
               // Blocks arrive one after another, top to bottom.
               for (final (i, child) in children.indexed)
