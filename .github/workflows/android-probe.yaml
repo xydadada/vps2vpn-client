@@ -123,7 +123,7 @@ jobs:
           cd .github/testlab
           javac -d "$RUNNER_TEMP/classes" driver/src/androidTest/java/com/vps2vpn/testlab/PreviewFixture.java tests/PreviewFixtureTest.java
           java -cp "$RUNNER_TEMP/classes" com.vps2vpn.testlab.PreviewFixtureTest
-          EMULATOR_REPLAY=1 gradle --no-daemon assembleDebug assembleDebugAndroidTest
+          gradle --no-daemon assembleDebug assembleDebugAndroidTest
           cp driver/build/outputs/apk/debug/driver-debug.apk ../../
           cp driver/build/outputs/apk/androidTest/debug/driver-debug-androidTest.apk ../../
       - uses: actions/upload-artifact@v7

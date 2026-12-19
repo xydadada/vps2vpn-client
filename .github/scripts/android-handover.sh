@@ -33,7 +33,5 @@ timeout -k 10 "$test_limit" adb shell am instrument -w -e localPreview true -e r
   -e softwareReplay "$REPLAY_SOFTWARE" \
   -e class com.vps2vpn.testlab.ConnectTest \
   com.vps2vpn.testlab.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee out/result.txt
-grep -Fx 'OK (1 test)' out/result.txt
-grep -F 'PASS  handover, revocation and recovery completed' out/result.txt
-[[ $(grep -c 'request and marked 204 confirmed' out/result.txt) -eq 14 ]]
+python3 -I .github/scripts/android_handover.py out/result.txt
 timeout 5 adb shell echo ok | tr -d '\r' | grep -Fx ok
