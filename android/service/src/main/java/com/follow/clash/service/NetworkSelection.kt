@@ -11,6 +11,7 @@ internal class NetworkProperties(servers: List<String>, addresses: List<InetAddr
         .filterNot { it.isLinkLocalAddress || it.isLoopbackAddress || it.isAnyLocalAddress || it.isMulticastAddress }
         .map { if (it is Inet6Address) InetAddress.getByAddress(it.address.apply { fill(0, 8) }) else it }
         .toSet()
+    val dualStack = sources.any { it is Inet6Address } && sources.any { it !is Inet6Address }
 }
 
 internal data class NetworkQuality(
@@ -36,7 +37,7 @@ internal class NetworkSelection<N : Any> {
     private val links = linkedMapOf<N, Link>()
     private var current: N? = null
     private var currentDns = emptyList<String>()
-    private var currentSources = emptySet<InetAddress>()
+    private var sourceBaseline = emptySet<InetAddress>()
     private var disconnected = false
 
     fun available(network: N) {
@@ -106,9 +107,16 @@ internal class NetworkSelection<N : Any> {
         // Recheck on recovery, even when the OS reuses the same network or
         // DNS addresses. A first registration has no stale sockets to close.
         val sources = properties?.sources.orEmpty()
-        val replaced = currentSources.isNotEmpty() && sources.isNotEmpty() && sources.none { it in currentSources }
+        val replaced = sourceBaseline.isNotEmpty() && sources.isNotEmpty() && sources.none { it in sourceBaseline }
         val reset = disconnected || (current != null && current != next) || replaced
-        if (reset || sources.isNotEmpty()) currentSources = sources
+        // On A → A+B → B, adding B must not erase the evidence that sockets used A.
+        sourceBaseline = when {
+            reset || sourceBaseline.isEmpty() -> sources
+            sources.isEmpty() -> sourceBaseline
+            properties?.dualStack == true || sources.size == 1 -> sources
+            sources.containsAll(sourceBaseline) -> sourceBaseline
+            else -> sourceBaseline.intersect(sources)
+        }
         disconnected = false
         current = next
         return NetworkChange(changedDns, reset)
