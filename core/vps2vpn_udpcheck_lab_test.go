@@ -32,8 +32,7 @@ func TestUDPCheckLab(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := map[string]any{}
-	speed := map[string]float64{}
-	ok := map[string]bool{}
+	samples := map[string]udpSample{}
 	for _, kind := range []string{"hysteria2", "tuic", "vless"} {
 		m, found := lines[kind]
 		if !found {
@@ -43,15 +42,15 @@ func TestUDPCheckLab(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", kind, err)
 		}
-		bps, err := goodput(context.Background(), p)
-		speed[kind], ok[kind] = bps, err == nil
-		out[kind+"_mbps"] = bps * 8 / 1e6
-		if err != nil {
-			out[kind+"_err"] = err.Error()
+		sample := goodput(context.Background(), p)
+		samples[kind] = sample
+		out[kind+"_mbps"] = sample.rate * 8 / 1e6
+		if sample.err != nil {
+			out[kind+"_err"] = sample.err.Error()
 		}
 	}
 	verdict := func(udp string) string {
-		return [...]string{"keep", "throttled", "recovered"}[udpJudge(speed[udp], ok[udp], speed["vless"], ok["vless"])]
+		return [...]string{"keep", "throttled", "recovered"}[compareGoodput(samples[udp], samples["vless"])]
 	}
 	out["hysteria2_verdict"], out["tuic_verdict"] = verdict("hysteria2"), verdict("tuic")
 	b, _ := json.Marshal(out)
