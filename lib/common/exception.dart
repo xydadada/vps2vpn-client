@@ -1,3 +1,13 @@
+/// Retrying a deterministic route calculation cannot change the user's plan.
+final class InvalidVpnRoutes extends Error {
+  final String message;
+
+  InvalidVpnRoutes(this.message);
+
+  @override
+  String toString() => message;
+}
+
 final class MessageException implements Exception {
   final String message;
 

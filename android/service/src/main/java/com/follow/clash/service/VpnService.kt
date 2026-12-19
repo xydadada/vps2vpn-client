@@ -12,10 +12,8 @@ import com.follow.clash.common.AccessControlMode
 import com.follow.clash.common.GlobalState
 import com.follow.clash.common.R as CommonR
 import com.follow.clash.core.Core
-import com.follow.clash.service.models.CIDR
 import com.follow.clash.service.models.VpnOptions
-import com.follow.clash.service.models.getIpv4RouteAddress
-import com.follow.clash.service.models.getIpv6RouteAddress
+import com.follow.clash.service.models.installRoutes
 import com.follow.clash.service.models.toCIDR
 import com.follow.clash.service.models.tunMtu
 import com.follow.clash.service.models.tunOptions
@@ -181,11 +179,6 @@ class VpnService : SystemVpnService(), ManagedService {
     private fun Builder.addAddressAndRoutes(options: VpnOptions): Boolean {
         val ipv4Address = IPV4_ADDRESS.toCIDR()
         addAddress(ipv4Address.address, ipv4Address.prefixLength)
-        addRoutes(
-            routes = options::getIpv4RouteAddress,
-            fallbackAddress = NET_ANY,
-            routeAll = options.routeAddress.isEmpty(),
-        )
 
         var ipv6Ready = false
         if (options.ipv6) {
@@ -196,36 +189,9 @@ class VpnService : SystemVpnService(), ManagedService {
             } catch (_: Exception) {
                 GlobalState.log("IPv6 VPN address is not supported")
             }
-            if (ipv6Ready) {
-                addRoutes(
-                    routes = options::getIpv6RouteAddress,
-                    fallbackAddress = NET_ANY6,
-                    routeAll = options.routeAddress.isEmpty(),
-                )
-            }
         }
+        options.installRoutes(ipv6Ready) { address, prefix -> addRoute(address, prefix) }
         return ipv6Ready
-    }
-
-    // Flutter lists every family it routes, so a family missing from a
-    // non-empty list is one whose routes were all excluded.
-    private fun Builder.addRoutes(
-        routes: () -> List<CIDR>,
-        fallbackAddress: String,
-        routeAll: Boolean,
-    ) {
-        val routeList = runCatching(routes).getOrNull()
-        if (routeAll || routeList == null) {
-            addRoute(fallbackAddress, 0)
-            return
-        }
-        try {
-            routeList.forEach { route ->
-                addRoute(route.address, route.prefixLength)
-            }
-        } catch (_: Exception) {
-            addRoute(fallbackAddress, 0)
-        }
     }
 
     private fun Builder.addDnsServers(ipv6: Boolean) {
