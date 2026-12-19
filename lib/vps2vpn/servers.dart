@@ -2,11 +2,14 @@
 
 import 'dart:math';
 
+import 'package:fl_clash/common/context.dart';
 import 'package:fl_clash/common/dialog.dart' show dialogs;
 import 'package:fl_clash/common/service_probe.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/features/form/selection_sheet.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/ui/nested_sheet.dart';
 import 'package:fl_clash/vps2vpn/account.dart' show vpsDateTimeText;
 import 'package:fl_clash/vps2vpn/home.dart';
 import 'package:fl_clash/vps2vpn/kit.dart';
@@ -427,7 +430,8 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     ];
     _autoTest(group);
     final byLatency = _byLatency.value;
-    final aiOk = _aiOkProfile == _profileKey(ref.watch(currentProfileProvider))
+    final profileKey = _profileKey(ref.watch(currentProfileProvider));
+    final aiOk = _aiOkProfile == profileKey
         ? _aiOk.value
         : const <String, bool>{};
     final delays = {
@@ -550,28 +554,6 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
           ),
         ],
       ),
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: groups.length > 1
-                  ? _GroupTabs(
-                      names: [for (final g in groups) g.name],
-                      selected: group.name,
-                      onSelect: (name) => setState(() => _groupName = name),
-                    )
-                  : const SizedBox.shrink(),
-            ),
-            const SizedBox(width: 12),
-            _SortPill(
-              byLatency: byLatency,
-              onChanged: (v) => setState(() => _byLatency.value = v),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-      ],
       // Rows of one to three cards, built as they scroll into view: a big
       // subscription no longer mounts every card at once (#197).
       lazy: (
@@ -616,6 +598,45 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
           );
         },
       ),
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final sort = _SortPill(
+              byLatency: byLatency,
+              onChanged: (v) => setState(() => _byLatency.value = v),
+            );
+            if (groups.length == 1) {
+              return Align(alignment: Alignment.centerRight, child: sort);
+            }
+            final tabs = _GroupTabs(
+              key: ValueKey((profileKey, mode)),
+              names: [for (final g in groups) g.name],
+              selected: group.name,
+              onSelect: (name) => setState(() => _groupName = name),
+            );
+            if (constraints.maxWidth <
+                MediaQuery.textScalerOf(context).scale(13.5) * 21) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  tabs,
+                  const SizedBox(height: 8),
+                  Align(alignment: Alignment.centerRight, child: sort),
+                ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: tabs),
+                const SizedBox(width: 12),
+                sort,
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 16),
+      ],
     );
   }
 }
@@ -649,13 +670,15 @@ class _SortPill extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                byLatency ? latency : listed,
-                style: vpsText(
-                  p,
-                  size: 12.5,
-                  weight: FontWeight.w500,
-                  color: p.soft,
+              Flexible(
+                child: Text(
+                  byLatency ? latency : listed,
+                  style: vpsText(
+                    p,
+                    size: 12.5,
+                    weight: FontWeight.w500,
+                    color: p.soft,
+                  ),
                 ),
               ),
               const SizedBox(width: 3),
@@ -685,11 +708,11 @@ class _SortPill extends StatelessWidget {
   }
 }
 
-/// The group tabs wrap onto two rows at most; past that they become one row
-/// that scrolls sideways, fades at the edge that has more, and keeps the
-/// selected tab in view.
+/// Show a picker when the selected label could be clipped. Wider views
+/// wrap up to two rows, then scroll sideways to the selected tab.
 class _GroupTabs extends StatefulWidget {
   const _GroupTabs({
+    super.key,
     required this.names,
     required this.selected,
     required this.onSelect,
@@ -787,37 +810,75 @@ class _GroupTabsState extends State<_GroupTabs> {
     return rows;
   }
 
+  Future<void> _pick() async {
+    final names = widget.names;
+    final selected = widget.selected;
+    final name = await showNestedSheet<String>(
+      context,
+      builder: (context) => SelectionSheet<String>(
+        title: context.appLocalizations.proxyGroup,
+        sections: [
+          SelectionSection(
+            items: names,
+            subtitleBuilder: (context, n) =>
+                vpsGroupLabel(context, n) == n ? null : n,
+          ),
+        ],
+        labelBuilder: (n) => vpsGroupLabel(context, n),
+        titleBuilder: (n, _) => Text(vpsGroupLabel(context, n)),
+        selectedOf: (_) => selected,
+        onSelected: (n) => Navigator.of(context).pop(n),
+      ),
+    );
+    if (mounted && name != null && widget.names.contains(name)) {
+      widget.onSelect(name);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
     final scaler = MediaQuery.textScalerOf(context);
-    final labels = [for (final n in widget.names) vpsGroupLabel(context, n)];
-    final widths = [
-      for (final label in labels)
-        (TextPainter(
-              text: TextSpan(
-                text: label,
-                style: vpsText(p, size: 13.5, weight: FontWeight.w600),
-              ),
-              textScaler: scaler,
-              textDirection: TextDirection.ltr,
-              maxLines: 1,
-            )..layout()).width +
-            30,
-    ];
-    Widget tab(int i) => _GroupTab(
-      key: widget.names[i] == widget.selected ? _selectedKey : null,
-      label: labels[i],
-      tooltip: widget.names[i],
-      selected: widget.names[i] == widget.selected,
-      onTap: () => widget.onSelect(widget.names[i]),
-    );
     return LayoutBuilder(
       builder: (context, c) {
         if (_layoutWidth != c.maxWidth) {
           _layoutWidth = c.maxWidth;
           _reveal();
         }
+        Widget picker() => _GroupTab(
+          label: vpsGroupLabel(context, widget.selected),
+          tooltip: widget.selected,
+          selected: true,
+          picker: true,
+          onTap: _pick,
+        );
+        if (c.maxWidth < 22 * scaler.scale(13.5)) return picker();
+        final labels = [
+          for (final n in widget.names) vpsGroupLabel(context, n),
+        ];
+        final widths = <double>[];
+        for (final label in labels) {
+          final painter = TextPainter(
+            text: TextSpan(
+              text: label,
+              style: vpsText(p, size: 13.5, weight: FontWeight.w600),
+            ),
+            textScaler: scaler,
+            textDirection: TextDirection.ltr,
+            maxLines: 1,
+          )..layout();
+          final width = painter.width + 30;
+          painter.dispose();
+          if (width > c.maxWidth) return picker();
+          widths.add(width);
+        }
+        Widget tab(int i) => _GroupTab(
+          key: widget.names[i] == widget.selected ? _selectedKey : null,
+          label: labels[i],
+          tooltip: widget.names[i],
+          selected: widget.names[i] == widget.selected,
+          onTap: () => widget.onSelect(widget.names[i]),
+        );
         if (_rows(widths, c.maxWidth) <= _maxRows) {
           return Wrap(
             spacing: _gap,
@@ -876,6 +937,7 @@ class _GroupTab extends StatelessWidget {
     required this.tooltip,
     required this.selected,
     required this.onTap,
+    this.picker = false,
   });
 
   final String label;
@@ -883,14 +945,28 @@ class _GroupTab extends StatelessWidget {
   /// The group's own name, shown on hover when [label] renames it.
   final String tooltip;
   final bool selected;
+  final bool picker;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
+    final text = Text(
+      label,
+      maxLines: picker ? 1 : null,
+      overflow: picker ? TextOverflow.ellipsis : null,
+      strutStyle: vpsStrut(13.5),
+      style: vpsText(
+        p,
+        size: 13.5,
+        weight: selected ? FontWeight.w600 : FontWeight.w500,
+        color: selected ? p.text : p.soft,
+      ),
+    );
     final tab = VpsPressable(
       onTap: onTap,
-      selected: selected,
+      selected: picker ? null : selected,
+      semanticLabel: picker ? context.appLocalizations.proxyGroup : null,
       child: AnimatedContainer(
         duration: vpsTime(context, VpsMotion.medium),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
@@ -904,19 +980,27 @@ class _GroupTab extends StatelessWidget {
           ),
           shadows: selected ? p.raise : null,
         ),
-        child: Text(
-          label,
-          strutStyle: vpsStrut(13.5),
-          style: vpsText(
-            p,
-            size: 13.5,
-            weight: selected ? FontWeight.w600 : FontWeight.w500,
-            color: selected ? p.text : p.soft,
-          ),
-        ),
+        child: picker
+            ? Row(
+                children: [
+                  Expanded(child: text),
+                  const SizedBox(width: 6),
+                  RotatedBox(
+                    quarterTurns: 1,
+                    child: VpsIconView(
+                      VpsIcon.chevron,
+                      size: 14,
+                      color: p.soft,
+                    ),
+                  ),
+                ],
+              )
+            : text,
       ),
     );
-    return tooltip == label ? tab : Tooltip(message: tooltip, child: tab);
+    return !picker && tooltip == label
+        ? tab
+        : Tooltip(message: tooltip, child: tab);
   }
 }
 
