@@ -120,3 +120,52 @@ func TestURLTestLiveMemberToleranceIncludesFirstAndDoesNotWrap(t *testing.T) {
 		t.Fatal("an unmeasured member must yield to a measured one")
 	}
 }
+
+func TestURLTestSameNameProviders(t *testing.T) {
+	for _, scenario := range []string{"unchanged", "same-provider replacement", "ambiguous replacement", "provider removed", "outside tolerance"} {
+		t.Run(scenario, func(t *testing.T) {
+			member := func(provider string, delay uint16) *networkPickMember {
+				return &networkPickMember{adapter.NewProxy(outbound.NewBase(outbound.BaseOption{Name: "same", ProviderName: provider})), delay}
+			}
+			first, second := "one", "two"
+			if scenario == "unchanged" || scenario == "ambiguous replacement" {
+				first, second = "", ""
+			}
+			a, b := member(first, 10), member(second, 25)
+			p := &changingPickProvider{members: []constant.Proxy{a}}
+			q := &changingPickProvider{members: []constant.Proxy{b}}
+			group, err := outboundgroup.NewURLTest(outboundgroup.GroupCommonOption{Name: "server"},
+				outboundgroup.URLTestOption{Tolerance: 50}, namedProxy("empty"), []cp.ProxyProvider{p, q})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if group.Unwrap(nil, false) != a {
+				t.Fatal("initial pick was not the fastest provider")
+			}
+			want := a
+			switch scenario {
+			case "unchanged":
+				q.version++
+			case "same-provider replacement":
+				want = member(first, 40)
+				p.members = []constant.Proxy{want}
+				p.version++
+			case "ambiguous replacement":
+				want = member(first, 15)
+				p.members = []constant.Proxy{want}
+				p.version++
+			case "provider removed":
+				want = &networkPickMember{namedProxy("other"), 12}
+				p.members = []constant.Proxy{want}
+				p.version++
+			case "outside tolerance":
+				a.delay = 90
+				q.version++
+				want = b
+			}
+			if group.Unwrap(nil, false) != want {
+				t.Fatal("same-name member took another provider's tolerance")
+			}
+		})
+	}
+}

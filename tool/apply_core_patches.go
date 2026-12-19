@@ -26,9 +26,9 @@ var fallbackPatch = patchSpec{
 
 var urlTestNetworkPatch = patchSpec{
 	revision: "5b453f80dbcee6b3ecfb0415bcace24a48c88707",
-	diff:     "041c26dfc318f6598d0eadbee296a0bcac4b39b7",
+	diff:     "3cf125026fc3d01c507b29dd8c3feddf142009b2",
 	before:   "791d10f37f613ace1cadf0467240e04e487c0231",
-	after:    "493e296f62ed76e4239de23135a78a1863665dca",
+	after:    "61c193b8579aea614094db0f90b7a058bf1f1894",
 }
 
 var controllerPatch = patchSpec{
