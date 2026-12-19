@@ -14,6 +14,7 @@ import 'package:fl_clash/vps2vpn/kit.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
 import 'package:fl_clash/vps2vpn/shell.dart';
 import 'package:fl_clash/vps2vpn/tun_ready.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -55,6 +56,24 @@ class _Services extends ServiceStatus {
 class _Removed extends VpsRemoved {
   @override
   Set<int> build() => const {};
+}
+
+ProviderContainer _connectionContainer(bool started) {
+  final container = ProviderContainer(
+    overrides: [
+      profilesProvider.overrideWith(() => TestProfiles([_profile])),
+      currentProfileProvider.overrideWithValue(_profile),
+      isStartProvider.overrideWithValue(started),
+      outboundIpProbeProvider.overrideWith(_Exit.new),
+      serviceStatusProvider.overrideWith(_Services.new),
+      vpsRemovedProvider.overrideWith(_Removed.new),
+      vpsMemberProvider.overrideWith((ref) async => null),
+      localIpProvider.overrideWithValue(null),
+    ],
+  );
+  addTearDown(container.dispose);
+  globalState.container = container;
+  return container;
 }
 
 void main() {
@@ -190,6 +209,61 @@ void main() {
     });
   }
 
+  for (final language in ['zh', 'en']) {
+    for (final started in [false, true]) {
+      testWidgets('stacked power button stays centered ($language, $started)', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(664, 571);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final container = _connectionContainer(started);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: TestApp(
+              locale: Locale(language),
+              child: const VpsHomePage(),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        final power = find.text(
+          language == 'zh'
+              ? (started ? '断开' : '连接')
+              : (started ? 'Disconnect' : 'Connect'),
+        );
+        expect(tester.getCenter(power).dx, closeTo(332, 0.5));
+        if (language == 'en') {
+          tester.view.physicalSize = const Size(332, 350);
+          tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+          final status = find.text(started ? 'Connected' : 'Not connected');
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: status, matching: find.byType(RichText)),
+          );
+          expect(paragraph.didExceedMaxLines, isFalse);
+          expect(
+            tester.getRect(status).right,
+            lessThan(tester.getRect(power).left),
+          );
+          expect(power.hitTestable(), findsOneWidget);
+          if (started) {
+            final session = find.text('This session');
+            final heading = tester.renderObject<RenderParagraph>(
+              find.descendant(of: session, matching: find.byType(RichText)),
+            );
+            expect(heading.didExceedMaxLines, isFalse);
+          }
+        }
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+  }
+
   for (final started in [false, true]) {
     testWidgets(
       'short window keeps the connection heading above the tabs ($started)',
@@ -197,20 +271,7 @@ void main() {
         tester.view.physicalSize = const Size(364, 350);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        final container = ProviderContainer(
-          overrides: [
-            profilesProvider.overrideWith(() => TestProfiles([_profile])),
-            currentProfileProvider.overrideWithValue(_profile),
-            isStartProvider.overrideWithValue(started),
-            outboundIpProbeProvider.overrideWith(_Exit.new),
-            serviceStatusProvider.overrideWith(_Services.new),
-            vpsRemovedProvider.overrideWith(_Removed.new),
-            vpsMemberProvider.overrideWith((ref) async => null),
-            localIpProvider.overrideWithValue(null),
-          ],
-        );
-        addTearDown(container.dispose);
-        globalState.container = container;
+        final container = _connectionContainer(started);
         final previousTab = vpsTab.value;
         addTearDown(() => vpsTab.value = previousTab);
         vpsTab.value = vpsTabHome;
