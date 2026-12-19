@@ -13,6 +13,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
+import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/core.dart';
 import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/state.dart';
@@ -174,6 +175,55 @@ void main() {
       verifyNever(() => core.validateConfig(any()));
     },
   );
+
+  for (final switches in [0, 1, 2]) {
+    test(
+      'link import respects $switches selection changes during download',
+      () async {
+        final started = Completer<void>();
+        final response = Completer<String>();
+        final adapter = _UrlAdapter((_) {
+          started.complete();
+          return response.future;
+        });
+        final clashAdapter = request.clashDio.httpClientAdapter;
+        final directAdapter = request.directDio.httpClientAdapter;
+        addTearDown(() {
+          request.clashDio.httpClientAdapter = clashAdapter;
+          request.directDio.httpClientAdapter = directAdapter;
+        });
+        request
+          ..attach(container.read)
+          ..clashDio.httpClientAdapter = adapter
+          ..directDio.httpClientAdapter = adapter;
+        final action = container.read(profilesActionProvider.notifier);
+        final first = Profile.normal(label: 'First');
+        final second = Profile.normal(label: 'Second');
+        container.listen(currentProfileIdProvider, (_, _) {});
+        action.putProfile(first);
+        action.putProfile(second);
+        const link = 'https://sub.example.invalid/import';
+        final importing = action.addProfileFromLink(link);
+        await started.future;
+        final selection = container.read(currentProfileIdProvider.notifier);
+        if (switches > 0) selection.value = second.id;
+        if (switches > 1) selection.value = first.id;
+        response.complete('proxies: [imported]');
+        await importing;
+        final imported = container
+            .read(profilesProvider)
+            .singleWhere((p) => p.url == link);
+        expect(
+          await (await imported.file).readAsString(),
+          'proxies: [imported]',
+        );
+        expect(
+          container.read(currentProfileIdProvider),
+          [imported.id, second.id, first.id][switches],
+        );
+      },
+    );
+  }
 
   group('addProfileFromLink with a share link', () {
     test('saves a file profile named after the proxy it holds', () async {
