@@ -13,6 +13,25 @@ void main() {
 
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
+  test('a live Android link waits for the held launch links', () async {
+    final batch = Completer<List<String>>();
+    messenger.setMockMethodCallHandler(channel, (_) => batch.future);
+    final received = <Uri>[];
+    final listener = androidLinks(channel).listen(received.add);
+    await pumpEventQueue();
+    await messenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(const MethodCall('link', 'app://second')),
+      (_) {},
+    );
+    await pumpEventQueue();
+    expect(received, isEmpty);
+    batch.complete(['app://first']);
+    await pumpEventQueue();
+    expect(received.map((uri) => uri.host), ['first', 'second']);
+    await listener.cancel();
+  });
+
   test(
     'cancelling before takeLinks returns discards the delayed batch',
     () async {
@@ -97,6 +116,69 @@ void main() {
       await links.close();
       linkManager.uriLinkStream = originalLinks;
       debugPrint = originalPrint;
+    });
+
+    Uri incoming(String name) => Uri(
+      scheme: 'vps2vpn',
+      host: 'install-config',
+      queryParameters: {'url': 'https://192.0.2.1/$name'},
+    );
+
+    test('one prompt at a time, including during the download', () async {
+      final first = Completer<void>();
+      final received = <String>[];
+      await linkManager.initAppLinksListen((url) async {
+        received.add(Uri.parse(url).path);
+        if (received.length == 1) await first.future;
+      });
+      for (final name in ['a', 'b', 'a', 'b', 'c']) {
+        links.add(incoming(name));
+      }
+      await pumpEventQueue();
+      expect(received, ['/a']);
+      first.complete();
+      await pumpEventQueue();
+      expect(received, ['/a', '/b', '/c']);
+      links.add(incoming('a'));
+      await pumpEventQueue();
+      expect(received.last, '/a');
+      expect(received, hasLength(4));
+    });
+
+    test('a failed link does not block the next link or a retry', () async {
+      final fail = Completer<void>();
+      final received = <String>[];
+      await linkManager.initAppLinksListen((url) async {
+        received.add(Uri.parse(url).path);
+        if (received.length == 1) await fail.future;
+      });
+      links.add(incoming('a'));
+      links.add(incoming('b'));
+      await pumpEventQueue();
+      expect(received, ['/a']);
+      fail.completeError(StateError('synthetic'));
+      await pumpEventQueue();
+      links.add(incoming('a'));
+      await pumpEventQueue();
+      expect(received, ['/a', '/b', '/a']);
+    });
+
+    test('replacing the listener forgets queued imports', () async {
+      final first = Completer<void>();
+      final received = <String>[];
+      await linkManager.initAppLinksListen((url) async {
+        received.add('old');
+        await first.future;
+      });
+      links.add(incoming('a'));
+      links.add(incoming('b'));
+      await pumpEventQueue();
+      await linkManager.initAppLinksListen((url) => received.add('new'));
+      links.add(incoming('b'));
+      await pumpEventQueue();
+      first.complete();
+      await pumpEventQueue();
+      expect(received, ['old', 'new']);
     });
 
     test(
