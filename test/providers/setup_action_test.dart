@@ -1351,6 +1351,37 @@ void main() {
       overrides: ProfileOverrides(),
     );
 
+    test('unchanged YAML keeps the groups testable after a refresh', () async {
+      final profile = Profile.normal(label: 'Fixture');
+      final core = _MockCoreHandlerInterface();
+      when(() => core.setupConfig(any())).thenAnswer((_) async {});
+      final scoped = ProviderContainer(
+        overrides: [
+          profilesProvider.overrideWith(() => TestProfiles([profile])),
+          currentProfileIdProvider.overrideWithBuild((_, _) => profile.id),
+          profilesActionProvider.overrideWith(_PausedDownload.new),
+          setupStateProvider.overrideWith((_, _) => nullProfileSetupState),
+          coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+          setupActionProvider.overrideWith(SetupAction.new),
+        ],
+      );
+      addTearDown(scoped.dispose);
+      final action = scoped.read(setupActionProvider.notifier);
+      expect(await action.applyProfile(force: true), isTrue);
+      const group = Group(type: GroupType.Selector, name: 'Fixture');
+      scoped.read(groupsProvider.notifier).value = ProfileGroups(
+        groupProfileKey(profile),
+        const [group],
+      );
+      final refreshed = profile.copyWith(lastUpdateDate: DateTime.utc(2026));
+      scoped.read(profilesProvider.notifier).put(refreshed);
+      expect(await action.applyProfile(), isTrue);
+      final groups = scoped.read(groupsProvider) as ProfileGroups;
+      expect(groups.profile, groupProfileKey(refreshed));
+      expect(groups.single, group);
+      verify(() => core.setupConfig(any())).called(1);
+    });
+
     test(
       'authorization uses current patch settings after the prompt',
       () async {

@@ -2,6 +2,7 @@
 
 import 'dart:math';
 
+import 'package:collection/collection.dart' show UnorderedIterableEquality;
 import 'package:fl_clash/common/dialog.dart' show dialogs;
 import 'package:fl_clash/common/service_probe.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -85,20 +86,51 @@ class VpsServersPage extends ConsumerStatefulWidget {
   ConsumerState<VpsServersPage> createState() => _VpsServersPageState();
 }
 
-typedef _ProfileKey = (int?, String?, DateTime?);
-typedef _TestScope = ({_ProfileKey profile, String group, String url});
+class _TestMembers {
+  const _TestMembers(this.proxies);
 
-final _autoTested = <String, String>{};
-_ProfileKey? _autoTestedProfile;
+  final List<Proxy> proxies;
+  static const _equality = UnorderedIterableEquality<Proxy>();
 
-_TestScope _watchTestScope(WidgetRef ref, Group group) => (
-  profile: ref.watch(currentProfileProvider.select(_profileKey)),
-  group: group.name,
-  url: ref.watch(realTestUrlProvider(group.testUrl)),
-);
+  @override
+  bool operator ==(Object other) =>
+      other is _TestMembers &&
+      (identical(proxies, other.proxies) ||
+          _equality.equals(proxies, other.proxies));
+
+  @override
+  int get hashCode => _equality.hash(proxies);
+}
+
+typedef _TestScope = ({
+  GroupProfileKey profile,
+  String group,
+  String url,
+  _TestMembers members,
+});
+
+final _autoTested = <String, _TestScope>{};
+GroupProfileKey? _autoTestedProfile;
+
+final _members = Expando<_TestMembers>();
+
+GroupProfileKey? _publishedFor(List<Group> groups) =>
+    groups is ProfileGroups ? groups.profile : null;
+
+_TestScope? _watchTestScope(WidgetRef ref, Group group) {
+  final profile = ref.watch(currentProfileProvider.select(groupProfileKey));
+  final owner = ref.watch(groupsProvider.select(_publishedFor));
+  if (owner != null && owner != profile) return null;
+  return (
+    profile: profile,
+    group: group.name,
+    members: _members[group] ??= _TestMembers(group.all),
+    url: ref.watch(realTestUrlProvider(group.testUrl)),
+  );
+}
 
 bool _matchesTest(WidgetRef ref, Group group, _TestScope scope) =>
-    _profileKey(ref.read(currentProfileProvider)) == scope.profile &&
+    groupProfileKey(ref.read(currentProfileProvider)) == scope.profile &&
     ref.read(realTestUrlProvider(group.testUrl)) == scope.url &&
     ref.read(currentGroupsStateProvider).value.getGroup(scope.group) == group;
 
@@ -113,24 +145,26 @@ void _scheduleAutoTest(
     _autoTestedProfile = scope.profile;
     _autoTested.clear();
   }
-  if (_autoTested[scope.group] == scope.url) return;
+  if (_autoTested[scope.group] == scope) return;
   WidgetsBinding.instance.addPostFrameCallback((_) {
     if (!ref.context.mounted ||
         isCurrent?.call() == false ||
         _autoTestedProfile != scope.profile ||
-        _autoTested[scope.group] == scope.url ||
+        _autoTested[scope.group] == scope ||
         !_matchesTest(ref, group, scope)) {
       return;
     }
-    _autoTested[scope.group] = scope.url;
+    _autoTested[scope.group] = scope;
     start();
   });
 }
 
-/// Speed-tests [group] once per profile and test URL, after the current frame.
+/// Speed-tests [group] once per profile, membership and test URL.
 void vpsAutoTestOnce(WidgetRef ref, Group group) {
   if (group.name.isEmpty || group.all.isEmpty) return;
-  _scheduleAutoTest(ref, group, _watchTestScope(ref, group), () {
+  final scope = _watchTestScope(ref, group);
+  if (scope == null) return;
+  _scheduleAutoTest(ref, group, scope, () {
     ref
         .read(proxiesActionProvider.notifier)
         .delayTest(group.all, group.testUrl);
@@ -143,10 +177,7 @@ final _byLatency = ValueNotifier<bool>(true);
 /// Per node: whether Claude and ChatGPT both open through it, from the last
 /// "Test AI" this session.
 final _aiOk = ValueNotifier<Map<String, bool>>(const {});
-_ProfileKey? _aiOkProfile;
-
-_ProfileKey _profileKey(Profile? profile) =>
-    (profile?.id, profile?.url, profile?.lastUpdateDate);
+GroupProfileKey? _aiOkProfile;
 
 /// Sort key: answered lines by latency, then untested, then timeouts.
 int _rank(int? d) => switch (d) {
@@ -235,11 +266,11 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     if (_testingAi || !ref.read(isStartProvider)) return;
     setState(() => _testingAi = true);
     final run = ++_aiRun;
-    final key = _profileKey(ref.read(currentProfileProvider));
+    final key = groupProfileKey(ref.read(currentProfileProvider));
     bool isCurrent() =>
         mounted &&
         run == _aiRun &&
-        key == _profileKey(ref.read(currentProfileProvider)) &&
+        key == groupProfileKey(ref.read(currentProfileProvider)) &&
         ref.read(isStartProvider);
     if (_aiOkProfile != key) {
       _aiOkProfile = key;
@@ -325,7 +356,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     try {
       await ref
           .read(proxiesActionProvider.notifier)
-          .delayTest(group.all, group.testUrl);
+          .delayTestVisibleGroup(group);
       if (tell &&
           mounted &&
           epoch == _testEpoch &&
@@ -379,7 +410,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(currentProfileProvider.select(_profileKey), (_, _) {
+    ref.listen(currentProfileProvider.select(groupProfileKey), (_, _) {
       _cancelAi();
     });
     ref.listen(isStartProvider, (_, running) {
@@ -470,7 +501,8 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     ];
     _autoTest(group);
     final byLatency = _byLatency.value;
-    final aiOk = _aiOkProfile == _profileKey(ref.watch(currentProfileProvider))
+    final aiOk =
+        _aiOkProfile == groupProfileKey(ref.watch(currentProfileProvider))
         ? _aiOk.value
         : const <String, bool>{};
     final delays = {
@@ -590,7 +622,9 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
                 ? tr(context, '测速中…', 'Testing…')
                 : tr(context, '测速', 'Test'),
             icon: VpsIcon.bolt,
-            onTap: _testing ? null : () => _test(group, tell: true),
+            onTap: _testing || _testScope == null
+                ? null
+                : () => _test(group, tell: true),
           ),
         ],
       ),
