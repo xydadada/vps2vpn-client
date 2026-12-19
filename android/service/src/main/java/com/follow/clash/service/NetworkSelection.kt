@@ -5,6 +5,7 @@ internal data class NetworkQuality(
     val validated: Boolean,
     val captive: Boolean,
     val vpn: Boolean,
+    val suspended: Boolean = false,
 )
 
 internal data class NetworkChange(val dns: List<String>?, val reset: Boolean)
@@ -63,9 +64,14 @@ internal class NetworkSelection<N : Any> {
         // unvalidated link (validation checks may be unreachable) and still
         // track handovers on networks without DNS for custom resolvers.
         val preferred = links.entries
-            .filter { !it.value.blocked && it.value.quality?.vpn == false && it.value.dns != null }
+            .filter { (network, link) ->
+                val quality = link.quality ?: return@filter false
+                !link.blocked && !quality.vpn && link.dns != null &&
+                    (!quality.suspended || network == current)
+            }
             .minWithOrNull(
                 compareBy<Map.Entry<N, Link>> { it.value.dns.isNullOrEmpty() }
+                    .thenBy { it.value.quality!!.suspended }
                     .thenBy { it.value.quality!!.captive }
                     .thenBy { !it.value.quality!!.validated }
                     .thenBy { it.value.losingUntil > now }
