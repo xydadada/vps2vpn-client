@@ -10,7 +10,6 @@ class _DelayTestTarget {
   final String proxyName;
   final String testUrl;
   final String key;
-  bool retired = false;
 }
 
 typedef _DelayTestBatch = ({List<Proxy> proxies, String? testUrl});
@@ -22,6 +21,7 @@ class _DelayTestJob {
   final List<_DelayTestTarget> targets;
 
   final Set<String> held;
+  final Set<String> retired = {};
   final Duration timeout;
   final bool diagnostic;
   final Set<String> startedOnDispatch = {};
@@ -35,6 +35,8 @@ class ProxiesAction extends _$ProxiesAction {
   final TaskPool _delayTestPool = TaskPool(maxConcurrentDelayTests);
 
   final List<_DelayTestJob> _delayTestJobs = [];
+
+  Set<String>? _snapshotNames;
 
   final List<Delay> _bufferedDelays = [];
 
@@ -58,11 +60,13 @@ class ProxiesAction extends _$ProxiesAction {
     });
     ref.listen(currentProfileIdProvider, (_, _) {
       _groupRefresh++;
+      _snapshotNames = null;
       _cancelProxySelections();
     });
     ref.listen(coreStatusProvider, (_, next) {
       if (next != CoreStatus.connected) {
         _groupRefresh++;
+        _snapshotNames = null;
         cancelDelayTests();
       }
     });
@@ -191,9 +195,13 @@ class ProxiesAction extends _$ProxiesAction {
       if (snapshot != null && snapshot.groups.isNotEmpty) {
         // The Core also knows about nodes outside the displayed groups.
         final proxies = snapshot.data.proxies;
+        _snapshotNames = proxies.keys.toSet();
         for (final job in _delayTestJobs) {
           for (final target in job.targets) {
-            if (!proxies.containsKey(target.proxyName)) target.retired = true;
+            if (job.held.contains(target.key) &&
+                !proxies.containsKey(target.proxyName)) {
+              job.retired.add(target.key);
+            }
           }
         }
         _bufferedDelays.removeWhere(
@@ -261,6 +269,15 @@ class ProxiesAction extends _$ProxiesAction {
   }
 
   void setDelay(Delay delay) {
+    if (_delayTestJobs.isNotEmpty) {
+      final key = delayTestKey(delay.url, delay.name);
+      if (_delayTestJobs.any((job) => job.retired.contains(key))) return;
+    }
+    _bufferDelay(delay);
+  }
+
+  void _bufferDelay(Delay delay) {
+    if (_snapshotNames?.contains(delay.name) == false) return;
     _bufferedDelays.add(delay);
     _scheduleDelayFlush();
   }
@@ -587,7 +604,7 @@ class ProxiesAction extends _$ProxiesAction {
   }
 
   Future<void> _runDelayTest(_DelayTestJob job, _DelayTestTarget target) async {
-    if (job.cancelled || target.retired) {
+    if (job.cancelled || job.retired.contains(target.key)) {
       return;
     }
     if (!job.startedOnDispatch.contains(target.key)) {
@@ -603,8 +620,8 @@ class ProxiesAction extends _$ProxiesAction {
           diagnostic: job.diagnostic,
         ),
       );
-      if (!job.cancelled && !target.retired) {
-        setDelay(delay);
+      if (!job.cancelled && !job.retired.contains(target.key)) {
+        _bufferDelay(delay);
       }
     } catch (error) {
       if (error is CoreMethodException && error.isCoreUnavailable) {
@@ -615,6 +632,7 @@ class ProxiesAction extends _$ProxiesAction {
         logLevel: coreFailureLogLevel(error),
       );
     } finally {
+      job.retired.remove(target.key);
       if (job.held.remove(target.key)) {
         _bufferedFinishes.add(target.key);
         _scheduleDelayFlush();

@@ -215,6 +215,7 @@ void main() {
         );
         await started.future;
         await action.updateGroups();
+        action.setDelay(const Delay(name: 'Gone', url: _testUrl, value: 40));
         release.complete(const Delay(name: 'Gone', url: _testUrl, value: 40));
         await probe;
 
@@ -222,6 +223,60 @@ void main() {
         expect(container.read(pendingDelayTestsProvider), isEmpty);
       },
     );
+
+    test('late events respect the last accepted snapshot', () async {
+      when(core.getProxies).thenAnswer((_) async => result('New'));
+      final container = buildContainer();
+      final action = actionOf(container);
+      await action.updateGroups();
+      final flushed = Completer<void>();
+      container.listen(delayDataSourceProvider, (_, next) {
+        if (next[_testUrl]?['HK-01'] == 16) flushed.complete();
+      });
+      action.setDelay(const Delay(name: 'Gone', url: _testUrl, value: -1));
+      action.setDelay(const Delay(name: 'HK-01', url: _testUrl, value: 16));
+      await flushed.future;
+      expect(container.read(delayDataSourceProvider)[_testUrl], {'HK-01': 16});
+    });
+
+    test('a retired probe cannot overwrite a rejoined name', () async {
+      final started = Completer<void>();
+      final old = Completer<Delay>();
+      const proxy = Proxy(name: 'HK-01', type: 'ss');
+      const fresh = Delay(name: 'HK-01', url: _testUrl, value: 16);
+      const stale = Delay(name: 'HK-01', url: _testUrl, value: -1);
+      when(() => core.testDelay(any())).thenAnswer((_) {
+        if (started.isCompleted) return Future.value(fresh);
+        started.complete();
+        return old.future;
+      });
+      var data = result('New');
+      when(core.getProxies).thenAnswer((_) async => data);
+      final container = _delayContainer(buildContainer);
+      final action = actionOf(container);
+      await action.updateGroups();
+      final probe = action.proxyDelayTest(proxy, _testUrl);
+      await started.future;
+      data = result('Other').copyWith(
+        proxies: {
+          'Other': <String, dynamic>{
+            'name': 'Other',
+            'type': 'Selector',
+            'all': ['Live'],
+          },
+          'Live': <String, dynamic>{'name': 'Live', 'type': 'ss'},
+        },
+      );
+      await action.updateGroups();
+      data = result('New');
+      await action.updateGroups();
+      await action.proxyDelayTest(proxy, _testUrl);
+      action.setDelay(stale);
+      old.complete(stale);
+      await probe;
+      expect(container.read(delayDataSourceProvider)[_testUrl], {'HK-01': 16});
+      expect(container.read(pendingDelayTestsProvider), isEmpty);
+    });
 
     test('a slower refresh cannot replace newer groups', () async {
       final old = Completer<ProxiesData>();
