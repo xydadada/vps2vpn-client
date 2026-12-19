@@ -144,3 +144,55 @@ func TestUDPCheckRejectsStaleMembers(t *testing.T) {
 		})
 	}
 }
+
+type udpRatedLine struct {
+	*stallTestLine
+	delay uint16
+}
+
+func (p *udpRatedLine) LastDelayForTestUrl(string) uint16 { return p.delay }
+
+func TestUDPAmbiguousMembers(t *testing.T) {
+	for _, duplicate := range []string{"Q", "TCP", "other"} {
+		t.Run(duplicate, func(t *testing.T) {
+			url := stallTestNetwork(t)
+			line := func(name string, kind constant.AdapterType, delay uint16, fail bool) *udpRatedLine {
+				return &udpRatedLine{&stallTestLine{Proxy: namedProxy(name), kind: kind, fail: fail}, delay}
+			}
+			quic := line("Q", constant.Hysteria2, 10, duplicate != "Q")
+			tcp := line("TCP", constant.Vless, 40, false)
+			other := line(duplicate, constant.Vless, 80, false)
+			if duplicate == "Q" {
+				other.kind, other.fail = constant.Hysteria2, true
+			}
+			a := &udpRefreshProvider{members: []constant.Proxy{other}}
+			b := &udpRefreshProvider{members: []constant.Proxy{quic, tcp}}
+			if duplicate == "other" {
+				b.members = append(b.members, line("other", constant.Vless, 90, false))
+			}
+			g, err := outboundgroup.NewURLTest(outboundgroup.GroupCommonOption{Name: "A", URL: url}, outboundgroup.URLTestOption{}, namedProxy("empty"), []cp.ProxyProvider{a, b})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tunnel.UpdateProxies(map[string]constant.Proxy{"A": adapter.NewProxy(g)}, nil)
+			if g.Unwrap(nil, false) != quic {
+				t.Fatal("fixture must select the second provider's Q")
+			}
+			c := newUDPCheck(time.Now)
+			tick := func(n int64) *udpCandidate {
+				views, _ := currentUDPGroupsWithBytes(map[string]int64{"A": n * udpCheckActiveBytes})
+				return c.plan(views)
+			}
+			tick(0)
+			cand := tick(1)
+			confirmUDPStall(udpStallState.networkContext(), udpStallState, "Q")
+			if duplicate == "other" {
+				if cand == nil || groupFixed(g) != "TCP" {
+					t.Fatal("unrelated duplicate blocked a unique pair")
+				}
+			} else if cand != nil || groupFixed(g) != "" || other.dials+quic.dials+tcp.dials != 0 {
+				t.Fatalf("ambiguous pair was probed: candidate=%+v fixed=%q dials=%d/%d/%d", cand, groupFixed(g), other.dials, quic.dials, tcp.dials)
+			}
+		})
+	}
+}

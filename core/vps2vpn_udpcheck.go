@@ -415,20 +415,18 @@ func currentUDPGroupsWithBytes(bytes map[string]int64) ([]udpGroupView, map[stri
 		url := groupTestURL(group)
 		hasUDP, now := false, group.Now()
 		view := udpGroupView{versions: versions, name: name, id: group, now: now, bytes: bytes[name]}
+		members := group.Proxies()
+		current := uniqueUDPLine(members, now)
+		view.udpNow = current != nil && isQUICLine(current)
 		nowHost := ""
-		if fallback {
-			if line := lineIn(group, now); line != nil {
-				nowHost = lineHost(line)
-			}
+		if fallback && current != nil {
+			nowHost = lineHost(current)
 		}
 		bestDelay := uint16(0)
-		for _, p := range group.Proxies() {
+		for _, p := range members {
 			switch {
 			case isQUICLine(p):
 				hasUDP = true
-				if p.Name() == now {
-					view.udpNow = true
-				}
 			case isTCPLine(p):
 				if !p.AliveForTestUrl(url) || fallback && !vpsMayShareServer(nowHost, lineHost(p)) {
 					continue
@@ -437,6 +435,9 @@ func currentUDPGroupsWithBytes(bytes map[string]int64) ([]udpGroupView, map[stri
 					view.bestTCP, bestDelay = p.Name(), d
 				}
 			}
+		}
+		if view.bestTCP != "" && uniqueUDPLine(members, view.bestTCP) == nil {
+			view.bestTCP = ""
 		}
 		view.fixed = groupFixed(group)
 		if view.fixed == "" && (!hasUDP || view.bestTCP == "") {
@@ -616,12 +617,21 @@ func goodputFromURL(ctx context.Context, client *http.Client, targetURL string, 
 }
 
 func lineIn(group watchedGroup, name string) constant.Proxy {
-	for _, p := range group.Proxies() {
+	return uniqueUDPLine(group.Proxies(), name)
+}
+
+// ForceSet and connection chains identify a member only by name.
+func uniqueUDPLine(members []constant.Proxy, name string) constant.Proxy {
+	var match constant.Proxy
+	for _, p := range members {
 		if p.Name() == name {
-			return p
+			if match != nil {
+				return nil
+			}
+			match = p
 		}
 	}
-	return nil
+	return match
 }
 
 var udpCheckState = newUDPCheck(time.Now)
@@ -685,7 +695,7 @@ func (c *udpCheck) apply(cand *udpCandidate, group udpGroup, verdict udpVerdict)
 		if fixed != cand.tcpLine {
 			return nil, false
 		}
-	} else if fixed != "" || group.Now() != cand.udpLine {
+	} else if fixed != "" || group.Now() != cand.udpLine || lineIn(group, cand.udpLine) == nil {
 		return nil, false
 	} else if tcp := lineIn(group, cand.tcpLine); tcp == nil || !tcp.AliveForTestUrl(groupTestURL(group)) {
 		return nil, false
