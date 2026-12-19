@@ -49,6 +49,7 @@ public class ConnectTest {
     private Instrumentation instrumentation;
     private UiDevice device;
     private Context context;
+    private boolean softwareReplay;
     private final java.util.List<String> secrets = new java.util.ArrayList<>();
 
     @Test
@@ -59,7 +60,13 @@ public class ConnectTest {
         Bundle args = InstrumentationRegistry.getArguments();
         if ("true".equals(args.getString("localPreview"))) {
             try (PreviewFixture fixture = new PreviewFixture()) {
-                localPreview(fixture, "true".equals(args.getString("resumePreview")));
+                boolean handover = "true".equals(args.getString("emulatorHandover"));
+                if (handover) {
+                    softwareReplay = "true".equals(args.getString("softwareReplay"));
+                    check("1".equals(device.executeShellCommand("getprop ro.kernel.qemu").trim()),
+                            "handover requires a disposable emulator");
+                }
+                localPreview(fixture, "true".equals(args.getString("resumePreview")), handover);
             }
             return;
         }
@@ -139,12 +146,12 @@ public class ConnectTest {
         assertNotNull("vps2vpn is not installed", launch);
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         context.startActivity(launch);
-        check(device.wait(Until.hasObject(By.pkg(pkg).depth(0)), 30_000), "the app did not open");
+        check(device.wait(Until.hasObject(By.pkg(pkg).depth(0)), softwareReplay ? 120_000 : 30_000), "the app did not open");
         step("the app opened");
         return launch;
     }
 
-    private void localPreview(PreviewFixture fixture, boolean resume) throws Exception {
+    private void localPreview(PreviewFixture fixture, boolean resume, boolean handover) throws Exception {
         check(waitVpn(false, 3_000), "another VPN is already active");
         if (!resume) {
             shell("appops set " + DEV_PKG + " ACTIVATE_VPN allow");
@@ -168,6 +175,7 @@ public class ConnectTest {
         context.startActivity(launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
         for (int round = 1; round <= 3; round++) {
             check(previewControl("(connect|连接|tap to connect|点击连接|启动|start)", 30_000, true), "no connect button");
+            if (handover) step("round " + round + " connect tapped");
             if (resume) {
                 check(waitForPreviewVpn(), "the VPN did not come up through the permission dialogs");
             } else {
@@ -190,6 +198,96 @@ public class ConnectTest {
             step("round " + round + " disconnected");
         }
         step("all three local preview rounds completed");
+        if (handover) {
+            checkHandoverAndRevocation(launch, fixture);
+        }
+    }
+
+    private void checkHandoverAndRevocation(Intent launch, PreviewFixture fixture) throws Exception {
+        shell("svc wifi enable");
+        shell("svc data disable");
+        try {
+            awaitTransport(true);
+            connectPreview();
+            confirmProbe(fixture, "Wi-Fi before handover");
+            shell("svc data enable");
+            shell("svc wifi disable");
+            awaitTransport(false);
+            confirmProbe(fixture, "emulated mobile data");
+            shell("svc wifi enable");
+            shell("svc data disable");
+            awaitTransport(true);
+            confirmProbe(fixture, "Wi-Fi after handover");
+        } finally {
+            shell("svc wifi enable");
+            shell("svc data enable");
+        }
+
+        // Let Android revoke the existing service by preparing a different VPN.
+        // A changed permission flag alone would not prove that onRevoke ran.
+        Network previous = vpnNetwork();
+        assertNotNull("the VPN dropped before revocation", previous);
+        shell("appops set com.vps2vpn.probe ACTIVATE_VPN allow");
+        shell("am start -n com.vps2vpn.probe/.Main");
+        ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
+        long deadline = android.os.SystemClock.elapsedRealtime() + 30_000;
+        boolean replaced = false;
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            Network current = vpnNetwork();
+            if (current != null && !previous.equals(current) && cm.getNetworkCapabilities(previous) == null) {
+                replaced = true;
+                break;
+            }
+            sleep(250);
+        }
+        check(replaced, "the probe did not replace the app VPN");
+        shell("am force-stop com.vps2vpn.probe");
+        check(waitVpn(false, 30_000), "the probe VPN stayed up");
+        openPreviewAgain(launch);
+        check(previewControl("(connect|连接|tap to connect|点击连接|启动|start)", 30_000, false),
+                "the app did not return to disconnected after revocation");
+        step("the second VPN took over and the app returned to disconnected");
+        connectPreview();
+        confirmProbe(fixture, "reconnected after revocation");
+        check(previewControl("(disconnect|断开|断开连接|stop|停止|connected|已连接)", 15_000, true),
+                "no disconnect button after recovery");
+        check(waitVpn(false, 30_000), "the recovered VPN did not go down");
+        step("handover, revocation and recovery completed");
+    }
+
+    private void connectPreview() {
+        check(previewControl("(connect|连接|tap to connect|点击连接|启动|start)", 30_000, true),
+                "no connect button for handover");
+        check(waitForPreviewVpn(), "the VPN did not come up for handover");
+        sleep(2_000);
+    }
+
+    private void awaitTransport(boolean wifi) {
+        ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
+        long end = android.os.SystemClock.elapsedRealtime() + 45_000;
+        while (android.os.SystemClock.elapsedRealtime() < end) {
+            boolean hasWifi = false;
+            boolean hasMobile = false;
+            for (Network network : cm.getAllNetworks()) {
+                NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+                if (caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                        || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue;
+                hasWifi |= caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+                hasMobile |= caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
+            }
+            if (hasWifi == wifi && hasMobile != wifi) {
+                step(wifi ? "only Wi-Fi is present among the two transports"
+                        : "only emulated mobile data is present among the two transports");
+                return;
+            }
+            sleep(500);
+        }
+        throw new AssertionError(wifi ? "Wi-Fi did not replace mobile data" : "mobile data did not replace Wi-Fi");
+    }
+
+    private void openPreviewAgain(Intent launch) {
+        context.startActivity(launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+        check(device.wait(Until.hasObject(By.pkg(DEV_PKG).depth(0)), 15_000), "the app did not resume");
     }
 
     private boolean waitForPreviewVpn() {
@@ -220,8 +318,7 @@ public class ConnectTest {
         check(launcher.equals(device.getCurrentPackageName()), "home did not stay in front");
         confirmProbe(fixture, "background");
 
-        context.startActivity(launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
-        check(device.wait(Until.hasObject(By.pkg(DEV_PKG).depth(0)), 15_000), "the app did not resume");
+        openPreviewAgain(launch);
         check(previewControl("(disconnect|断开|断开连接|stop|停止|connected|已连接)", 10_000, false),
                 "the resumed app did not show an active connection");
         confirmProbe(fixture, "resumed");
@@ -237,7 +334,7 @@ public class ConnectTest {
     }
 
     private boolean readyToImport() {
-        long deadline = System.currentTimeMillis() + 35_000;
+        long deadline = System.currentTimeMillis() + (softwareReplay ? 120_000 : 35_000);
         while (System.currentTimeMillis() < deadline) {
             if (previewControl("(paste|paste from clipboard|粘贴|从剪贴板粘贴)", 500, false)) {
                 return true;
