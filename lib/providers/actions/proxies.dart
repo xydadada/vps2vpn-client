@@ -197,19 +197,32 @@ class ProxiesAction extends _$ProxiesAction {
       for (final proxy in groups.getGroup(global)?.all ?? const <Proxy>[])
         proxy.name,
     };
+    String? fallback;
     for (final group in groups) {
       if (group.type != GroupType.Selector ||
           group.hidden == true ||
+          group.name == global ||
           !members.contains(group.name)) {
         continue;
       }
-      final first = group.all.firstOrNull?.name.trim().toUpperCase();
-      if (const {'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS'}.contains(first)) {
+      final first = group.all.firstOrNull?.name;
+      if (first == vpsSmartGroupName) {
+        changeProxyDebounce(global, group.name);
+        return;
+      }
+      if (first == null ||
+          const {
+            'DIRECT',
+            'REJECT',
+            'REJECT-DROP',
+            'PASS',
+            'COMPATIBLE',
+          }.contains(first.trim().toUpperCase())) {
         continue;
       }
-      changeProxyDebounce(global, group.name);
-      return;
+      fallback ??= group.name;
     }
+    if (fallback != null) changeProxyDebounce(global, fallback);
   }
 
   void updateCurrentGroupName(String groupName) {

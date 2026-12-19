@@ -15,6 +15,7 @@ import 'package:fl_clash/providers/core.dart';
 import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/providers/route_state.dart';
 import 'package:fl_clash/providers/state.dart';
+import 'package:fl_clash/vps2vpn/flags.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -109,6 +110,46 @@ void main() {
     container.read(runTimeProvider.notifier).value = 1;
     return container;
   }
+
+  group('ensureGlobalOutbound', () {
+    String? pick({
+      String? saved,
+      bool includeMain = true,
+      bool hidden = false,
+    }) {
+      final profile = _selectedProfile(
+        'HK-00',
+      ).copyWith(selectedMap: {'GLOBAL': ?saved});
+      final container = buildContainer(profile: profile);
+      container.read(patchClashConfigProvider.notifier).value =
+          const PatchClashConfig(mode: Mode.global);
+      container.read(groupsProvider.notifier).value = [
+        _group('GLOBAL', [
+          const Proxy(name: 'DIRECT', type: 'Direct'),
+          const Proxy(name: 'Special', type: 'Selector'),
+          if (includeMain) const Proxy(name: 'Main', type: 'Selector'),
+        ]).copyWith(hidden: true, now: 'DIRECT'),
+        _group('Special', const [_proxy]),
+        _group('Main', const [
+          Proxy(name: vpsSmartGroupName, type: 'URLTest'),
+          _proxy,
+        ]).copyWith(hidden: hidden),
+      ];
+      actionOf(container).ensureGlobalOutbound();
+      return container.read(profilesProvider).single.selectedMap['GLOBAL'];
+    }
+
+    test('prefers the smart selector over earlier special-purpose groups', () {
+      expect(pick(), 'Main');
+    });
+
+    test('only picks visible members and keeps explicit choices', () {
+      expect(pick(includeMain: false), 'Special');
+      expect(pick(hidden: true), 'Special');
+      expect(pick(saved: 'DIRECT'), 'DIRECT');
+      expect(pick(saved: 'Special'), 'Special');
+    });
+  });
 
   group('updateGroups', () {
     test('publishes the groups derived from core proxy data', () async {
