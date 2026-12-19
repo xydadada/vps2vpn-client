@@ -154,7 +154,12 @@ jobs:
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
           VPS2VPN_RELEASE_SIGNING: ${{ inputs.development && 'development' || 'required' }}
-        run: dart tool/package.dart android --arch universal --env stable -v
+        run: |
+          if [[ "$VPS2VPN_RELEASE_SIGNING" == development ]]; then
+            export GRADLE_USER_HOME="$RUNNER_TEMP/dev-gradle"
+            install -Dm644 .github/scripts/android-dev-central.gradle "$GRADLE_USER_HOME/init.d/central.gradle"
+          fi
+          dart tool/package.dart android --arch universal --env stable -v
 
       - name: Name the APK for the panel
         id: name
