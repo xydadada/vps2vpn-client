@@ -499,6 +499,51 @@ void main() {
       },
     );
 
+    for (final accepted in [true, false]) {
+      test('a queued source edit keeps later edits when the link is '
+          '${accepted ? 'accepted' : 'rejected'}', () async {
+        final real = await withDatabase();
+        final current = real.read(profilesProvider.notifier);
+        final action = real.read(profilesActionProvider.notifier);
+        final refresh = action.updateProfileApplied(original);
+        await validating.future;
+        final candidate = original.copyWith(
+          url: 'https://sub.example.invalid/candidate',
+          label: 'Earlier',
+          autoUpdate: false,
+        );
+        final edit = action.changeProfileSource(candidate);
+        current.put(
+          original.copyWith(
+            label: 'Renamed',
+            selectedMap: {'GLOBAL': 'Manual'},
+            autoUpdateDuration: const Duration(hours: 7),
+            userAutoUpdateDuration: true,
+          ),
+        );
+        when(
+          () => core.validateConfig(any()),
+        ).thenAnswer((_) async => accepted ? null : 'invalid replacement');
+        when(() => core.convertProxies(any())).thenAnswer((_) async => []);
+        final result = accepted
+            ? expectLater(edit, completion(isTrue))
+            : expectLater(edit, throwsA(isA<MessageException>()));
+        release.complete(null);
+        expect(await refresh, isTrue);
+        await result;
+        await pumpEventQueue();
+        final saved = (await db.database.profilesDao.get(original.id))!;
+        expect(saved.url, accepted ? candidate.url : original.url);
+        expect(saved.label, 'Renamed');
+        expect(saved.selectedMap['GLOBAL'], 'Manual');
+        expect(saved.autoUpdateDuration, const Duration(hours: 7));
+        expect(saved.userAutoUpdateDuration, isTrue);
+        expect(saved.autoUpdate, isFalse);
+        expect(saved.lastUpdateDate, isNotNull);
+        expect(real.read(profilesProvider).single, saved);
+      });
+    }
+
     test('a queued edit cannot revive a deleted subscription', () async {
       final refresh = actions.updateProfileApplied(original);
       await validating.future;
