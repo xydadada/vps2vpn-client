@@ -216,7 +216,10 @@ class ProxiesAction extends _$ProxiesAction {
             .read(delayDataSourceProvider.notifier)
             .retainProxies(proxies.containsKey);
       }
-      ref.read(groupsProvider.notifier).value = ProfileGroups(profile, snapshot?.groups ?? []);
+      ref.read(groupsProvider.notifier).value = ProfileGroups(
+        profile,
+        snapshot?.groups ?? [],
+      );
       ensureGlobalOutbound();
     } catch (e) {
       // The Core failure path already runs inside the retry task above; a
@@ -368,9 +371,7 @@ class ProxiesAction extends _$ProxiesAction {
     if (!ref.mounted) return false;
     final current = ref
         .read(providersProvider)
-        .where(
-          (item) => item.name == provider.name && item.type == scope.type,
-        )
+        .where((item) => item.name == provider.name && item.type == scope.type)
         .firstOrNull;
     return current != null && scope == _providerScope(current);
   }

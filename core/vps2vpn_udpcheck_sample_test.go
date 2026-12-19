@@ -141,7 +141,7 @@ func TestGoodputRedirectDialFailureUsesFinalTarget(t *testing.T) {
 		return nil, dialErr
 	})}
 	udp := probeGoodput(t.Context(), client, []string{probePrimary})
-	if !errors.Is(udp.err, dialErr) || udp.target != probeBackup {
+	if !errors.Is(udp.err, dialErr) || udp.source != probePrimary || udp.target != probeBackup {
 		t.Fatalf("wrong failure after redirect: %+v", udp)
 	}
 	if got := compareGoodput(udp, udpSample{target: probePrimary, rate: 1e6}); got != udpKeep {
