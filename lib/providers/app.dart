@@ -418,6 +418,22 @@ class DelayDataSource extends _$DelayDataSource with AutoDisposeNotifierMixin {
     setDelays([delay]);
   }
 
+  /// Keep all test URLs for nodes still present after a provider refresh.
+  void retainProxies(bool Function(String) isActive) {
+    if (state.isEmpty) return;
+    final owned = _ownedDelayMap();
+    var changed = false;
+    owned.removeWhere((_, samples) {
+      final before = samples.length;
+      samples.removeWhere((name, _) => !isActive(name));
+      if (samples.length != before || samples.isEmpty) changed = true;
+      return samples.isEmpty;
+    });
+    if (changed) {
+      value = _published = UnmodifiableMapView(owned);
+    }
+  }
+
   /// Publishes a live view, so a dependent that keeps the map must copy it.
   void setDelays(Iterable<Delay> delays) {
     final delayMap = _ownedDelayMap();
@@ -432,6 +448,12 @@ class DelayDataSource extends _$DelayDataSource with AutoDisposeNotifierMixin {
     if (changed) {
       value = _published = UnmodifiableMapView(delayMap);
     }
+  }
+
+  void clear() {
+    _owned = null;
+    _published = null;
+    value = const {};
   }
 
   DelayMap _ownedDelayMap() {
