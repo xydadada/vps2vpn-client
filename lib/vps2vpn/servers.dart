@@ -113,8 +113,46 @@ typedef _TestScope = ({
   _TestMembers members,
 });
 
-final _autoTested = <String, _TestScope>{};
-GroupProfileKey? _autoTestedProfile;
+typedef _GroupRun = ({_TestScope scope, Object? token});
+
+class _NodeTests extends Notifier<Map<String, _GroupRun>> {
+  @override
+  Map<String, _GroupRun> build() {
+    ref.watch(currentProfileProvider.select(groupProfileKey));
+    return const {};
+  }
+
+  Future<bool> run(
+    _TestScope scope,
+    Group group, {
+    bool manual = false,
+    bool visible = false,
+  }) async {
+    final previous = state[scope.group];
+    if (previous?.scope == scope && (!manual || previous?.token != null)) {
+      return false;
+    }
+    final token = Object();
+    state = {...state, scope.group: (scope: scope, token: token)};
+    try {
+      final action = ref.read(proxiesActionProvider.notifier);
+      if (visible) {
+        await action.delayTestVisibleGroup(group);
+      } else {
+        await action.delayTest(group.all, group.testUrl);
+      }
+    } finally {
+      if (ref.mounted && state[scope.group]?.token == token) {
+        state = {...state, scope.group: (scope: scope, token: null)};
+      }
+    }
+    return true;
+  }
+}
+
+final _nodeTests = NotifierProvider<_NodeTests, Map<String, _GroupRun>>(
+  _NodeTests.new,
+);
 
 final _members = Expando<_TestMembers>();
 
@@ -141,25 +179,17 @@ bool _matchesTest(WidgetRef ref, Group group, _TestScope scope) =>
 void _scheduleAutoTest(
   WidgetRef ref,
   Group group,
-  _TestScope scope,
-  VoidCallback start, {
+  _TestScope scope, {
   bool Function()? isCurrent,
 }) {
-  if (_autoTestedProfile != scope.profile) {
-    _autoTestedProfile = scope.profile;
-    _autoTested.clear();
-  }
-  if (_autoTested[scope.group] == scope) return;
+  if (ref.read(_nodeTests)[scope.group]?.scope == scope) return;
   WidgetsBinding.instance.addPostFrameCallback((_) {
     if (!ref.context.mounted ||
         isCurrent?.call() == false ||
-        _autoTestedProfile != scope.profile ||
-        _autoTested[scope.group] == scope ||
         !_matchesTest(ref, group, scope)) {
       return;
     }
-    _autoTested[scope.group] = scope;
-    start();
+    ref.read(_nodeTests.notifier).run(scope, group, visible: isCurrent != null);
   });
 }
 
@@ -167,12 +197,7 @@ void _scheduleAutoTest(
 void vpsAutoTestOnce(WidgetRef ref, Group group) {
   if (group.name.isEmpty || group.all.isEmpty) return;
   final scope = _watchTestScope(ref, group);
-  if (scope == null) return;
-  _scheduleAutoTest(ref, group, scope, () {
-    ref
-        .read(proxiesActionProvider.notifier)
-        .delayTest(group.all, group.testUrl);
-  });
+  if (scope != null) _scheduleAutoTest(ref, group, scope);
 }
 
 /// Remembered for the whole app session, like the selected tab.
@@ -276,13 +301,12 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
   String? _groupName;
   _TestScope? _testScope;
   var _testEpoch = 0;
-  bool get _testing => _heldOrder != null;
+  bool _testing = false;
 
   // Cards hold their places while delays come in (#398): a run keeps the
   // order it started with and sorts once at the end, and a node being
   // retested ranks by its last result instead of dropping to the bottom.
   List<String> _shownOrder = const [];
-  List<String>? _heldOrder;
   final _settled = <String, int>{};
   bool _testingAi = false;
   var _aiRun = 0;
@@ -377,40 +401,34 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     if (_testScope != scope) {
       _testScope = scope;
       _testEpoch++;
-      _heldOrder = null;
       _shownOrder = const [];
       _settled.clear();
     }
+    _testing =
+        scope != null &&
+        ref.watch(
+          _nodeTests.select((tests) {
+            final run = tests[scope.group];
+            return run?.scope == scope && run?.token != null;
+          }),
+        );
     if (scope == null || _testing) return;
     final epoch = _testEpoch;
-    _scheduleAutoTest(
-      ref,
-      group,
-      scope,
-      () => _test(group),
-      isCurrent: () => _testEpoch == epoch && !_testing,
-    );
+    _scheduleAutoTest(ref, group, scope, isCurrent: () => _testEpoch == epoch);
   }
 
-  Future<void> _test(Group group, {bool tell = false}) async {
+  Future<void> _test(Group group) async {
     final scope = _testScope;
-    if (_testing || scope == null) return;
+    if (_testing || scope == null || !_matchesTest(ref, group, scope)) return;
     final epoch = _testEpoch;
-    setState(() => _heldOrder = _shownOrder);
-    try {
-      await ref
-          .read(proxiesActionProvider.notifier)
-          .delayTestVisibleGroup(group);
-      if (tell &&
-          mounted &&
-          epoch == _testEpoch &&
-          _matchesTest(ref, group, scope)) {
-        _tellTested(group);
-      }
-    } finally {
-      if (mounted && epoch == _testEpoch) {
-        setState(() => _heldOrder = null);
-      }
+    final started = await ref
+        .read(_nodeTests.notifier)
+        .run(scope, group, visible: true, manual: true);
+    if (started &&
+        mounted &&
+        epoch == _testEpoch &&
+        _matchesTest(ref, group, scope)) {
+      _tellTested(group);
     }
   }
 
@@ -632,8 +650,8 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
         return c != 0 ? c : order[a.name]!.compareTo(order[b.name]!);
       });
     }
-    final held = _heldOrder;
-    if (held != null) {
+    final held = _shownOrder;
+    if (_testing && held.isNotEmpty) {
       final at = {for (final (i, name) in held.indexed) name: i};
       final order = {for (final (i, x) in proxies.indexed) x.name: i};
       proxies.sort((a, b) {
@@ -676,9 +694,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
                 ? tr(context, '测速中…', 'Testing…')
                 : tr(context, '测速', 'Test'),
             icon: VpsIcon.bolt,
-            onTap: _testing || _testScope == null
-                ? null
-                : () => _test(group, tell: true),
+            onTap: _testing || _testScope == null ? null : () => _test(group),
           ),
         ],
       ),
