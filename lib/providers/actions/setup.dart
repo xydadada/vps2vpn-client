@@ -84,7 +84,7 @@ class SetupAction extends _$SetupAction {
   Future<bool> fullSetup() async {
     if (!ref.read(initProvider)) return true;
     ref.read(proxiesActionProvider.notifier).cancelDelayTests();
-    ref.read(delayDataSourceProvider.notifier).value = {};
+    ref.read(delayDataSourceProvider.notifier).clear();
     final setupResult = applyProfile(force: true);
     ref.read(logsProvider.notifier).value = FixedList(maxLogsLength);
     ref.read(requestsProvider.notifier).value = FixedList(maxRequestsLength);
@@ -159,7 +159,7 @@ class SetupAction extends _$SetupAction {
     _startTime = await serviceStartTime();
     if (_isRunning) {
       globalState.lastConfigMd5 = await preferences.getAppliedConfigMd5();
-      await _run(true, initialize: true, resume: true);
+      await _start(_beginRun(true, initialize: true, resume: true));
     } else if (ref.read(appSettingProvider).autoRun) {
       await setRunning(true, initialize: true);
     } else {
@@ -189,10 +189,11 @@ class SetupAction extends _$SetupAction {
     if (running && !initialize && !ref.read(initProvider)) {
       return Future.value(true);
     }
-    return _run(running, initialize: running && initialize);
+    final request = _beginRun(running, initialize: running && initialize);
+    return running ? _start(request) : _stop(request);
   }
 
-  Future<bool> _run(
+  _RunRequest _beginRun(
     bool running, {
     required bool initialize,
     bool resume = false,
@@ -209,7 +210,7 @@ class SetupAction extends _$SetupAction {
     if (request.initialize) {
       globalState.needInitStatus = false;
     }
-    return running ? _start(request) : _stop(request);
+    return request;
   }
 
   Future<bool> _start(_RunRequest request) async {
@@ -325,8 +326,22 @@ class SetupAction extends _$SetupAction {
     });
   }
 
+  @protected
+  bool get usesAndroidVpn => system.isAndroid;
+
+  Future<VpnOptions?> _listenerOptions() async {
+    try {
+      return await ref.read(vpnOptionsProvider.future);
+    } on InvalidVpnRoutes {
+      // The desktop listener never consumes Android's route list.
+      if (usesAndroidVpn) rethrow;
+      return null;
+    }
+  }
+
   Future<void> _setListening(bool running) async {
-    final vpnOptions = await ref.read(vpnOptionsProvider.future);
+    // Stopping a working tunnel must not depend on the next configuration.
+    final vpnOptions = running ? await _listenerOptions() : null;
     try {
       await setCoreRunning(running);
     } catch (error) {
@@ -335,9 +350,7 @@ class SetupAction extends _$SetupAction {
       }
       rethrow;
     }
-    ref.read(runningVpnOptionsProvider.notifier).value = running
-        ? vpnOptions
-        : null;
+    ref.read(runningVpnOptionsProvider.notifier).value = vpnOptions;
   }
 
   bool _isUnanswered(Object error) =>
@@ -353,6 +366,8 @@ class SetupAction extends _$SetupAction {
         }
         try {
           await _setListening(!ref.read(suspendProvider));
+        } on InvalidVpnRoutes catch (error) {
+          dialogs.showBanner(error.message, level: BannerLevel.error);
         } catch (error) {
           if (!_isUnanswered(error)) {
             rethrow;
@@ -366,8 +381,22 @@ class SetupAction extends _$SetupAction {
     if (!ref.read(isStartProvider)) {
       return;
     }
-    await setRunning(false);
-    await setRunning(true);
+    final before = _latestRunRequest;
+    try {
+      await _listenerOptions();
+    } on InvalidVpnRoutes catch (error) {
+      dialogs.showBanner(error.message, level: BannerLevel.error);
+      return;
+    }
+    if (!ref.mounted ||
+        !identical(_latestRunRequest, before) ||
+        !ref.read(isStartProvider)) {
+      return;
+    }
+    final request = _beginRun(false, initialize: false);
+    if (await _stop(request) && ref.mounted && _isCurrent(request)) {
+      await setRunning(true);
+    }
   }
 
   void _rollbackRunning(_RunRequest request) {
@@ -679,7 +708,7 @@ class SetupAction extends _$SetupAction {
         proxies: res.counts.proxies + base.proxies,
         rules: res.counts.rules + base.rules,
       ),
-      base: SetupBase(path: path, overlay: res.yaml),
+      base: SetupBase(path: path, overlay: res.yaml, digest: base.digest),
     );
   }
 
@@ -689,6 +718,14 @@ class SetupAction extends _$SetupAction {
       return cached.names;
     }
     final outbounds = await _core.getProfileOutbounds(profileId);
+    // Do not cache the new file's names under the previous file's digest.
+    // Older Cores return only the two lists.
+    if (outbounds['digest'] case final String actual when actual != digest) {
+      throw const CoreMethodException(
+        code: 'profile_changed',
+        message: 'profile changed while preparing configuration',
+      );
+    }
     final names = outboundNamesOf(outbounds);
     _outboundNames = (digest: digest, names: names);
     return names;
@@ -745,19 +782,30 @@ class SetupAction extends _$SetupAction {
   }
 
   Future<String> getProfileWithId(int profileId) async {
-    try {
+    Future<String> preview() async {
       final setupState = await ref.read(setupStateProvider(profileId).future);
-      final patchClashConfig = ref.read(patchClashConfigProvider);
       final res = await getProfile(
         setupState: setupState,
-        patchConfig: patchClashConfig,
+        patchConfig: ref.read(patchClashConfigProvider),
       );
       return switch (res.base) {
         final base? => await _core.buildProfile(base),
         null => res.yaml,
       };
+    }
+
+    try {
+      try {
+        return await preview();
+      } on CoreMethodException catch (error) {
+        if (error.code != 'profile_changed' || !ref.mounted) rethrow;
+        return await preview();
+      }
     } catch (e) {
-      dialogs.showBanner(e.toString(), level: BannerLevel.error);
+      dialogs.showBanner(
+        userFacingErrorMessage(e, currentAppLocalizations),
+        level: BannerLevel.error,
+      );
     }
     return '';
   }
@@ -858,6 +906,7 @@ class SetupAction extends _$SetupAction {
   Future<_SetupTaskResult> _setupConfig({
     bool force = false,
     bool silence = false,
+    bool retryProfileChange = true,
     Future<void> Function()? preloadInvoke,
     FutureOr Function()? onUpdated,
   }) async {
@@ -873,6 +922,21 @@ class SetupAction extends _$SetupAction {
           current?.type == missing?.type &&
           current?.url == missing?.url &&
           current?.ageSecretKey == missing?.ageSecretKey;
+    }
+
+    // Rebuild once within this scheduler slot. Listener startup runs in
+    // parallel with config.setup, so retain its result across the retry.
+    Future<void>? preload;
+    Future<void> preloadOnce() => preload ??= preloadInvoke!();
+    Future<_SetupTaskResult> retry() async {
+      if (!stillSelected()) return _SetupTaskResult.failed;
+      return _setupConfig(
+        force: true,
+        silence: silence,
+        retryProfileChange: false,
+        preloadInvoke: preloadInvoke == null ? null : preloadOnce,
+        onUpdated: onUpdated,
+      );
     }
 
     // A refresh failure is surfaced by safeRun; setup keeps the old profile.
@@ -900,11 +964,23 @@ class SetupAction extends _$SetupAction {
     final realPatchConfig = _effectivePatchConfig(patchConfig);
     final networkSetting = ref.read(networkSettingProvider);
     SetupState? setupState;
-    final realProfile = await globalState.safeRun(() async {
+    var changed = false;
+    final realProfile = await globalState.safeRun<BuiltProfile?>(() async {
       final state = await ref.read(setupStateProvider(profile?.id).future);
       setupState = state;
-      return getProfile(setupState: state, patchConfig: realPatchConfig);
+      try {
+        return await getProfile(
+          setupState: state,
+          patchConfig: realPatchConfig,
+        );
+      } on CoreMethodException catch (error) {
+        if (error.code != 'profile_changed' || !retryProfileChange) rethrow;
+        changed = true;
+        return null;
+      }
     }, title: 'build profile');
+    if (changed) return retry();
+    if (!stillSelected()) return _SetupTaskResult.failed;
     final profileFailed = realProfile == null;
     if (profileFailed) {
       // Pushing the empty YAML would be accepted as a valid config with no
@@ -938,8 +1014,7 @@ class SetupAction extends _$SetupAction {
       await preloadInvoke?.call();
       return _SetupTaskResult.completed;
     }
-    // Go answers a config it rejects by running its built-in default, which
-    // has no proxies, so until this push succeeds no applied config is known.
+    // Do not publish the new inputs until the Core accepts the complete file.
     _appliedInputs = null;
     globalState.lastConfigMd5 = null;
     globalState.lastConfigCounts = null;
@@ -972,11 +1047,19 @@ class SetupAction extends _$SetupAction {
             }
           }
           try {
+            if (!stillSelected()) {
+              setupFailed = true;
+              return;
+            }
             await _core.setupConfig(
               params: setupParams,
-              preloadInvoke: preloadInvoke,
+              preloadInvoke: preloadInvoke == null ? null : preloadOnce,
             );
           } on CoreMethodException catch (error) {
+            if (error.code == 'profile_changed' && retryProfileChange) {
+              changed = true;
+              return;
+            }
             if (error.code != 'config_rejected') {
               rethrow;
             }
@@ -1006,6 +1089,7 @@ class SetupAction extends _$SetupAction {
       tag: !silence ? LoadingTag.proxies : null,
     );
     _lastPushDuration = pushWatch.elapsed;
+    if (changed) return retry();
     if (handoffFailure != null) {
       Error.throwWithStackTrace(handoffFailure!.$1, handoffFailure!.$2);
     }

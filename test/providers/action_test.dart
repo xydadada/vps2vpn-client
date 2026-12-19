@@ -16,6 +16,7 @@ import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/core.dart';
 import 'package:fl_clash/providers/database.dart';
 import 'package:fl_clash/providers/state.dart';
+import 'package:fl_clash/vps2vpn/profile_health.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -57,6 +58,7 @@ void main() {
       expect(profile?.label, edited.label);
       // #79: a link that brought nothing usable is not saved over the old one
       expect(profile?.url, original.url);
+      expect(container.read(vpsProfileHealthProvider)[original.id], isNull);
     });
 
     test('updates selection and inserts the first profile', () {
