@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <queries>
         <package android:name="com.vps2vpn.client" />
+        <package android:name="com.vps2vpn.client.dev" />
     </queries>
     <application android:label="vps2vpn testlab" />
 </manifest>
