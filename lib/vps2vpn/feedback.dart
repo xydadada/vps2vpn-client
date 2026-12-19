@@ -826,14 +826,10 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
     String label,
     bool value,
     ValueChanged<bool> on,
-  ) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 5),
-    child: Row(
-      children: [
-        Expanded(child: Text(label, style: vpsText(p, size: 13))),
-        VpsSwitch(value: value, onChanged: on),
-      ],
-    ),
+  ) => VpsSwitch(
+    value: value,
+    onChanged: on,
+    label: Text(label, style: vpsText(p, size: 13)),
   );
 
   @override
