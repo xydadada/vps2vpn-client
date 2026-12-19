@@ -118,21 +118,10 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
 
   Future<String?> _replaceLink(Profile profile, String link) async {
     final container = ProviderScope.containerOf(context, listen: false);
-    final profiles = container.read(profilesProvider.notifier);
-    try {
-      await container
-          .read(profilesActionProvider.notifier)
-          .changeProfileSource(profile.copyWith(url: link), showLoading: true);
-    } catch (e) {
-      // The old link stays until a new one works.
-      final latest = container.read(profilesProvider).getProfile(profile.id);
-      if (latest != null && latest.url == link) {
-        profiles.put(latest.copyWith(url: profile.url));
-      }
-      return vpsUpdateErrorText(e);
-    }
+    final failure = await vpsReplaceProfileLink(container, profile, link);
+    if (failure != null) return failure;
     final health = container.read(vpsProfileHealthProvider)[profile.id];
-    if (mounted && health != null) {
+    if (mounted && health != null && health.ok) {
       dialogs.showBanner(
         vpsUpdateResultText(context, profile.realLabel, health),
       );
@@ -852,6 +841,19 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
   bool _qr = false;
 
   @override
+  void didUpdateWidget(_ProfileCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final before = oldWidget.profile;
+    final current = widget.profile;
+    if (before.url != current.url ||
+        before.ageSecretKey != current.ageSecretKey) {
+      _replacing = false;
+    }
+  }
+
+  void _closeReplacement() => setState(() => _replacing = false);
+
+  @override
   Widget build(BuildContext context) {
     final profile = widget.profile;
     final selected = widget.selected;
@@ -864,7 +866,7 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
     final health = ref.watch(
       vpsProfileHealthProvider.select((m) => m[profile.id]),
     );
-    final failing = busy ? null : vpsFailingText(context, health);
+    final failing = busy || _replacing ? null : vpsFailingText(context, health);
     // The panel no longer takes this link: the new one replaces it here
     // rather than being imported beside it, even before an update failed.
     final linkChanged =
@@ -1006,13 +1008,15 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
             ),
           ],
           if (profile.url.isNotEmpty &&
-              (linkChanged || health != null && !health.ok) &&
-              !busy) ...[
+              (_replacing ||
+                  (!busy && (linkChanged || health?.ok == false)))) ...[
             const SizedBox(height: 10),
             if (_replacing)
               VpsImportField(
+                key: ValueKey(profile.id),
                 replace: widget.onReplace,
-                onAdded: () => setState(() => _replacing = false),
+                onAdded: _closeReplacement,
+                onCancel: _closeReplacement,
               )
             else
               Align(
@@ -1021,8 +1025,7 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
                   label: tr(context, '替换链接', 'Replace link'),
                   icon: VpsIcon.paste,
                   filled:
-                      linkChanged ||
-                      (health?.deadAt(DateTime.now()) ?? false),
+                      linkChanged || (health?.deadAt(DateTime.now()) ?? false),
                   onTap: () => setState(() => _replacing = true),
                 ),
               ),
