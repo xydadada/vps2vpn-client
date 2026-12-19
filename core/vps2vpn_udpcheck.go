@@ -638,7 +638,6 @@ var udpCheckState = newUDPCheck(time.Now)
 
 func runUDPCheck(c *udpCheck) {
 	if !isRunning.Load() || !vpsSmartEnabled.Load() {
-		c.plan(nil)
 		return
 	}
 	bytes := collectUDPBytes()
@@ -720,9 +719,20 @@ func (c *udpCheck) apply(cand *udpCandidate, group udpGroup, verdict udpVerdict)
 func udpCheckNetworkChanged() {
 	configMu.Lock()
 	defer configMu.Unlock()
+	udpCheckState.releaseHolds()
+}
+
+// The lifecycle and options paths already own configMu. Release before forgetting ownership.
+func stopUDPChecks() {
+	udpStallState.releaseHolds()
+	udpCheckState.releaseHolds()
+	udpCheckState.plan(nil)
+}
+
+func (c *udpCheck) releaseHolds() {
 	selectMu.Lock()
 	defer selectMu.Unlock()
-	held := udpCheckState.reset()
+	held := c.reset()
 	if len(held) == 0 {
 		return
 	}

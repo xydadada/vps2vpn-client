@@ -340,7 +340,7 @@ func applyOptions(options CoreOptions) {
 	skipCertVerify.Store(options.SkipCertVerify)
 	vpsSmartEnabled.Store(options.SmartLines)
 	if !options.SmartLines {
-		udpStallState.releaseHolds()
+		stopUDPChecks()
 	}
 	vpsSmartHighRate.Store(options.SmartHighRate)
 	vpsStoreLineStatus(options.DownLines, options.BusyLines)
