@@ -27,6 +27,40 @@ function Finish([bool]$Completed = $false, [string]$FailureType = '') {
   "`nall executed checks passed"
 }
 
+function Invoke-PacketMonitor([string[]]$Arguments) {
+  & pktmon @Arguments | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "pktmon $($Arguments[0]) failed with exit code $LASTEXITCODE" }
+}
+
+# pktmon etl2pcap writes little-endian pcapng. Count records after filtering,
+# not the filter descriptions that also contain the DNS addresses.
+function Get-DnsPacketCount([IO.Stream]$Capture) {
+  $reader = [IO.BinaryReader]::new($Capture, [Text.Encoding]::UTF8, $true)
+  $interfaces = 0
+  $count = 0
+  try {
+    while ($Capture.Position -lt $Capture.Length) {
+      $start = $Capture.Position
+      $type = $reader.ReadUInt32()
+      $size = $reader.ReadUInt32()
+      if ($size -lt 12 -or $size % 4 -or $start + $size -gt $Capture.Length) { throw 'Invalid capture block length' }
+      if ($start -eq 0) {
+        if ($type -ne 0x0a0d0d0a -or $size -lt 28 -or $reader.ReadUInt32() -ne 0x1a2b3c4d) { throw 'Invalid capture header' }
+      } elseif ($type -eq 1 -and $size -ge 20) {
+        $interfaces++
+      } elseif ($type -in 2, 3, 6) {
+        $count++
+      } elseif ($type -ne 5 -or $size -lt 24) {
+        throw 'Unexpected capture block'
+      }
+      $Capture.Position = $start + $size - 4
+      if ($reader.ReadUInt32() -ne $size) { throw 'Invalid capture block trailer' }
+    }
+    if (-not $interfaces) { throw 'No interfaces in DNS capture' }
+    $count
+  } finally { $reader.Dispose() }
+}
+
 function Assert-LowDiskFixture([int]$ExitCode, [long]$FreeBytes) {
   if ($ExitCode -ne 0) { throw "low-disk fixture: fsutil failed with exit code $ExitCode" }
   if ($FreeBytes -lt 50MB -or $FreeBytes -gt 200MB) {
