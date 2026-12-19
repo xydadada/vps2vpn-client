@@ -35,6 +35,7 @@ class ProxiesAction extends _$ProxiesAction {
   final TaskPool _delayTestPool = TaskPool(maxConcurrentDelayTests);
 
   final List<_DelayTestJob> _delayTestJobs = [];
+  int _visibleGroupPriority = 0;
 
   Set<String>? _snapshotNames;
 
@@ -159,7 +160,11 @@ class ProxiesAction extends _$ProxiesAction {
 
   Future<void> updateGroups() async {
     final revision = ++_groupRefresh;
-    bool current() => ref.mounted && revision == _groupRefresh;
+    final profile = groupProfileKey(ref.read(currentProfileProvider));
+    bool current() =>
+        ref.mounted &&
+        revision == _groupRefresh &&
+        profile == groupProfileKey(ref.read(currentProfileProvider));
     try {
       final snapshot = await retry<ProxyGroupSnapshot?>(
         task: () async {
@@ -211,7 +216,7 @@ class ProxiesAction extends _$ProxiesAction {
             .read(delayDataSourceProvider.notifier)
             .retainProxies(proxies.containsKey);
       }
-      ref.read(groupsProvider.notifier).value = snapshot?.groups ?? [];
+      ref.read(groupsProvider.notifier).value = ProfileGroups(profile, snapshot?.groups ?? []);
       ensureGlobalOutbound();
     } catch (e) {
       // The Core failure path already runs inside the retry task above; a
@@ -494,6 +499,13 @@ class ProxiesAction extends _$ProxiesAction {
     ref.read(sortNumProvider.notifier).add();
   }
 
+  Future<void> delayTestVisibleGroup(Group group) async {
+    await _runDelayTests([
+      (proxies: group.all, testUrl: group.testUrl),
+    ], priority: ++_visibleGroupPriority);
+    ref.read(sortNumProvider.notifier).add();
+  }
+
   Future<void> delayTestGroups(List<Group> groups) async {
     await _runDelayTests([
       for (final group in groups) (proxies: group.all, testUrl: group.testUrl),
@@ -566,6 +578,7 @@ class ProxiesAction extends _$ProxiesAction {
   Future<void> _runDelayTests(
     List<_DelayTestBatch> batches, {
     bool diagnostic = false,
+    int priority = 0,
   }) async {
     final targets = _resolveDelayTestTargets(batches);
     if (targets.isEmpty) {
@@ -586,7 +599,10 @@ class ProxiesAction extends _$ProxiesAction {
     try {
       await Future.wait(
         targets.map(
-          (target) => _delayTestPool.run(() => _runDelayTest(job, target)),
+          (target) => _delayTestPool.run(
+            () => _runDelayTest(job, target),
+            priority: priority,
+          ),
         ),
       );
     } finally {

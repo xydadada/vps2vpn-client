@@ -1002,6 +1002,14 @@ class SetupAction extends _$SetupAction {
     final yamlMd5 = realProfile.md5;
     if (!profileFailed && yamlMd5 == globalState.lastConfigMd5 && !force) {
       _appliedInputs = inputs;
+      final groups = ref.read(groupsProvider);
+      final owner = groupProfileKey(profile);
+      if (groups is ProfileGroups && groups.profile != owner) {
+        ref.read(groupsProvider.notifier).value = ProfileGroups(
+          owner,
+          List.of(groups),
+        );
+      }
       globalState.lastConfigCounts = realProfile.counts;
       await preloadInvoke?.call();
       return _SetupTaskResult.completed;

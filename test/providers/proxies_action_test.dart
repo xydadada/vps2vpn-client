@@ -381,6 +381,7 @@ void main() {
       await actionOf(container).updateGroups();
 
       final groups = container.read(groupsProvider);
+      expect(groups, isA<ProfileGroups>());
       expect(groups.map((group) => group.name), ['Proxy']);
       expect(groups.single.all.map((proxy) => proxy.name), ['HK-01']);
     });
@@ -999,6 +1000,45 @@ void main() {
   });
 
   group('delayTest', () {
+    test(
+      'a newly visible group takes the first free slot without dropping other work',
+      () async {
+        final container = _delayContainer(buildContainer);
+        final action = actionOf(container);
+        final first = Completer<void>();
+        final rest = Completer<void>();
+        final started = <String>[];
+        when(() => core.testDelay(_delayTest(_testUrl))).thenAnswer((
+          call,
+        ) async {
+          final name =
+              (call.positionalArguments.single as TestDelayParams).proxyName;
+          started.add(name);
+          await (name == 'Old 0' ? first : rest).future;
+          return Delay(name: name, url: _testUrl, value: 12);
+        });
+        final old = action.delayTestVisibleGroup(
+          _group('Old', [
+            for (var i = 0; i < maxConcurrentDelayTests * 3; i++)
+              Proxy(name: 'Old $i', type: 'ss'),
+          ]),
+        );
+        final independent = action.proxyDelayTest(_proxy);
+        final next = action.delayTestVisibleGroup(
+          _group('Next', const [Proxy(name: 'New', type: 'ss')]),
+        );
+        expect(started, hasLength(maxConcurrentDelayTests));
+        first.complete();
+        await Future<void>.delayed(Duration.zero);
+        expect(started.last, 'New');
+        expect(started, hasLength(maxConcurrentDelayTests + 1));
+        rest.complete();
+        await Future.wait([old, independent, next]);
+        expect(started.toSet(), hasLength(maxConcurrentDelayTests * 3 + 2));
+        expect(container.read(pendingDelayTestsProvider), isEmpty);
+      },
+    );
+
     test('measures every proxy and bumps the sort counter', () async {
       when(() => core.testDelay(_delayTest(_testUrl))).thenAnswer(
         (invocation) async => Delay(
