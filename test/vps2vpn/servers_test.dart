@@ -18,6 +18,10 @@ import '../helpers/test_profiles.dart';
 
 class _Proxies extends ProxiesAction {
   @override
+  Future<void> delayTestVisibleGroup(Group group) =>
+      delayTest(group.all, group.testUrl);
+
+  @override
   void build() {}
 
   @override
@@ -31,6 +35,7 @@ class _Proxies extends ProxiesAction {
 /// A delay run that lasts until the test lets it end.
 class _HeldProxies extends _Proxies {
   final runs = <Completer<void>>[];
+  final batches = <List<String>>[];
 
   _HeldProxies() {
     addTearDown(() {
@@ -48,6 +53,7 @@ class _HeldProxies extends _Proxies {
   ]) {
     final run = Completer<void>();
     runs.add(run);
+    batches.add([for (final proxy in proxies) proxy.name]);
     return run.future;
   }
 }
@@ -60,6 +66,7 @@ Future<ProviderContainer> _pumpPage(
   Locale locale = const Locale('en'),
   _Proxies Function() proxies = _Proxies.new,
   bool settle = true,
+  bool published = false,
 }) async {
   const profile = Profile(
     id: 1,
@@ -73,9 +80,10 @@ Future<ProviderContainer> _pumpPage(
         (_) => profile.copyWith(url: profileUrl?.call() ?? profile.url),
       ),
       currentProfileIdProvider.overrideWithBuild((_, _) => profile.id),
-      currentGroupsStateProvider.overrideWith(
-        (_) => GroupsState(value: List.of(groups)),
-      ),
+      if (!published)
+        currentGroupsStateProvider.overrideWith(
+          (_) => GroupsState(value: List.of(groups)),
+        ),
       for (final group in groups)
         selectedProxyNameProvider(group.name).overrideWithValue(selected),
       isStartProvider.overrideWithValue(false),
@@ -84,6 +92,12 @@ Future<ProviderContainer> _pumpPage(
   );
   addTearDown(container.dispose);
   globalState.container = container;
+  if (published) {
+    container.read(groupsProvider.notifier).value = ProfileGroups(
+      groupProfileKey(container.read(currentProfileProvider)),
+      groups,
+    );
+  }
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
@@ -380,6 +394,60 @@ void main() {
     held.runs.last.complete();
     await tester.pumpAndSettle();
     expect(find.text('Testing…'), findsNothing);
+  });
+
+  testWidgets('waits for the new profile to publish its own members', (
+    tester,
+  ) async {
+    var url = 'https://one.example.org/';
+    final held = _HeldProxies();
+    const old = Group(
+      name: 'Shared',
+      type: GroupType.Selector,
+      hidden: false,
+      all: [Proxy(name: 'Old', type: 'Vless')],
+    );
+    final container = await _pumpPage(
+      tester,
+      profileUrl: () => url,
+      groups: const [old],
+      proxies: () => held,
+      settle: false,
+      published: true,
+    );
+    held.runs.single.complete();
+    await tester.pumpAndSettle();
+    url = 'https://two.example.org/';
+    container.invalidate(currentProfileProvider);
+    await tester.pump();
+    await tester.pump();
+    expect(held.runs, hasLength(1));
+    void publish(String name) {
+      container.read(groupsProvider.notifier).value = ProfileGroups(
+        groupProfileKey(container.read(currentProfileProvider)),
+        [
+          old.copyWith(
+            all: [Proxy(name: name, type: 'Vless')],
+          ),
+        ],
+      );
+    }
+
+    publish('New');
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('New'), findsOneWidget);
+    publish('Replacement');
+    await tester.pump();
+    await tester.pump();
+    expect(held.batches, [
+      ['Old'],
+      ['New'],
+      ['Replacement'],
+    ]);
+    held.runs[1].complete();
+    held.runs[2].complete();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('returning to a profile ignores its earlier unfinished run', (
