@@ -127,6 +127,41 @@ func TestGoodputTransportFailuresRemainActionable(t *testing.T) {
 	}
 }
 
+func TestGoodputRedirectDialFailureUsesFinalTarget(t *testing.T) {
+	dialErr := errors.New("redirect target unavailable")
+	client := &http.Client{Transport: udpTestTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == probePrimary {
+			return &http.Response{
+				Request:    r,
+				StatusCode: 302,
+				Header:     http.Header{"Location": {probeBackup}},
+				Body:       http.NoBody,
+			}, nil
+		}
+		return nil, dialErr
+	})}
+	udp := probeGoodput(t.Context(), client, []string{probePrimary})
+	if !errors.Is(udp.err, dialErr) || udp.target != probeBackup {
+		t.Fatalf("wrong failure after redirect: %+v", udp)
+	}
+	if got := compareGoodput(udp, udpSample{target: probePrimary, rate: 1e6}); got != udpKeep {
+		t.Fatalf("redirect failure compared with original URL: got %v", got)
+	}
+	if got := compareGoodput(udp, udpSample{target: probeBackup, rate: 1e6}); got != udpThrottled {
+		t.Fatalf("failed dial to matching redirect target was ignored: got %v", got)
+	}
+}
+
+func TestGoodputInvalidRedirectIsNotADialFailure(t *testing.T) {
+	client := &http.Client{Transport: udpTestTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{Request: r, StatusCode: 302, Header: http.Header{"Location": {"%zz"}}, Body: http.NoBody}, nil
+	})}
+	udp := probeGoodput(t.Context(), client, []string{probePrimary})
+	if udp.err == nil || udp.target != "" {
+		t.Fatalf("invalid redirect attributed to a line: %+v", udp)
+	}
+}
+
 func TestUDPCheckRequiresSamePairForBothStrikes(t *testing.T) {
 	for _, tc := range []struct{ name, udp, tcp string }{
 		{"QUIC changed", "TUIC", "TCP"},
