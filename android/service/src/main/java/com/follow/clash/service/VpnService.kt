@@ -179,7 +179,6 @@ class VpnService : SystemVpnService(), ManagedService {
     private fun Builder.addAddressAndRoutes(options: VpnOptions): Boolean {
         val ipv4Address = IPV4_ADDRESS.toCIDR()
         addAddress(ipv4Address.address, ipv4Address.prefixLength)
-        options.installRoutes(ipv6 = false) { address, prefix -> addRoute(address, prefix) }
 
         var ipv6Ready = false
         if (options.ipv6) {
@@ -190,10 +189,8 @@ class VpnService : SystemVpnService(), ManagedService {
             } catch (_: Exception) {
                 GlobalState.log("IPv6 VPN address is not supported")
             }
-            if (ipv6Ready) {
-                options.installRoutes(ipv6 = true) { address, prefix -> addRoute(address, prefix) }
-            }
         }
+        options.installRoutes(ipv6Ready) { address, prefix -> addRoute(address, prefix) }
         return ipv6Ready
     }
 

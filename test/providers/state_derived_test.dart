@@ -867,6 +867,40 @@ void main() {
     },
   );
 
+  test('VPN routes must cover a family the tunnel can use', () async {
+    loadAppLocalizations(const Locale('en'));
+    container.listen(sharedStateProvider, (_, _) {});
+    container
+        .read(networkSettingProvider.notifier)
+        .update((state) => state.copyWith(bypassPrivateRoute: false));
+    const ipv4 = ['198.51.100.0/24'];
+    container
+        .read(patchClashConfigProvider.notifier)
+        .update(
+          (state) => state.copyWith(
+            tun: const Tun(routeAddress: ipv4, routeExcludeAddress: ipv4),
+          ),
+        );
+
+    await expectLater(
+      container.read(vpnOptionsProvider.future),
+      throwsA(isA<InvalidVpnRoutes>()),
+    );
+    expect(container.read(sharedStateProvider).vpnOptions, isNull);
+
+    container
+        .read(vpnSettingProvider.notifier)
+        .update((state) => state.copyWith(ipv6: true));
+    final ipv6Only = await container.read(vpnOptionsProvider.future);
+    expect(ipv6Only.routeAddress, ['::/0']);
+    expect(container.read(sharedStateProvider).vpnOptions, ipv6Only);
+
+    container
+        .read(vpnSettingProvider.notifier)
+        .update((state) => state.copyWith(enable: false, ipv6: false));
+    expect((await container.read(vpnOptionsProvider.future)).enable, isFalse);
+  });
+
   test('modules add their routes and bypass domains to the VPN', () async {
     final scoped = ProviderContainer(
       overrides: [
