@@ -31,6 +31,13 @@ var urlTestNetworkPatch = patchSpec{
 	after:    "61c193b8579aea614094db0f90b7a058bf1f1894",
 }
 
+var androidSystemDNSPatch = patchSpec{
+	revision: "5b453f80dbcee6b3ecfb0415bcace24a48c88707",
+	diff:     "f0a7e03227e1ce5bf40d040914a9f359df8c9034",
+	before:   "138e95d57bfda8d853d9b817f3c43e56dd5e08f4",
+	after:    "a44194127bff8df67a7240dd6130d0e62391db3b",
+}
+
 var controllerPatch = patchSpec{
 	revision: "5b453f80dbcee6b3ecfb0415bcace24a48c88707",
 	diff:     "7e5d6c980ab7f5e514fde3e43ba4be8e46346442",
@@ -81,6 +88,8 @@ var queueRacePatch = patchSpec{
 }
 
 const coreSubmodule = "core/Clash.Meta"
+const androidSystemDNSSource = "dns/patch_android.go"
+const androidSystemDNSDiff = "tool/patches/clash-meta-android-system-dns.patch"
 const controllerSource = "hub/route/server.go"
 const controllerDiff = "tool/patches/clash-meta-controller-lifecycle.patch"
 const fallbackSource = "adapter/outboundgroup/fallback.go"
@@ -188,6 +197,9 @@ func main() {
 	root, err := gitOutput("", "rev-parse", "--show-toplevel")
 	if err == nil {
 		err = applyControllerPatch(root, controllerPatch)
+		if err == nil {
+			err = applyVerifiedCorePatch(root, androidSystemDNSPatch, androidSystemDNSSource, androidSystemDNSDiff)
+		}
 		if err == nil {
 			err = applyVerifiedCorePatch(root, fallbackPatch, fallbackSource, fallbackDiff)
 		}
