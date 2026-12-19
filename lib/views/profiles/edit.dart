@@ -170,12 +170,7 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
       profilesAction.putProfile(profile);
     } else {
       unawaited(
-        globalState.safeRun(() async {
-          await Future.delayed(commonDuration);
-          if (hasUpdate) {
-            await profilesAction.changeProfileSource(profile);
-          }
-        }),
+        globalState.safeRun(() => profilesAction.changeProfileSource(profile)),
       );
     }
     if (mounted) {

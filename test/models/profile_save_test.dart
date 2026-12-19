@@ -72,6 +72,32 @@ void main() {
       expect(await File(temporaryPath!).exists(), isFalse);
     });
 
+    test('rechecks ownership before retrying a blocked rename', () async {
+      final profile = Profile.normal(label: 'p');
+      final target = await profile.file;
+      await target.delete();
+      final blocked = await Directory(target.path).create();
+      final superseded = StateError('source changed');
+      var checks = 0;
+      String? temporaryPath;
+      await expectLater(
+        profile.saveFile(
+          Uint8List.fromList(utf8.encode('proxies: []')),
+          validate: (path, _) async {
+            temporaryPath = path;
+            return null;
+          },
+          checkCommit: () {
+            if (++checks == 2) throw superseded;
+          },
+        ),
+        throwsA(same(superseded)),
+      );
+      expect(checks, 2);
+      expect(await blocked.exists(), isTrue);
+      expect(await File(temporaryPath!).exists(), isFalse);
+    });
+
     test('copies validated bytes and stamps the update time', () async {
       final profile = Profile.normal(label: 'p');
       final bytes = Uint8List.fromList(utf8.encode('proxies: []'));
