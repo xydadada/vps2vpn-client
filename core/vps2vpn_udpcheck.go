@@ -445,17 +445,36 @@ func probeGoodput(ctx context.Context, client *http.Client, urls []string) udpSa
 	return sample
 }
 
+type goodputTransport struct {
+	http.RoundTripper
+	failedTarget string
+}
+
+func (t *goodputTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.RoundTripper.RoundTrip(req)
+	if err != nil {
+		t.failedTarget = req.URL.String()
+	}
+	return resp, err
+}
+
 func goodputFromURL(ctx context.Context, client *http.Client, targetURL string, buf []byte) (udpSample, bool) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return udpSample{err: err}, false
 	}
-	response, err := client.Do(request)
+	transport := &goodputTransport{RoundTripper: client.Transport}
+	if transport.RoundTripper == nil {
+		transport.RoundTripper = http.DefaultTransport
+	}
+	probe := *client
+	probe.Transport = transport
+	response, err := probe.Do(request)
 	if err != nil {
 		if response != nil || errors.Is(err, context.Canceled) {
 			return udpSample{err: err}, false
 		}
-		return udpSample{target: targetURL, err: err}, false
+		return udpSample{target: transport.failedTarget, err: err}, false
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
