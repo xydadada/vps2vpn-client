@@ -2,6 +2,7 @@
 
 import 'dart:math';
 
+import 'package:collection/collection.dart' show UnorderedIterableEquality;
 import 'package:fl_clash/common/context.dart';
 import 'package:fl_clash/common/dialog.dart' show dialogs;
 import 'package:fl_clash/common/service_probe.dart';
@@ -88,27 +89,85 @@ class VpsServersPage extends ConsumerStatefulWidget {
   ConsumerState<VpsServersPage> createState() => _VpsServersPageState();
 }
 
-/// Groups already speed-tested for the current profile, so opening the page
-/// again does not fire another round of probes.
-final _autoTested = <String>{};
-(int?, DateTime?)? _autoTestedProfile;
+class _TestMembers {
+  const _TestMembers(this.proxies);
 
-void _syncAutoTestProfile(WidgetRef ref) {
-  final profile = ref.read(currentProfileProvider);
-  final key = (profile?.id, profile?.lastUpdateDate);
-  if (_autoTestedProfile != key) {
-    _autoTestedProfile = key;
-    _autoTested.clear();
-  }
+  final List<Proxy> proxies;
+  static const _equality = UnorderedIterableEquality<Proxy>();
+
+  @override
+  bool operator ==(Object other) =>
+      other is _TestMembers &&
+      (identical(proxies, other.proxies) ||
+          _equality.equals(proxies, other.proxies));
+
+  @override
+  int get hashCode => _equality.hash(proxies);
 }
 
-/// Speed-tests [group] once per profile session, after the current frame.
+typedef _TestScope = ({
+  GroupProfileKey profile,
+  String group,
+  String url,
+  _TestMembers members,
+});
+
+final _autoTested = <String, _TestScope>{};
+GroupProfileKey? _autoTestedProfile;
+
+final _members = Expando<_TestMembers>();
+
+GroupProfileKey? _publishedFor(List<Group> groups) =>
+    groups is ProfileGroups ? groups.profile : null;
+
+_TestScope? _watchTestScope(WidgetRef ref, Group group) {
+  final profile = ref.watch(currentProfileProvider.select(groupProfileKey));
+  final owner = ref.watch(groupsProvider.select(_publishedFor));
+  if (owner != null && owner != profile) return null;
+  return (
+    profile: profile,
+    group: group.name,
+    members: _members[group] ??= _TestMembers(group.all),
+    url: ref.watch(realTestUrlProvider(group.testUrl)),
+  );
+}
+
+bool _matchesTest(WidgetRef ref, Group group, _TestScope scope) =>
+    groupProfileKey(ref.read(currentProfileProvider)) == scope.profile &&
+    ref.read(realTestUrlProvider(group.testUrl)) == scope.url &&
+    ref.read(currentGroupsStateProvider).value.getGroup(scope.group) == group;
+
+void _scheduleAutoTest(
+  WidgetRef ref,
+  Group group,
+  _TestScope scope,
+  VoidCallback start, {
+  bool Function()? isCurrent,
+}) {
+  if (_autoTestedProfile != scope.profile) {
+    _autoTestedProfile = scope.profile;
+    _autoTested.clear();
+  }
+  if (_autoTested[scope.group] == scope) return;
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!ref.context.mounted ||
+        isCurrent?.call() == false ||
+        _autoTestedProfile != scope.profile ||
+        _autoTested[scope.group] == scope ||
+        !_matchesTest(ref, group, scope)) {
+      return;
+    }
+    _autoTested[scope.group] = scope;
+    start();
+  });
+}
+
+/// Speed-tests [group] once per profile, membership and test URL.
 void vpsAutoTestOnce(WidgetRef ref, Group group) {
   if (group.name.isEmpty || group.all.isEmpty) return;
-  _syncAutoTestProfile(ref);
-  if (!_autoTested.add(group.name)) return;
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (!ref.context.mounted) return;
+  final scope = _watchTestScope(ref, group);
+  if (scope == null) return;
+  _scheduleAutoTest(ref, group, scope, () {
     ref
         .read(proxiesActionProvider.notifier)
         .delayTest(group.all, group.testUrl);
@@ -121,10 +180,7 @@ final _byLatency = ValueNotifier<bool>(true);
 /// Per node: whether Claude and ChatGPT both open through it, from the last
 /// "Test AI" this session.
 final _aiOk = ValueNotifier<Map<String, bool>>(const {});
-(int?, String?, DateTime?)? _aiOkProfile;
-
-(int?, String?, DateTime?) _profileKey(Profile? profile) =>
-    (profile?.id, profile?.url, profile?.lastUpdateDate);
+GroupProfileKey? _aiOkProfile;
 
 /// Sort key: answered lines by latency, then untested, then timeouts.
 int _rank(int? d) => switch (d) {
@@ -177,7 +233,10 @@ bool _isGroupType(String type) => const {
 
 class _VpsServersPageState extends ConsumerState<VpsServersPage> {
   String? _groupName;
-  bool _testing = false;
+  _TestScope? _testScope;
+  var _testEpoch = 0;
+  bool get _testing => _heldOrder != null;
+
   // Cards hold their places while delays come in (#398): a run keeps the
   // order it started with and sorts once at the end, and a node being
   // retested ranks by its last result instead of dropping to the bottom.
@@ -210,11 +269,11 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     if (_testingAi || !ref.read(isStartProvider)) return;
     setState(() => _testingAi = true);
     final run = ++_aiRun;
-    final key = _profileKey(ref.read(currentProfileProvider));
+    final key = groupProfileKey(ref.read(currentProfileProvider));
     bool isCurrent() =>
         mounted &&
         run == _aiRun &&
-        key == _profileKey(ref.read(currentProfileProvider)) &&
+        key == groupProfileKey(ref.read(currentProfileProvider)) &&
         ref.read(isStartProvider);
     if (_aiOkProfile != key) {
       _aiOkProfile = key;
@@ -271,31 +330,45 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
   }
 
   void _autoTest(Group group) {
-    if (group.name.isEmpty || group.all.isEmpty || _testing) return;
-    _syncAutoTestProfile(ref);
-    if (!_autoTested.add(group.name)) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _test(group);
-    });
+    final scope = group.name.isEmpty || group.all.isEmpty
+        ? null
+        : _watchTestScope(ref, group);
+    if (_testScope != scope) {
+      _testScope = scope;
+      _testEpoch++;
+      _heldOrder = null;
+      _shownOrder = const [];
+      _settled.clear();
+    }
+    if (scope == null || _testing) return;
+    final epoch = _testEpoch;
+    _scheduleAutoTest(
+      ref,
+      group,
+      scope,
+      () => _test(group),
+      isCurrent: () => _testEpoch == epoch && !_testing,
+    );
   }
 
   Future<void> _test(Group group, {bool tell = false}) async {
-    if (_testing) return;
-    setState(() {
-      _testing = true;
-      _heldOrder = _shownOrder;
-    });
+    final scope = _testScope;
+    if (_testing || scope == null) return;
+    final epoch = _testEpoch;
+    setState(() => _heldOrder = _shownOrder);
     try {
       await ref
           .read(proxiesActionProvider.notifier)
-          .delayTest(group.all, group.testUrl);
-      if (tell && mounted) _tellTested(group);
+          .delayTestVisibleGroup(group);
+      if (tell &&
+          mounted &&
+          epoch == _testEpoch &&
+          _matchesTest(ref, group, scope)) {
+        _tellTested(group);
+      }
     } finally {
-      if (mounted) {
-        setState(() {
-          _testing = false;
-          _heldOrder = null;
-        });
+      if (mounted && epoch == _testEpoch) {
+        setState(() => _heldOrder = null);
       }
     }
   }
@@ -340,7 +413,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(currentProfileProvider.select(_profileKey), (_, _) {
+    ref.listen(currentProfileProvider.select(groupProfileKey), (_, _) {
       _cancelAi();
     });
     ref.listen(isStartProvider, (_, running) {
@@ -367,6 +440,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     );
 
     if (groups.isEmpty) {
+      _autoTest(group);
       return VpsPage(
         title: tr(context, '节点', 'Nodes'),
         subtitle: tr(context, '订阅中的全部节点', 'Every node in your subscription'),
@@ -430,8 +504,8 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     ];
     _autoTest(group);
     final byLatency = _byLatency.value;
-    final profileKey = _profileKey(ref.watch(currentProfileProvider));
-    final aiOk = _aiOkProfile == profileKey
+      final profileKey = groupProfileKey(ref.watch(currentProfileProvider));
+      final aiOk = _aiOkProfile == profileKey
         ? _aiOk.value
         : const <String, bool>{};
     final delays = {
@@ -485,6 +559,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
         return c != 0 ? c : order[a.name]!.compareTo(order[b.name]!);
       });
     }
+    _settled.removeWhere((name, _) => delays[name] == null);
     for (final MapEntry(:key, :value) in delays.entries) {
       if (value != null && value != 0) _settled[key] = value;
     }
@@ -550,7 +625,9 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
                 ? tr(context, '测速中…', 'Testing…')
                 : tr(context, '测速', 'Test'),
             icon: VpsIcon.bolt,
-            onTap: _testing ? null : () => _test(group, tell: true),
+            onTap: _testing || _testScope == null
+                ? null
+                : () => _test(group, tell: true),
           ),
         ],
       ),

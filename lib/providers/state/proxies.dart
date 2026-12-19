@@ -1,5 +1,16 @@
 part of '../state.dart';
 
+typedef GroupProfileKey = (int?, String?, DateTime?);
+
+GroupProfileKey groupProfileKey(Profile? profile) =>
+    (profile?.id, profile?.url, profile?.lastUpdateDate);
+
+class ProfileGroups extends UnmodifiableListView<Group> {
+  ProfileGroups(this.profile, super.groups);
+
+  final GroupProfileKey profile;
+}
+
 @riverpod
 GroupsState currentGroupsState(Ref ref) {
   final mode = ref.watch(
