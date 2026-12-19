@@ -31,6 +31,12 @@ internal const val INVALID_CONFIG_MESSAGE = "Invalid configuration."
 internal const val VPN_PERMISSION_MESSAGE = "VPN permission required."
 internal const val START_FAILED_MESSAGE = "Failed to start service."
 
+private enum class Transition(val state: RunState) {
+    START_VPN(RunState.STARTING),
+    START_PROXY(RunState.STARTING),
+    STOP(RunState.STOPPING),
+}
+
 private enum class StartOutcome {
     STARTED,
     FAILED,
@@ -60,7 +66,7 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
     private var pendingVpnPreparation: (() -> Unit)? = null
 
     @Volatile
-    private var transition: RunState? = null
+    private var transition: Transition? = null
 
     val runState = mutableRunState.asStateFlow()
 
@@ -119,10 +125,14 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
     }
 
     suspend fun handleVpnRevokeAction() {
-        if (host.runtime?.vpn != true) {
-            return
+        val revokeApplies = when (transition) {
+            Transition.START_VPN -> true
+            Transition.START_PROXY, Transition.STOP -> false
+            null -> host.runtime?.vpn == true
         }
-        handleStopAction()
+        if (revokeApplies) {
+            handleStopAction()
+        }
     }
 
     fun requestStart(): Deferred<Boolean> {
@@ -256,7 +266,7 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
             when {
                 !isCurrent(request) -> StartFailure.SERVICE
                 host.runtime?.vpn == options.enable -> null
-                else -> transitioning(RunState.STARTING) {
+                else -> transitioning(if (options.enable) Transition.START_VPN else Transition.START_PROXY) {
                     StartFailure.SERVICE.takeUnless {
                         host.startService(withLocalNetworkFallback(options)) && isCurrent(request)
                     }
@@ -300,7 +310,7 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
         isCurrent(request)
     }
 
-    private suspend fun stopLocked() = transitioning(RunState.STOPPING) { stopService() }
+    private suspend fun stopLocked() = transitioning(Transition.STOP) { stopService() }
 
     private suspend fun stopService() {
         try {
@@ -312,7 +322,7 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
         }
     }
 
-    private inline fun <T> transitioning(state: RunState, block: () -> T): T {
+    private inline fun <T> transitioning(state: Transition, block: () -> T): T {
         transition = state
         publish()
         try {
@@ -325,7 +335,7 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
 
     @Synchronized
     private fun publish() {
-        mutableRunState.value = transition ?: when {
+        mutableRunState.value = transition?.state ?: when {
             host.runtime == null -> RunState.STOPPED
             isRunRequested -> RunState.STARTED
             else -> RunState.STOPPING

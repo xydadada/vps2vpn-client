@@ -357,8 +357,9 @@ Quick Settings, notification, revoke, and Always-on VPN paths converge on the sa
   sends the explicit, permission-protected `VPN_START_REQUESTED` broadcast to `ServiceBroadcastReceiver`, which routes it to
   `ServiceState.handleStartAction()` so Core/configuration and the normal binding are restored before TUN is treated as
   ready.
-- `VpnService.onRevoke()` stops TUN/modules first, then sends `VPN_REVOKED`; the receiver only requests a stop while
-  `ServiceController.runtime` is a VPN run.
+- `VpnService.onRevoke()` stops TUN/modules first, then sends `VPN_REVOKED`. During binding the state machine uses
+  the kind of service being started, since `ServiceController.runtime` still describes the previous service or is
+  empty. Outside a transition, only a running VPN is stopped.
 - `ServiceBroadcastReceiver` uses `goAsync()` and an atomic one-shot completion. Normal completion or a nine-second
   watchdog calls `PendingResult.finish()` exactly once; the watchdog releases Android's broadcast lease and does not
   cancel or redefine the underlying lifecycle intent.
