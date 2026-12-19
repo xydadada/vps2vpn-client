@@ -9,6 +9,7 @@ import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/state.dart';
+import 'package:fl_clash/vps2vpn/tray_menu.dart' show vpsTrayLineProvider;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:rust_api/tray.dart';
@@ -35,6 +36,9 @@ class _TrayManagerState extends ConsumerState<TrayManager> {
       if (prev != next) {
         _requestUpdate();
       }
+    });
+    ref.listenManual(vpsTrayLineProvider, (prev, next) {
+      if (prev != next) _requestUpdate();
     });
     ref.listenManual(updateDownloadStateProvider, (prev, next) {
       if (prev is UpdateReady != next is UpdateReady) {
