@@ -143,6 +143,7 @@ type CoreOptions struct {
 type SetupBase struct {
 	Path    string `json:"path"`
 	Overlay string `json:"overlay"`
+	Digest  string `json:"digest,omitempty"`
 }
 
 type ProfileBase struct {
@@ -157,6 +158,7 @@ type ProfileBase struct {
 }
 
 type ProfileOutbounds struct {
+	Digest      string            `json:"digest"`
 	Proxies     []ProfileOutbound `json:"proxies"`
 	ProxyGroups []ProfileOutbound `json:"proxy-groups"`
 }
