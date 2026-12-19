@@ -320,3 +320,64 @@ func TestUDPCheckLateRecoveryRespectsManualPick(t *testing.T) {
 		t.Fatalf("late recovery removed the user's explicit selection: %q", got)
 	}
 }
+
+func TestUDPProbeBudgetLeavesRoomForOtherGroups(t *testing.T) {
+	for _, discard := range []bool{false, true} {
+		now := time.Unix(100000, 0)
+		c := newUDPCheck(func() time.Time { return now })
+		views := []udpGroupView{
+			{name: "A", id: 1, now: "HY2", udpNow: true, bestTCP: "TCP"},
+			{name: "B", id: 2, now: "TUIC", udpNow: true, bestTCP: "TCP"},
+		}
+		c.plan(views)
+		var launched []string
+		tick := func() *udpCandidate {
+			now = now.Add(udpCheckTick)
+			for j := range views {
+				views[j].bytes += udpCheckActiveBytes
+			}
+			views[0].versions = []uint32{uint32(len(launched))}
+			return c.plan(views)
+		}
+		for i := 0; i < int(udpCheckEvery/udpCheckTick); i++ {
+			cand := tick()
+			if cand == nil {
+				continue
+			}
+			launched = append(launched, cand.group)
+			_, stop := c.beginProbe(cand)
+			stop()
+			if cand.group == "B" {
+				c.record(cand, 2, udpKeep)
+			} else if !discard {
+				if hold, _ := c.record(cand, 1, udpThrottled); hold {
+					t.Fatal("mixed generations caused a switch")
+				}
+			}
+		}
+		if !slices.Equal(launched, []string{"A", "A", "A", "B"}) {
+			t.Fatalf("discarded=%t, probes=%v", discard, launched)
+		}
+		next := tick()
+		if next == nil || next.group != "A" || next.confirm {
+			t.Fatalf("expected fresh probe after budget window: %+v", next)
+		}
+	}
+}
+
+func TestUDPIdleResetsBytesAndForgetsReplacedGroups(t *testing.T) {
+	c, g := udpCheckFallback(t)
+	cand := udpCheckConfirmation(t, c, g)
+	c.idle()
+	v := udpGroupView{name: "SG", id: g, now: "HY2", udpNow: true, bestTCP: "TCP", versions: udpProviderVersions(g), bytes: udpCheckActiveBytes}
+	if next := c.plan([]udpGroupView{v}); next == nil || !next.confirm {
+		t.Fatal("idle tick lost state or left a stale traffic baseline")
+	}
+	ctx, cancel := c.beginProbe(cand)
+	defer cancel()
+	loadUDPCheckFallback(t)
+	c.idle()
+	if ctx.Err() == nil || len(c.groups) != 0 {
+		t.Fatal("old group retained after idle reload")
+	}
+}
