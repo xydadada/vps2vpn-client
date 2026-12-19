@@ -214,38 +214,39 @@ class _VpsDiagnoseCardState extends ConsumerState<VpsDiagnoseCard> {
     final failed = _failed;
     return VpsCard(
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(
-                child: Text(
-                  failed != null
-                      ? tr(
-                          context,
-                          '断在：${_legTitle(context, failed)}',
-                          'Stops at: ${_legTitle(context, failed)}',
-                        )
+              Text(
+                failed != null
+                    ? tr(
+                        context,
+                        '断在：${_legTitle(context, failed)}',
+                        'Stops at: ${_legTitle(context, failed)}',
+                      )
+                    : done
+                    ? tr(context, '每一段都通', 'Every step works')
+                    : tr(
+                        context,
+                        '打不开网站时，从这里查断在哪一段',
+                        'When sites do not open, find the step that fails',
+                      ),
+                style: vpsText(
+                  p,
+                  size: 15,
+                  weight: FontWeight.w600,
+                  color: failed != null
+                      ? p.bad
                       : done
-                      ? tr(context, '每一段都通', 'Every step works')
-                      : tr(
-                          context,
-                          '打不开网站时，从这里查断在哪一段',
-                          'When sites do not open, find the step that fails',
-                        ),
-                  style: vpsText(
-                    p,
-                    size: 15,
-                    weight: FontWeight.w600,
-                    color: failed != null
-                        ? p.bad
-                        : done
-                        ? p.good
-                        : p.text,
-                  ),
+                      ? p.good
+                      : p.text,
                 ),
               ),
-              const SizedBox(width: 12),
               VpsButton(
                 label: _running
                     ? tr(context, '诊断中…', 'Diagnosing…')
@@ -271,13 +272,15 @@ class _VpsDiagnoseCardState extends ConsumerState<VpsDiagnoseCard> {
             if (i > 0) Container(height: 1, color: p.line),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 11),
-              child: Row(
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Expanded(
-                    child: Text(
-                      _legTitle(context, leg),
-                      style: vpsText(p, size: 14, weight: FontWeight.w500),
-                    ),
+                  Text(
+                    _legTitle(context, leg),
+                    style: vpsText(p, size: 14, weight: FontWeight.w500),
                   ),
                   VpsBreathe(
                     active: _states[leg] == VpsLegState.running,

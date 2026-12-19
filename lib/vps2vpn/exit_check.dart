@@ -306,10 +306,24 @@ List<VpsFinding> vpsExitFindings(
   required VpsExitFacts? facts,
   required Duration offset,
   required String localeName,
+  bool qualityFailed = false,
 }) {
-  final country = exit?.countryCode.toUpperCase();
-  final where = country == null ? null : countryName(context, country);
+  final country = exit == null || exit.countryCode.isEmpty
+      ? null
+      : exit.countryCode.toUpperCase();
   final rows = <VpsFinding>[];
+  if (country == null || qualityFailed) {
+    rows.add(
+      VpsFinding(
+        country == null
+            ? tr(context, '出口地区', 'Exit region')
+            : tr(context, 'IP 类型', 'IP type'),
+        tr(context, '未能确认', 'Could not confirm'),
+        VpsFindingLevel.none,
+        incomplete: true,
+      ),
+    );
+  }
   if (quality != null) {
     final flagged = quality.isProxy || quality.isVpn;
     final risky = quality.isTor || quality.isAbuser;
@@ -398,7 +412,10 @@ List<VpsFinding> vpsExitFindings(
     );
     final dns = facts.dns;
     if (dns != null) {
-      final home = dns.geo.toLowerCase().startsWith('china') && country != 'CN';
+      final home =
+          country != null &&
+          country != 'CN' &&
+          dns.geo.toLowerCase().startsWith('china');
       rows.add(
         VpsFinding(
           'DNS',
@@ -427,15 +444,10 @@ List<VpsFinding> vpsExitFindings(
   rows.add(
     VpsFinding(
       tr(context, '系统时区', 'Time zone'),
-      utc,
-      switch (zoneFits) {
-        null => VpsFindingLevel.none,
-        true => VpsFindingLevel.good,
-        false => VpsFindingLevel.bad,
-      },
-      problem: zoneFits == false
-          ? tr(context, '时区和出口国家（$where）不一致', 'time zone does not match $where')
-          : null,
+      zoneFits == false
+          ? tr(context, '$utc · 与出口不同', '$utc · differs from exit')
+          : utc,
+      zoneFits == true ? VpsFindingLevel.good : VpsFindingLevel.none,
     ),
   );
   final languageFits = country == null
@@ -444,19 +456,14 @@ List<VpsFinding> vpsExitFindings(
   rows.add(
     VpsFinding(
       tr(context, '系统语言', 'System language'),
-      localeName,
-      switch (languageFits) {
-        null => VpsFindingLevel.none,
-        true => VpsFindingLevel.good,
-        false => VpsFindingLevel.warn,
-      },
-      problem: languageFits == false
+      languageFits == false
           ? tr(
               context,
-              '系统语言和出口国家不一致',
-              'system language differs from the exit country',
+              '$localeName · 与出口不同',
+              '$localeName · differs from exit',
             )
-          : null,
+          : localeName,
+      languageFits == true ? VpsFindingLevel.good : VpsFindingLevel.none,
     ),
   );
   return rows;
@@ -527,32 +534,42 @@ String vpsExitReportText(
   for (final r in rows) '${r.title}: ${r.value}',
 ].join('\n');
 
-/// The verdict at the top of Check and the rows under it.
+void vpsRetryFailedQuality(WidgetRef ref, String? ip) {
+  if (ip != null && ref.read(ipQualityProvider(ip)).hasError) {
+    ref.invalidate(ipQualityProvider(ip));
+  }
+}
+
+/// Exit details below the service and location summary.
 class VpsExitReport extends ConsumerWidget {
-  const VpsExitReport({super.key, required this.exit});
+  const VpsExitReport({super.key, required this.exit, required this.pending});
 
   final IpInfo? exit;
+  final bool pending;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final facts = ref.watch(vpsExitFactsProvider);
     final ip = exit?.ip;
-    final quality = ip == null ? null : ref.watch(ipQualityProvider(ip)).value;
+    final quality = ip == null ? null : ref.watch(ipQualityProvider(ip));
     final rows = vpsExitFindings(
       context,
       exit: exit,
-      quality: quality,
-      facts: facts.value ?? (facts.isLoading ? null : const VpsExitFacts()),
+      quality: quality?.asData?.value,
+      qualityFailed: quality?.hasError ?? false,
+      facts: facts.isLoading
+          ? null
+          : facts.asData?.value ?? const VpsExitFacts(),
       offset: DateTime.now().timeZoneOffset,
       localeName: Platform.localeName,
     );
     return VpsFindingCard(
       rows: rows,
-      settled: exit != null && !facts.isLoading,
+      settled: !pending && !facts.isLoading && quality?.isLoading != true,
       copyText: () => vpsExitReportText(
         context,
         exit: exit,
-        ipv6Exit: facts.value?.ipv6Exit,
+        ipv6Exit: facts.asData?.value.ipv6Exit,
         rows: rows,
       ),
     );
@@ -576,16 +593,23 @@ class VpsFindingCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = VpsPalette.of(context);
     final bad = rows.any((r) => r.level == VpsFindingLevel.bad);
-    final warn = rows.any((r) => r.level == VpsFindingLevel.warn);
+    final warn = rows.any(
+      (r) => r.level == VpsFindingLevel.warn && r.problem != null,
+    );
     final incomplete = _incomplete(rows);
     return VpsCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: VpsBreathe(
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                VpsBreathe(
                   active: !settled,
                   child: Text(
                     settled
@@ -607,24 +631,23 @@ class VpsFindingCard extends StatelessWidget {
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              VpsButton(
-                label: tr(context, '复制结果', 'Copy results'),
-                onTap: !settled
-                    ? null
-                    : () async {
-                        await Clipboard.setData(
-                          ClipboardData(text: copyText()),
-                        );
-                        if (!context.mounted) return;
-                        dialogs.showBanner(
-                          tr(context, '已复制检测结果', 'Results copied'),
-                          level: BannerLevel.success,
-                        );
-                      },
-              ),
-            ],
+                VpsButton(
+                  label: tr(context, '复制结果', 'Copy results'),
+                  onTap: !settled
+                      ? null
+                      : () async {
+                          await Clipboard.setData(
+                            ClipboardData(text: copyText()),
+                          );
+                          if (!context.mounted) return;
+                          dialogs.showBanner(
+                            tr(context, '已复制检测结果', 'Results copied'),
+                            level: BannerLevel.success,
+                          );
+                        },
+                ),
+              ],
+            ),
           ),
           if (settled)
             for (final problem in _problems(rows))
@@ -648,25 +671,34 @@ class VpsFindingCard extends StatelessWidget {
             if (i > 0) Container(height: 1, color: p.line),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 11),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
+              child: SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 4,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
                       r.title,
                       style: vpsText(p, size: 14, weight: FontWeight.w500),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  VpsChip(
-                    label: r.value,
-                    color: switch (r.level) {
-                      VpsFindingLevel.good => p.good,
-                      VpsFindingLevel.warn => p.warn,
-                      VpsFindingLevel.bad => p.bad,
-                      VpsFindingLevel.none => p.soft,
-                    },
-                  ),
-                ],
+                    Text(
+                      r.value,
+                      style: vpsText(
+                        p,
+                        size: 13.5,
+                        height: 1.4,
+                        color: switch (r.level) {
+                          VpsFindingLevel.good => p.good,
+                          VpsFindingLevel.warn => p.warn,
+                          VpsFindingLevel.bad => p.bad,
+                          VpsFindingLevel.none => p.soft,
+                        },
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
