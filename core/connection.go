@@ -107,21 +107,9 @@ type providerGroup interface {
 }
 
 func checkSmartGroups() {
-	// AllProxies reads under the config lock; Proxies() raced a reload (#309).
+	epoch, _ := routeStamp()
 	proxies := tunnel.AllProxies()
-	for _, name := range []string{vpsSmartGroup, vpsAIGroup} {
-		proxy, ok := proxies[name]
-		if !ok {
-			continue
-		}
-		group, ok := proxy.Adapter().(providerGroup)
-		if !ok {
-			continue
-		}
-		for _, pd := range group.Providers() {
-			safeGo("health check "+name, pd.HealthCheck)
-		}
-	}
+	safeGo("smart group checks", func() { checkNetworkGroups(proxies, epoch) })
 }
 
 type networkResetter interface{ ResetNetwork() }
