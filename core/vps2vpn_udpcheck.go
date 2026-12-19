@@ -118,6 +118,8 @@ func newUDPCheck(clock func() time.Time) *udpCheck {
 
 // udpCandidate is a server group the check may measure now.
 type udpCandidate struct {
+	// Replacing the state invalidates in-flight checks even when the group survives.
+	state     *udpGroupState
 	group     string
 	udpLine   string
 	tcpLine   string
@@ -167,11 +169,11 @@ func (c *udpCheck) plan(views []udpGroupView) *udpCandidate {
 				st.heldOn, st.heldFrom = "", ""
 				continue
 			}
-			pick = &udpCandidate{group: v.name, udpLine: st.heldFrom, tcpLine: st.heldOn, releasing: true}
+			pick = &udpCandidate{state: st, group: v.name, udpLine: st.heldFrom, tcpLine: st.heldOn, releasing: true}
 		case v.fixed != "":
 			// A line picked by hand (or by the app) stays.
 		case v.udpNow && v.bestTCP != "":
-			pick = &udpCandidate{group: v.name, udpLine: v.now, tcpLine: v.bestTCP, confirm: st.strikes > 0}
+			pick = &udpCandidate{state: st, group: v.name, udpLine: v.now, tcpLine: v.bestTCP, confirm: st.strikes > 0}
 		}
 	}
 	for name := range c.groups {
@@ -188,7 +190,7 @@ func (c *udpCheck) record(cand *udpCandidate, id any, verdict udpVerdict) (hold,
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	st, ok := c.groups[cand.group]
-	if !ok || st.id != id {
+	if !ok || st.id != id || st != cand.state {
 		return false, false
 	}
 	st.checked = c.clock()
@@ -214,17 +216,23 @@ func (c *udpCheck) record(cand *udpCandidate, id any, verdict udpVerdict) (hold,
 
 // reset forgets every verdict: a new network is measured afresh. It answers
 // the groups that were held, to be let go.
-func (c *udpCheck) reset() map[string]string {
+func (c *udpCheck) reset() map[string]*udpGroupState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	held := map[string]string{}
+	held := map[string]*udpGroupState{}
 	for name, st := range c.groups {
 		if st.heldOn != "" {
-			held[name] = st.heldOn
+			held[name] = st
 		}
-		st.checked, st.strikes, st.heldOn, st.heldFrom = time.Time{}, 0, "", ""
+		c.groups[name] = &udpGroupState{id: st.id, lastBytes: st.lastBytes}
 	}
 	return held
+}
+
+func (c *udpCheck) forget(group string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.groups, group)
 }
 
 func isQUICLine(p constant.Proxy) bool {
@@ -503,36 +511,62 @@ func runUDPCheck(c *udpCheck) {
 		verdict := udpJudge(udp, udpErr == nil, tcp, tcpErr == nil)
 		log.Infoln("[vps2vpn] %s: %s %.1f Mbit/s (%v), %s %.1f Mbit/s (%v)", cand.group,
 			cand.udpLine, udp*8/1e6, udpErr, cand.tcpLine, tcp*8/1e6, tcpErr)
-		hold, release := c.record(cand, group, verdict)
-		if current, _ := asUDPGroup(tunnel.AllProxies()[cand.group]); current == nil || current != group {
-			return
-		}
-		switch {
-		case hold:
-			group.ForceSet(cand.tcpLine)
-			closed := closeOnMovedLines(trackedConns(), []lineMove{{group: cand.group, from: cand.udpLine, to: cand.tcpLine}})
+		if conns, held := c.apply(cand, group, verdict); held {
+			closed := closeOnMovedLines(conns, []lineMove{{group: cand.group, from: cand.udpLine, to: cand.tcpLine}})
 			log.Infoln("[vps2vpn] %s: UDP looks throttled, holding %s (closed %d connections on %s)",
 				cand.group, cand.tcpLine, closed, cand.udpLine)
-		case release:
-			group.ForceSet("")
-			log.Infoln("[vps2vpn] %s: %s is fast again, back to automatic", cand.group, cand.udpLine)
 		}
 	})
 }
 
-// udpCheckNetworkChanged lets every held group go: the new network gets
-// measured afresh once it is in use.
+// Serialize the final ownership check and selection with reloads and manual picks.
+func (c *udpCheck) apply(cand *udpCandidate, group udpGroup, verdict udpVerdict) ([]lineConn, bool) {
+	configMu.Lock()
+	defer configMu.Unlock()
+	selectMu.Lock()
+	defer selectMu.Unlock()
+	current, _ := asUDPGroup(tunnel.AllProxies()[cand.group])
+	if current != group || !isRunning.Load() || !vpsSmartEnabled.Load() {
+		return nil, false
+	}
+	fixed := groupFixed(group)
+	if cand.releasing {
+		if fixed != cand.tcpLine {
+			return nil, false
+		}
+	} else if fixed != "" || group.Now() != cand.udpLine {
+		return nil, false
+	}
+	hold, release := c.record(cand, group, verdict)
+	switch {
+	case hold:
+		group.ForceSet(cand.tcpLine)
+		refreshRouteLocked(routeUnchanged)
+		return trackedConns(), true
+	case release:
+		group.ForceSet("")
+		refreshRouteLocked(routeUnchanged)
+		log.Infoln("[vps2vpn] %s: %s is fast again, back to automatic", cand.group, cand.udpLine)
+	}
+	return nil, false
+}
+
 func udpCheckNetworkChanged() {
+	configMu.Lock()
+	defer configMu.Unlock()
+	selectMu.Lock()
+	defer selectMu.Unlock()
 	held := udpCheckState.reset()
 	if len(held) == 0 {
 		return
 	}
 	proxies := tunnel.AllProxies()
-	for name, line := range held {
-		if group, _ := asUDPGroup(proxies[name]); group != nil && groupFixed(group) == line {
+	for name, st := range held {
+		if group, _ := asUDPGroup(proxies[name]); group != nil && group == st.id && groupFixed(group) == st.heldOn {
 			group.ForceSet("")
 		}
 	}
+	refreshRouteLocked(routeUnchanged)
 }
 
 var udpCheckOnce sync.Once
