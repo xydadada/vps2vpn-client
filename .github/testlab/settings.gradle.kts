@@ -3,9 +3,7 @@
 pluginManagement {
     repositories {
         google()
-        if (System.getenv("EMULATOR_REPLAY") == "1") {
-            maven("https://maven-central.storage-download.googleapis.com/maven2/")
-        }
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
         gradlePluginPortal()
     }
@@ -13,9 +11,7 @@ pluginManagement {
 dependencyResolutionManagement {
     repositories {
         google()
-        if (System.getenv("EMULATOR_REPLAY") == "1") {
-            maven("https://maven-central.storage-download.googleapis.com/maven2/")
-        }
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
     }
 }
