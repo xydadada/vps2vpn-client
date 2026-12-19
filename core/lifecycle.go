@@ -49,7 +49,7 @@ func handleInitialized() bool {
 func setRunning(running bool) {
 	isRunning.Store(running)
 	if !running {
-		udpStallState.releaseHolds()
+		stopUDPChecks()
 	}
 }
 

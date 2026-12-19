@@ -261,6 +261,10 @@ class ProfilesAction extends _$ProfilesAction {
   }) {
     final owner = ref.read(profilesProvider.notifier);
     final source = owner.sourceIdentity(profile.id);
+    final beforeEdit = sourceEdit
+        ? ref.read(profilesProvider).getProfile(profile.id)
+        : null;
+    if (sourceEdit && beforeEdit == null) return Future.value(false);
     final edit = sourceEdit ? Object() : null;
     if (edit != null) _sourceEdits[profile.id] = edit;
     bool sameSource() =>
@@ -298,17 +302,31 @@ class ProfilesAction extends _$ProfilesAction {
             existing.url != profile.url ||
             existing.ageSecretKey != profile.ageSecretKey;
         final Profile target;
-        if (sourceChanged && sourceEdit) {
-          // Everything but the source now; the source with its content.
-          ref
-              .read(profilesProvider.notifier)
-              .put(
-                profile.copyWith(
-                  url: existing.url,
-                  ageSecretKey: existing.ageSecretKey,
-                ),
-              );
-          target = profile;
+        if (sourceChanged && beforeEdit != null) {
+          // Apply only editor fields that did not change while queued.
+          final keepInterval =
+              existing.autoUpdateDuration != beforeEdit.autoUpdateDuration ||
+              existing.userAutoUpdateDuration !=
+                  beforeEdit.userAutoUpdateDuration;
+          final edited = existing.copyWith(
+            label: existing.label == beforeEdit.label
+                ? profile.label
+                : existing.label,
+            autoUpdate: existing.autoUpdate == beforeEdit.autoUpdate
+                ? profile.autoUpdate
+                : existing.autoUpdate,
+            autoUpdateDuration: keepInterval
+                ? existing.autoUpdateDuration
+                : profile.autoUpdateDuration,
+            userAutoUpdateDuration: keepInterval
+                ? existing.userAutoUpdateDuration
+                : profile.userAutoUpdateDuration,
+          );
+          if (edited != existing) owner.put(edited);
+          target = edited.copyWith(
+            url: profile.url,
+            ageSecretKey: profile.ageSecretKey,
+          );
         } else {
           target = existing;
         }

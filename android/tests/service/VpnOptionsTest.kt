@@ -102,15 +102,37 @@ class RouteAddressTest {
     @Test
     fun `only an unconfigured plan installs defaults for both families`() {
         val installed = mutableListOf<Pair<Int, Int>>()
-        for (ipv6 in listOf(false, true)) {
-            optionsWithRoutes(emptyList()).installRoutes(ipv6) { address, prefix ->
-                installed.add(address.address.size to prefix)
-            }
+        optionsWithRoutes(emptyList()).installRoutes(true) { address, prefix ->
+            installed.add(address.address.size to prefix)
         }
         assertEquals(listOf(4 to 0, 16 to 0), installed)
-        optionsWithRoutes(listOf("2001:db8::/32")).installRoutes(false) { _, _ ->
-            error("excluded IPv4 must remain excluded")
+        installed.clear()
+        optionsWithRoutes(emptyList()).installRoutes(false) { address, prefix ->
+            installed.add(address.address.size to prefix)
         }
+        assertEquals(listOf(4 to 0), installed)
+    }
+
+    @Test
+    fun `IPv6-only routes require a working IPv6 address and never add IPv4`() {
+        val options = optionsWithRoutes(listOf("2001:db8::/32"))
+        for (enabled in listOf(false, true)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                options.copy(ipv6 = enabled).installRoutes(false) { _, _ -> error("unexpected fallback") }
+            }
+        }
+        val installed = mutableListOf<Pair<Int, Int>>()
+        options.installRoutes(true) { address, prefix -> installed.add(address.address.size to prefix) }
+        assertEquals(listOf(16 to 32), installed)
+    }
+
+    @Test
+    fun `a dual stack plan keeps its IPv4 routes when IPv6 is unavailable`() {
+        val installed = mutableListOf<Pair<Int, Int>>()
+        optionsWithRoutes(listOf("192.0.2.0/24", "2001:db8::/32")).installRoutes(false) { address, prefix ->
+            installed.add(address.address.size to prefix)
+        }
+        assertEquals(listOf(4 to 24), installed)
     }
 
     @Test
@@ -129,26 +151,26 @@ class RouteAddressTest {
     }
 
     @Test
-    fun `splits a mixed route list by address family`() {
+    fun `only includes IPv6 routes with a working IPv6 address`() {
         val options = optionsWithRoutes(
             listOf("192.168.1.0/24", "fd00::/8", "10.0.0.0/8", "2000::/3"),
         )
 
-        val ipv4 = options.getIpv4RouteAddress()
-        val ipv6 = options.getIpv6RouteAddress()
+        val ipv4 = options.routesForTunnel(false)
+        val both = options.routesForTunnel(true)
 
         assertEquals(2, ipv4.size)
-        assertEquals(2, ipv6.size)
+        assertEquals(4, both.size)
         assertTrue(ipv4.all { it.address is Inet4Address })
-        assertTrue(ipv6.all { it.address is Inet6Address })
+        assertEquals(2, both.count { it.address is Inet6Address })
     }
 
     @Test
     fun `returns empty lists for an empty route list`() {
         val options = optionsWithRoutes(emptyList())
 
-        assertTrue(options.getIpv4RouteAddress().isEmpty())
-        assertTrue(options.getIpv6RouteAddress().isEmpty())
+        assertTrue(options.routesForTunnel(false).isEmpty())
+        assertTrue(options.routesForTunnel(true).isEmpty())
     }
 
     @Test
@@ -159,7 +181,7 @@ class RouteAddressTest {
 
         assertEquals(
             listOf(8, 16),
-            options.getIpv4RouteAddress().map { it.prefixLength },
+            options.routesForTunnel(false).map { it.prefixLength },
         )
     }
 
@@ -168,7 +190,7 @@ class RouteAddressTest {
         val options = optionsWithRoutes(listOf("192.168.1.0/24", "not-a-cidr"))
 
         assertThrows(IllegalArgumentException::class.java) {
-            options.getIpv4RouteAddress()
+            options.routesForTunnel(false)
         }
     }
 }

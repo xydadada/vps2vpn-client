@@ -3,11 +3,22 @@ name: vps2vpn Android on real phones
 # Firebase Test Lab (project in vars.GCP_PROJECT_ID, keyless sign-in through
 # workload identity). The emulator froze once the app's VPN came up, on every
 # API and stack, while a bare tunnel did not; this asks real phones.
-# The subscription comes from secrets.TESTLAB_SUB_URL (a test account on the
-# test server) and is handed over hex-encoded; nothing prints it.
+# The release check uses the existing test account. Preview modes use only
+# the on-device fixture. No real subscription is passed to a preview test.
 on:
   workflow_dispatch:
     inputs:
+      preview:
+        type: choice
+        description: Developer APK. free-check reads history only, free-run rechecks before one phone, build uses no phone, run requires unbilled, first-free requires idle history
+        options: [disabled, check, build, run, first-free, free-check, free-run]
+        default: disabled
+      development_run:
+        description: 'For preview build/run: completed Android workflow run with a development APK'
+        default: ''
+      apk_sha256:
+        description: 'For preview build/run: expected development APK SHA-256'
+        default: ''
       tag:
         description: Pre-release holding the Android APK
         default: test-android-1.0.26
@@ -19,8 +30,155 @@ permissions:
   contents: read
   id-token: write
 
+concurrency:
+  group: android-physical-preview
+  cancel-in-progress: false
+
 jobs:
+  preview:
+    if: inputs.preview == 'build' || inputs.preview == 'check' || inputs.preview == 'free-check' || inputs.preview == 'run' || inputs.preview == 'first-free' || inputs.preview == 'free-run'
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PROJECT: ${{ vars.GCP_PROJECT_ID }}
+    steps:
+      - name: Mask the project
+        run: |
+          test -n "$PROJECT"
+          echo "::add-mask::$PROJECT"
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/testlab
+          persist-credentials: false
+      - name: Test the project checks
+        run: python3 -I .github/testlab/project_check_test.py
+      - name: Verify the source run and the exact development APK
+        if: inputs.preview != 'check' && inputs.preview != 'free-check'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.development_run }}
+          SHA: ${{ inputs.apk_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ && "$SHA" =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/run.json"
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .head_repository.full_name == $repo and .event == "workflow_dispatch" and
+            .path == ".github/workflows/android.yaml" and .status == "completed"
+          ' "$RUNNER_TEMP/run.json"
+          jq -r .head_sha "$RUNNER_TEMP/run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name == "build" and .conclusion == "success") | .id' | grep -Eq '^[0-9]+$'
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n vps2vpn-android -D apk
+          shopt -s nullglob
+          files=(apk/*-android-universal-dev.apk)
+          [[ ${#files[@]} == 1 ]]
+          mv -- "${files[0]}" check.apk
+          echo "$SHA  check.apk" | sha256sum -c -
+          sha256sum check.apk
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify check.apk
+          "$tools/aapt" dump badging check.apk > "$RUNNER_TEMP/dev.txt"
+          grep -F "package: name='com.vps2vpn.client.dev'" "$RUNNER_TEMP/dev.txt"
+      - uses: actions/setup-java@v6
+        if: inputs.preview != 'check' && inputs.preview != 'free-check'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        if: inputs.preview != 'check' && inputs.preview != 'free-check'
+        with:
+          gradle-version: '9.8.0'
+      - name: Check the loopback fixture and build the driver
+        if: inputs.preview != 'check' && inputs.preview != 'free-check'
+        working-directory: .github/testlab
+        run: |
+          javac -d "$RUNNER_TEMP/classes" driver/src/androidTest/java/com/vps2vpn/testlab/PreviewFixture.java tests/PreviewFixtureTest.java
+          java -cp "$RUNNER_TEMP/classes" com.vps2vpn.testlab.PreviewFixtureTest
+          gradle --no-daemon assembleDebug assembleDebugAndroidTest
+      - uses: google-github-actions/auth@v3
+        if: inputs.preview != 'build'
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_TESTLAB_SA }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+      - uses: google-github-actions/setup-gcloud@v3
+        if: inputs.preview != 'build'
+      - name: List physical phones without scheduling a test
+        if: inputs.preview != 'build' && inputs.preview != 'free-check'
+        run: |
+          gcloud firebase test android models list --project "$PROJECT" \
+            --filter='form=PHYSICAL' --format=json > models.json
+          jq -r '.[] | [.id, .name, (.supportedVersionIds | join(","))] | @tsv' models.json
+      - name: Check project-wide history against the selected preview limit
+        if: inputs.preview == 'check' || inputs.preview == 'first-free' || inputs.preview == 'free-check' || inputs.preview == 'free-run'
+        env:
+          PREVIEW: ${{ inputs.preview }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/query"
+          "$RUNNER_TEMP/query/bin/python" -m pip install --quiet 'google-auth[requests]>=2.35,<3'
+          args=()
+          if [[ "$PREVIEW" == first-free ]]; then
+            [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]
+            args+=(--require-unused)
+          elif [[ "$PREVIEW" == free-check || "$PREVIEW" == free-run ]]; then
+            [[ "$PREVIEW" == free-check || "$GITHUB_RUN_ATTEMPT" == 1 ]]
+            args+=(--require-free)
+          fi
+          "$RUNNER_TEMP/query/bin/python" -I .github/testlab/activity.py "${args[@]}"
+      - name: Confirm that project billing is disabled for unbilled-only mode
+        if: inputs.preview == 'run' || inputs.preview == 'check'
+        run: python3 -I .github/testlab/unbilled.py
+      - name: Check one physical device with the on-device fixture
+        id: phone
+        if: inputs.preview == 'run' || inputs.preview == 'first-free' || inputs.preview == 'free-run'
+        env:
+          PREVIEW: ${{ inputs.preview }}
+          DEVICE: ${{ inputs.devices }}
+        run: |
+          set -euo pipefail
+          [[ "$DEVICE" =~ ^model=([a-zA-Z0-9_.-]+),version=([0-9]+)$ ]]
+          jq -e --arg model "${BASH_REMATCH[1]}" --arg version "${BASH_REMATCH[2]}" \
+            'any(.[]; .form == "PHYSICAL" and .id == $model and (.supportedVersionIds | index($version) != null))' models.json
+          driver_args=localPreview=true
+          if [[ "$PREVIEW" == free-run ]]; then
+            driver_args+=,resumePreview=true
+          fi
+          gcloud firebase test android run --project "$PROJECT" --type instrumentation \
+            --app .github/testlab/driver/build/outputs/apk/debug/driver-debug.apk \
+            --test .github/testlab/driver/build/outputs/apk/androidTest/debug/driver-debug-androidTest.apk \
+            --additional-apks check.apk --environment-variables "$driver_args" \
+            --device "$DEVICE" --timeout 6m --num-flaky-test-attempts 0 \
+            --no-record-video --no-performance-metrics \
+            --results-dir "preview/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --results-history-name vps2vpn-preview > "$RUNNER_TEMP/testlab.log" 2>&1 || {
+              grep -Ei 'Inconclusive|Failed|Quota|Invalid|Insufficient|ERROR:' "$RUNNER_TEMP/testlab.log" | tail -10
+              exit 1
+            }
+      - name: Verify three complete rounds and print only the scrubbed result
+        env:
+          PREVIEW: ${{ inputs.preview }}
+        if: always() && (steps.phone.outcome == 'failure' || steps.phone.outcome == 'success')
+        run: |
+          set -euo pipefail
+          bucket=$(grep -oE 'storage/browser/[^/]+/' "$RUNNER_TEMP/testlab.log" | head -1 | cut -d/ -f3)
+          test -n "$bucket"
+          mkdir raw
+          gcloud storage cp -r "gs://$bucket/preview/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/*" raw/ --quiet
+          python3 -I .github/testlab/summary.py raw > summary-preview.txt
+          grep -E 'PASS  |NOTE  |AssertionError|FATAL EXCEPTION|ANR in' summary-preview.txt || true
+          grep -Fq 'PASS  all three local preview rounds completed' summary-preview.txt
+          if [[ "$PREVIEW" == free-run ]]; then
+            grep -Fq 'PASS  background request and marked 204 confirmed' summary-preview.txt
+            grep -Fq 'PASS  resumed request and marked 204 confirmed' summary-preview.txt
+          fi
+
   testlab:
+    if: inputs.preview == 'disabled' || inputs.preview == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:

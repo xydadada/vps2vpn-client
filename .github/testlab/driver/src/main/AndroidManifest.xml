@@ -3,7 +3,12 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
         <package android:name="com.vps2vpn.client" />
+        <package android:name="com.vps2vpn.client.dev" />
     </queries>
     <application android:label="vps2vpn testlab" />
 </manifest>

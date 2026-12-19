@@ -381,3 +381,41 @@ func TestUDPIdleResetsBytesAndForgetsReplacedGroups(t *testing.T) {
 		t.Fatal("old group retained after idle reload")
 	}
 }
+
+func TestUDPCheckStopReleasesOnlyAutomaticSelections(t *testing.T) {
+	for _, mode := range []string{"automatic", "manual", "probing"} {
+		t.Run(mode, func(t *testing.T) {
+			c, g := udpCheckFallback(t)
+			cand := udpCheckConfirmation(t, c, g)
+			ctx, cancel := c.beginProbe(cand)
+			defer cancel()
+			want := ""
+			if mode != "probing" {
+				if _, held := c.apply(cand, g, udpThrottled); !held {
+					t.Fatal("missing automatic hold")
+				}
+				if mode == "manual" {
+					if result := handleChangeProxy(&ChangeProxyParams{GroupName: "SG", ProxyName: "TCP"}); result.Message != "" {
+						t.Fatal(result.Message)
+					}
+					want = "TCP"
+				}
+			}
+			setRunning(false)
+			if ctx.Err() == nil || groupFixed(g) != want {
+				t.Errorf("stop left probe=%v fixed=%q, want canceled and %q", ctx.Err(), groupFixed(g), want)
+			}
+			if mode != "probing" {
+				runUDPCheck(c)
+			}
+			setRunning(true)
+			if _, held := c.apply(cand, g, udpThrottled); held {
+				t.Error("previous session changed the restarted group")
+			}
+			udpCheckNetworkChanged()
+			if got := groupFixed(g); got != want {
+				t.Fatalf("after restart and network change: fixed=%q, want %q", got, want)
+			}
+		})
+	}
+}
