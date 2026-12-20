@@ -132,7 +132,7 @@ func TestUDPStallManualReselectionOwnsTheHold(t *testing.T) {
 			url := stallTestNetwork(t)
 			g, _ := stallFallback(t, "SG", url, namedProxy("Q"), namedProxy("TCP"))
 			tunnel.UpdateProxies(map[string]constant.Proxy{"SG": adapter.NewProxy(g)}, nil)
-			udpStallState.hold("SG", g, "Q", "TCP")
+			udpStallState.hold(t.Context(), "SG", g, "Q", "TCP")
 			g.ForceSet("TCP")
 			pick, want := "TCP", "TCP"
 			if event == "failed pick" {
@@ -162,12 +162,77 @@ func TestUDPStallManualReselectionOwnsTheHold(t *testing.T) {
 func TestUDPStallResetLeavesSameNamedPickOnReloadedGroup(t *testing.T) {
 	url := stallTestNetwork(t)
 	old, _ := stallFallback(t, "SG", url, namedProxy("Q"), namedProxy("TCP"))
-	udpStallState.hold("SG", old, "Q", "TCP")
+	udpStallState.hold(t.Context(), "SG", old, "Q", "TCP")
 	current, _ := stallFallback(t, "SG", url, namedProxy("Q"), namedProxy("TCP"))
 	current.ForceSet("TCP")
 	tunnel.UpdateProxies(map[string]constant.Proxy{"SG": adapter.NewProxy(current)}, nil)
 	udpStallState.releaseHolds()
 	if got := groupFixed(current); got != "TCP" {
 		t.Fatalf("reset cleared the replacement group's own selection: %q", got)
+	}
+}
+
+func TestUDPStallRechecksTrafficDuringConfirmation(t *testing.T) {
+	for _, event := range []string{"still silent", "download", "second connection", "gone", "new wait", "queued"} {
+		t.Run(event, func(t *testing.T) {
+			url := stallTestNetwork(t)
+			q := &stallTestLine{Proxy: namedProxy("Q"), kind: constant.Hysteria2, fail: true}
+			tcp := &stallTestLine{Proxy: namedProxy("TCP"), kind: constant.Vless}
+			ga, _ := stallFallback(t, "A", url, q, tcp)
+			gb, _ := stallFallback(t, "B", url, q, tcp)
+			tunnel.UpdateProxies(map[string]constant.Proxy{"A": adapter.NewProxy(ga), "B": adapter.NewProxy(gb)}, nil)
+			now := time.Unix(1_000_000, 0)
+			s := newUDPStall(func() time.Time { return now })
+			ctx := s.networkContext()
+			t.Cleanup(func() { s.reset() })
+			tick := func(conns ...stallConn) []stallSuspect {
+				now = now.Add(2 * time.Second)
+				return s.observe(ctx, conns, func(string) time.Duration { return 2 * time.Second })
+			}
+			active := stallConn{id: "first", line: "Q", up: 500}
+			other := stallConn{id: "other", line: "Z", up: 200}
+			tick(active, other)
+			batch := tick(active, other)
+			if len(batch) != 2 || batch[0].line != "Q" || batch[1].line != "Z" {
+				t.Fatalf("wrong batch: %+v", batch)
+			}
+			s.probing.Store(true)
+			answer := func() {
+				switch event {
+				case "gone":
+					tick(other)
+				case "second connection":
+					tick(active, other, stallConn{id: "second", line: "Q", down: 4 << 20})
+				case "still silent":
+					tick(active, other)
+				default:
+					active.down = 4 << 20
+					tick(active, other)
+					if event == "new wait" {
+						active.up++
+						tick(active, other)
+					}
+				}
+			}
+			if event == "queued" {
+				answer()
+			} else {
+				tcp.onDial = answer
+			}
+			confirmUDPStall(batch[0].ctx, s, batch[0].line)
+			want, dials := "", 1
+			if event == "still silent" {
+				want = "TCP"
+			}
+			if event == "queued" {
+				dials = 0
+			}
+			if groupFixed(ga) != want || groupFixed(gb) != want || tcp.dials != dials || q.dials != dials {
+				t.Fatalf("A=%q B=%q TCP=%d Q=%d, want both %q and %d dial(s)", groupFixed(ga), groupFixed(gb), tcp.dials, q.dials, want, dials)
+			}
+			if batch[1].ctx.Err() != nil || ctx.Err() != nil {
+				t.Fatal("one recovery cancelled the other line or the whole network")
+			}
+		})
 	}
 }
