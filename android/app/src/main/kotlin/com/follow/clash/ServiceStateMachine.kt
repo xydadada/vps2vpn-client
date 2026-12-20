@@ -263,13 +263,19 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
             return StartFailure.VPN_PERMISSION
         }
         return transitionLock.withLock {
-            when {
-                !isCurrent(request) -> StartFailure.SERVICE
-                host.runtime?.vpn == options.enable -> null
-                else -> transitioning(if (options.enable) Transition.START_VPN else Transition.START_PROXY) {
-                    StartFailure.SERVICE.takeUnless {
-                        host.startService(withLocalNetworkFallback(options)) && isCurrent(request)
-                    }
+            if (!isCurrent(request)) return@withLock StartFailure.SERVICE
+            val effective = withLocalNetworkFallback(options)
+            val runtime = host.runtime
+            if (runtime?.vpn == effective.enable) {
+                if (!runtime.vpn || runtime.options == effective) return@withLock null
+                // A restart can overtake its queued stop. The old TUN still has its original
+                // routes and app filter, so tear it down before binding a replacement.
+                stopLocked()
+                if (!isCurrent(request) || host.runtime != null) return@withLock StartFailure.SERVICE
+            }
+            transitioning(if (effective.enable) Transition.START_VPN else Transition.START_PROXY) {
+                StartFailure.SERVICE.takeUnless {
+                    host.startService(effective) && isCurrent(request)
                 }
             }
         }

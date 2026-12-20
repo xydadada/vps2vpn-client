@@ -160,7 +160,10 @@ private class FakeHost(override val scope: CoroutineScope) : ServiceStateHost {
         if (!startSucceeds) {
             return false
         }
-        runtime = ServiceRuntime(vpn = runsAsVpn ?: options.enable, startedAtMillis = STARTED_AT)
+        runtime = ServiceRuntime(
+            options = options.copy(enable = runsAsVpn ?: options.enable),
+            startedAtMillis = STARTED_AT,
+        )
         return true
     }
 
@@ -881,6 +884,45 @@ class ServiceStateMachineTest {
             assertEquals(RunState.STARTED, machine.runState.value)
             assertTrue(machine.captureRequestToken().running)
         }
+
+    @Test
+    fun `a restart overtaking its stop must apply the new VPN routes`() = runTest {
+        val host = FakeHost(backgroundScope)
+        val machine = ServiceStateMachine(host)
+        val original = configuredState()
+        machine.syncSharedState(original)
+        assertTrue(machine.requestStart().await())
+
+        val routes = listOf("192.0.2.0/24")
+        val edited = original.vpnOptions!!.copy(routeAddress = routes)
+        machine.syncSharedState(original.copy(vpnOptions = edited))
+        val stop = machine.requestStop()
+        val start = machine.requestStart()
+
+        assertFalse(stop.await())
+        assertTrue(start.await())
+        assertEquals(1, host.stopCalls)
+        assertEquals(2, host.startCalls)
+        assertEquals(routes, host.lastStartOptions?.routeAddress)
+        assertEquals(RunState.STARTED, machine.runState.value)
+    }
+
+    @Test
+    fun `a restart overtaking its stop can reuse an unchanged VPN`() = runTest {
+        val host = FakeHost(backgroundScope)
+        val machine = ServiceStateMachine(host)
+        machine.syncSharedState(configuredState())
+        assertTrue(machine.requestStart().await())
+
+        val stop = machine.requestStop()
+        val start = machine.requestStart()
+
+        assertFalse(stop.await())
+        assertTrue(start.await())
+        assertEquals(0, host.stopCalls)
+        assertEquals(1, host.startCalls)
+        assertEquals(RunState.STARTED, machine.runState.value)
+    }
 
     @Test
     fun `a start rebinds when the running service is not the one the options ask for`() = runTest {
