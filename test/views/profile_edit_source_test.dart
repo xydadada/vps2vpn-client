@@ -101,6 +101,11 @@ void main() {
     }
     expect(item, findsOneWidget);
     expect(
+      find.text(currentAppLocalizations.profileNotDownloaded),
+      findsOneWidget,
+    );
+    expect(find.text(0.traffic.show), findsNothing);
+    expect(
       await tester.runAsync(() async => (await original.fileForRead).exists()),
       isFalse,
     );

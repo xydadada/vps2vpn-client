@@ -360,8 +360,8 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
       if (isUrl)
         generateSection(
           items: [
-            FormRow(
-              title: appLocalizations.autoUpdate,
+            DecorationListItem(
+              title: Text(appLocalizations.autoUpdate),
               onPressed: () => _setAutoUpdate(!_autoUpdate),
               trailing: Switch(value: _autoUpdate, onChanged: _setAutoUpdate),
             ),
@@ -377,6 +377,7 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
         items: [
           _ProfileFileItem(
             fileInfoNotifier: _fileInfoNotifier,
+            remote: isUrl,
             onEdit: _editProfileFile,
             onUpload: _uploadProfileFile,
           ),
@@ -454,6 +455,51 @@ Future<void> renameProfile(
   profilesAction.putProfile(current.copyWith(label: label));
 }
 
+class _ProfileInputRow extends StatelessWidget {
+  const _ProfileInputRow({
+    required this.title,
+    required this.field,
+    this.invalid = false,
+  });
+
+  final String title;
+  final Widget Function(TextAlign alignment) field;
+  final bool invalid;
+
+  @override
+  Widget build(BuildContext context) {
+    return WidthBuilder(
+      builder: (context, width) {
+        if (width >= 368.ap(context)) {
+          return FormRow(
+            title: title,
+            invalid: invalid,
+            trailing: field(TextAlign.end),
+          );
+        }
+        return DecorationListItem(
+          invalid: invalid,
+          minVerticalPadding: 0,
+          title: Padding(
+            padding: const EdgeInsets.only(top: 10, bottom: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(title, style: context.listCaptionStyle),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  child: field(TextAlign.start),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _ProfileNameField extends StatelessWidget {
   const _ProfileNameField({
     required this.controller,
@@ -468,14 +514,19 @@ class _ProfileNameField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
-    return FormRow(
+    return _ProfileInputRow(
       title: appLocalizations.name,
       invalid: invalid,
-      trailing: FormRowTextField(
+      field: (alignment) => FormRowTextField(
+        textAlign: alignment,
         controller: controller,
         hintText: appLocalizations.required,
         textInputAction: TextInputAction.next,
-        inputFormatters: TextInputLimits.limit(TextInputLimits.name),
+        maxLines: alignment == TextAlign.start ? 2 : 1,
+        inputFormatters: [
+          FilteringTextInputFormatter.singleLineFormatter,
+          ...TextInputLimits.limit(TextInputLimits.name),
+        ],
         onChanged: onChanged,
       ),
     );
@@ -496,16 +547,21 @@ class _ProfileUrlField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
-    return FormRow(
+    return _ProfileInputRow(
       title: appLocalizations.url,
       invalid: invalid,
-      trailing: FormRowTextField(
+      field: (alignment) => FormRowTextField(
+        textAlign: alignment,
         controller: controller,
         hintText: appLocalizations.required,
         keyboardType: TextInputType.url,
         textInputAction: TextInputAction.next,
         autocorrect: false,
-        inputFormatters: TextInputLimits.limit(TextInputLimits.url),
+        maxLines: alignment == TextAlign.start ? 4 : 1,
+        inputFormatters: [
+          FilteringTextInputFormatter.singleLineFormatter,
+          ...TextInputLimits.limit(TextInputLimits.url),
+        ],
         onChanged: onChanged,
       ),
     );
@@ -520,9 +576,10 @@ class _AgeSecretKeyField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
-    return FormRow(
+    return _ProfileInputRow(
       title: appLocalizations.ageSecretKey,
-      trailing: FormRowSecretTextField(
+      field: (alignment) => FormRowSecretTextField(
+        textAlign: alignment,
         controller: controller,
         hintText: appLocalizations.optional,
         textInputAction: TextInputAction.next,
@@ -545,15 +602,16 @@ class _AutoUpdateIntervalField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
-    return FormRow(
+    return _ProfileInputRow(
       title: appLocalizations.autoUpdateInterval,
       invalid: invalid,
-      trailing: Row(
+      field: (alignment) => Row(
         mainAxisSize: MainAxisSize.min,
-        spacing: 4,
+        spacing: 8,
         children: [
           Flexible(
             child: FormRowTextField(
+              textAlign: alignment,
               controller: controller,
               hintText: appLocalizations.required,
               keyboardType: TextInputType.number,
@@ -564,10 +622,7 @@ class _AutoUpdateIntervalField extends StatelessWidget {
               onChanged: onChanged,
             ),
           ),
-          Text(
-            appLocalizations.minutes,
-            style: AppTextStyle.subheadline.of(context),
-          ),
+          Text(appLocalizations.minutes, style: context.listCaptionStyle),
         ],
       ),
     );
@@ -577,16 +632,21 @@ class _AutoUpdateIntervalField extends StatelessWidget {
 class _ProfileFileItem extends StatelessWidget {
   const _ProfileFileItem({
     required this.fileInfoNotifier,
+    required this.remote,
     required this.onEdit,
     required this.onUpload,
   });
 
   final ValueNotifier<FileInfo?> fileInfoNotifier;
+  final bool remote;
   final VoidCallback onEdit;
   final VoidCallback onUpload;
 
   Widget _buildSubtitle(BuildContext context, FileInfo fileInfo) {
     final style = context.listCaptionStyle;
+    if (remote && fileInfo.size == 0) {
+      return Text(context.appLocalizations.profileNotDownloaded, style: style);
+    }
     final lastModified = fileInfo.lastModified;
     if (lastModified == null) {
       return Text(context.appLocalizations.unknown, style: style);
@@ -629,10 +689,11 @@ class _ProfileFileItem extends StatelessWidget {
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          fileInfo.size.traffic.show,
-                          style: context.listCaptionStyle,
-                        ),
+                        if (!remote || fileInfo.size != 0)
+                          Text(
+                            fileInfo.size.traffic.show,
+                            style: context.listCaptionStyle,
+                          ),
                         const DisclosureIndicator(),
                       ],
                     ),

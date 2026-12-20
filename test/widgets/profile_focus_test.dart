@@ -166,6 +166,34 @@ void main() {
     );
   });
 
+  testWidgets(
+    'a narrow card keeps the update time beside traffic and below the name',
+    (tester) async {
+      final profile = urlProfile('Los Angeles · Premium').copyWith(
+        lastUpdateDate: DateTime.now().subtract(const Duration(minutes: 43)),
+      );
+      final container = await pumpProfiles(tester, profiles: [profile]);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.view.physicalSize = const Size(320, 720);
+      await tester.pumpAndSettle();
+      final name = tester.getRect(find.text(profile.label));
+      final time = tester.getRect(find.text('43m ago'));
+      final traffic = tester.getRect(find.text('3KB / 4KB'));
+      expect(time.top, greaterThanOrEqualTo(name.bottom));
+      expect(time.left, greaterThan(traffic.right));
+      expect(
+        tester.getRect(find.byType(SelectionBadge)).left,
+        greaterThan(name.right),
+      );
+      container.read(updatingKeysProvider.notifier).start(profile.updatingKey);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(ActivityIndicator), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('a card without traffic names its source under the title and '
       'has no subscription info button', (tester) async {
     final l = currentAppLocalizations;
