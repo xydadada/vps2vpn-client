@@ -342,6 +342,7 @@ type nodeView struct {
 	Name         string `json:"name"`
 	Type         string `json:"type"`
 	ProviderName string `json:"provider-name,omitempty"`
+	EndpointTag  string `json:"endpoint-tag,omitempty"`
 }
 
 type GeoUpdateStatus struct {

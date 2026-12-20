@@ -37,7 +37,7 @@ class ProxiesAction extends _$ProxiesAction {
   final List<_DelayTestJob> _delayTestJobs = [];
   int _visibleGroupPriority = 0;
 
-  Map<String, (String?, String?)>? _snapshotNodes;
+  Map<String, (String?, String?, String?)>? _snapshotNodes;
 
   final List<Delay> _bufferedDelays = [];
 
@@ -202,7 +202,11 @@ class ProxiesAction extends _$ProxiesAction {
         final previous = _snapshotNodes;
         final nodes = {
           for (final MapEntry(:key, :value) in snapshot.data.proxies.entries)
-            key: (value['type'] as String?, value['provider-name'] as String?),
+            key: (
+              value['type'] as String?,
+              value['provider-name'] as String?,
+              value['endpoint-tag'] as String?,
+            ),
         };
         _snapshotNodes = nodes;
         bool stillActive(String name) {

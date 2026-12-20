@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -101,6 +103,10 @@ func handleGetProxies() ProxiesData {
 	return ProxiesData{All: names, Proxies: views}
 }
 
+// Match refreshed endpoints only within this Core process. Keep the server
+// address out of the host snapshot, and keep samples across identical reloads.
+var endpointSeed = maphash.MakeSeed()
+
 // Proxy.MarshalJSON encodes each node twice, with history the host never reads.
 func proxyView(proxy constant.Proxy) any {
 	node := nodeView{
@@ -109,6 +115,9 @@ func proxyView(proxy constant.Proxy) any {
 		ProviderName: proxy.ProxyInfo().ProviderName,
 	}
 	if !isProxyGroupType(proxy.Type()) {
+		if addr := proxy.Addr(); addr != "" {
+			node.EndpointTag = strconv.FormatUint(maphash.String(endpointSeed, addr), 36)
+		}
 		return node
 	}
 	view, err := groupView(proxy)

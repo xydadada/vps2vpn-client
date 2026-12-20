@@ -1129,6 +1129,38 @@ func TestHandleGetProxiesSeesAProviderUpdate(t *testing.T) {
 	}
 }
 
+func TestProxyViewTracksEndpointWithoutPublishingIt(t *testing.T) {
+	view := func(server string, port int) string {
+		t.Helper()
+		node, err := outbound.NewSocks5(outbound.Socks5Option{
+			Name: "edge", Server: server, Port: port,
+			BasicOption: outbound.BasicOption{ProviderName: "subscription"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(proxyView(adapter.NewProxy(node)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), server) {
+			t.Fatal("node view includes server address")
+		}
+		var raw map[string]string
+		if err := json.Unmarshal(data, &raw); err != nil {
+			t.Fatal(err)
+		}
+		return raw["endpoint-tag"]
+	}
+	original := view("192.0.2.1", 443)
+	if original == "" || original != view("192.0.2.1", 443) {
+		t.Fatal("an unchanged endpoint needs a stable tag across reloads")
+	}
+	if original == view("192.0.2.2", 443) || original == view("192.0.2.1", 8443) {
+		t.Fatal("a replacement endpoint kept the previous tag")
+	}
+}
+
 func TestProxyViewKeepsWhatTheHostReads(t *testing.T) {
 	encode := func(proxy constant.Proxy) map[string]any {
 		t.Helper()

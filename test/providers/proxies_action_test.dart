@@ -369,6 +369,39 @@ void main() {
       },
     );
 
+    test(
+      'a provider can replace only the endpoint of a running probe',
+      () async {
+        final old = Completer<Delay>();
+        const stale = Delay(name: 'HK-01', url: _testUrl, value: -1);
+        const fresh = Delay(name: 'HK-01', url: _testUrl, value: 16);
+        when(() => core.testDelay(any())).thenAnswer((_) => old.future);
+        var tag = 'first';
+        when(core.getProxies).thenAnswer((_) async {
+          final data = result('Group');
+          data.proxies['HK-01']['provider-name'] = 'subscription';
+          data.proxies['HK-01']['endpoint-tag'] = tag;
+          return data;
+        });
+        final container = _delayContainer(buildContainer);
+        final action = actionOf(container);
+        await action.updateGroups();
+        final cache = container.read(delayDataSourceProvider.notifier);
+        cache.setDelay(stale);
+        await action.updateGroups();
+        expect(container.read(delayDataSourceProvider)[_testUrl]?['HK-01'], -1);
+        final probe = action.proxyDelayTest(_proxy, _testUrl);
+        tag = 'second';
+        await action.updateGroups();
+        expect(container.read(delayDataSourceProvider), isEmpty);
+        cache.setDelay(fresh);
+        old.complete(stale);
+        await probe;
+        expect(container.read(delayDataSourceProvider)[_testUrl]?['HK-01'], 16);
+        expect(container.read(pendingDelayTestsProvider), isEmpty);
+      },
+    );
+
     test('a slower refresh cannot replace newer groups', () async {
       final old = Completer<ProxiesData>();
       var calls = 0;
