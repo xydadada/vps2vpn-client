@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -109,6 +110,86 @@ void main() {
   });
 
   group('lifecycle commands', () {
+    const first = SharedState(
+      stopTip: 'stop',
+      startTip: 'start',
+      localNetworkTip: 'network',
+      currentProfileName: 'first',
+      stopText: 'stop',
+      onlyStatisticsProxy: false,
+    );
+
+    test(
+      'start observes the last state even when the first sync is slow',
+      () async {
+        final gate = Completer<void>();
+        final entered = Completer<void>();
+        String? current;
+        String? atStart;
+        mockChannel((call) async {
+          if (call.method == 'start') {
+            atStart = current;
+            return true;
+          }
+          final data = json.decode(call.arguments as String);
+          if (data['currentProfileName'] == 'first') {
+            entered.complete();
+            await gate.future;
+          }
+          current = data['currentProfileName'] as String;
+          return '';
+        });
+        final service = Service();
+        final slow = service.syncState(first);
+        await entered.future;
+        final fresh = service.syncState(
+          first.copyWith(currentProfileName: 'new'),
+        );
+        final start = service.start();
+        await Future<void>.delayed(Duration.zero);
+        gate.complete();
+        await Future.wait([slow, fresh]);
+        expect(await start, isTrue);
+        expect(atStart, 'new');
+        expect(current, 'new');
+      },
+    );
+
+    test('a stop preempts a start waiting for Android state', () async {
+      final gate = Completer<String>();
+      mockChannel((call) async {
+        if (call.method == 'syncState') return gate.future;
+        return true;
+      });
+      final service = Service();
+      final sync = service.syncState(first);
+      final start = service.start();
+      final stop = service.stop();
+      await Future<void>.delayed(Duration.zero);
+      final stopped = calls.any((call) => call.method == 'stop');
+      gate.complete('');
+      await sync;
+      expect(await stop, isTrue);
+      expect(stopped, isTrue);
+      expect(await start, isFalse);
+      expect(calls.any((call) => call.method == 'start'), isFalse);
+    });
+
+    test('a rejected sync blocks stale settings until a good sync', () async {
+      var reject = true;
+      mockChannel((call) async {
+        if (call.method == 'syncState') return reject ? 'invalid' : '';
+        return true;
+      });
+      final service = Service();
+      expect(await service.syncState(first), 'invalid');
+      expect(await service.start(), isFalse);
+      expect(calls.map((call) => call.method), ['syncState', 'stop']);
+      reject = false;
+      expect(await service.syncState(first), isEmpty);
+      expect(await service.start(), isTrue);
+    });
+
     test('start and stop report the platform result', () async {
       mockChannel((call) async => call.method == 'start');
 
@@ -156,7 +237,7 @@ void main() {
     });
 
     test('syncState sends the encoded shared state', () async {
-      mockChannel((_) async => 'ok');
+      mockChannel((_) async => '');
       const state = SharedState(
         stopTip: 'stopTip',
         startTip: 'startTip',
@@ -166,7 +247,7 @@ void main() {
         onlyStatisticsProxy: true,
       );
 
-      expect(await Service().syncState(state), 'ok');
+      expect(await Service().syncState(state), isEmpty);
 
       final sent = json.decode(calls.single.arguments as String);
       expect(sent['currentProfileName'], 'profile');
