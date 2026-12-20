@@ -301,6 +301,56 @@ class ServiceStateMachineTest {
     }
 
     @Test
+    fun `a fresh Flutter start with a settled VPN must adopt updated routes`() = runTest {
+        val host = FakeHost(backgroundScope)
+        val machine = ServiceStateMachine(host)
+        val original = configuredState()
+        machine.syncSharedState(original)
+        assertTrue(machine.requestStart().await())
+        val routes = listOf("192.0.2.0/24")
+        val edited = original.vpnOptions!!.copy(routeAddress = routes)
+        machine.syncSharedState(original.copy(vpnOptions = edited))
+        assertTrue(machine.requestStart().await())
+        assertEquals(routes, host.runtime?.options?.routeAddress)
+        assertEquals(1, host.stopCalls)
+        assertEquals(2, host.startCalls)
+    }
+
+    @Test
+    fun `reattaching to the same fallback tunnel does not prompt or notify again`() = runTest {
+        val host = FakeHost(backgroundScope)
+        host.localNetworkPermissionGranted = false
+        val machine = ServiceStateMachine(host)
+        machine.syncSharedState(configuredState(stack = "system"))
+        assertTrue(machine.requestStart().await())
+        assertEquals("gvisor", host.runtime?.options?.stack)
+        val token = machine.captureRequestToken()
+        host.app = FakeApp(notificationGranted = false)
+
+        assertTrue(machine.requestStart().await())
+        assertTrue(machine.captureRequestToken() === token)
+        assertEquals(1, host.toasts.count { it == configuredState().localNetworkTip })
+        assertEquals(1, host.startCalls)
+        assertEquals(0, host.stopCalls)
+    }
+
+    @Test
+    fun `reattaching after local network access is granted can restore the requested stack`() = runTest {
+        val host = FakeHost(backgroundScope)
+        host.localNetworkPermissionGranted = false
+        val machine = ServiceStateMachine(host)
+        machine.syncSharedState(configuredState(stack = "mixed"))
+        assertTrue(machine.requestStart().await())
+        assertEquals("gvisor", host.runtime?.options?.stack)
+
+        host.localNetworkPermissionGranted = true
+        assertTrue(machine.requestStart().await())
+        assertEquals("mixed", host.runtime?.options?.stack)
+        assertEquals(2, host.startCalls)
+        assertEquals(1, host.stopCalls)
+    }
+
+    @Test
     fun `a start that changes the service kind is refused down to STOPPED`() = runTest {
         val host = FakeHost(backgroundScope)
         val machine = ServiceStateMachine(host)

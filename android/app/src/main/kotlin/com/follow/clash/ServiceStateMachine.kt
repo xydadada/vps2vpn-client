@@ -153,9 +153,14 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
         applySharedState()
     }
 
-    // No new request for a settled run: one refused at a prompt would take the service down.
-    private fun isStartedAs(options: VpnOptions?): Boolean =
-        runState.value == RunState.STARTED && host.runtime?.vpn == options?.enable
+    // Flutter can attach to a surviving VPN and start again without a stop. Only skip
+    // the prompts if the existing tunnel already implements the requested settings.
+    private fun isStartedAs(options: VpnOptions?): Boolean {
+        if (runState.value != RunState.STARTED || options == null) return false
+        val runtime = host.runtime ?: return false
+        if (!options.enable) return !runtime.vpn
+        return runtime.vpn && runtime.options == withLocalNetworkFallback(options, notify = false)
+    }
 
     // The intent is claimed before the Core is set up, so a second action that lands meanwhile
     // toggles this start off instead of racing a second setup against it.
@@ -282,13 +287,13 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
     }
 
     // system/mixed hand TCP to the kernel via the tun subnet, which Android 17 gates as local network.
-    private fun withLocalNetworkFallback(options: VpnOptions): VpnOptions {
+    private fun withLocalNetworkFallback(options: VpnOptions, notify: Boolean = true): VpnOptions {
         if (!options.enable || options.stack !in KERNEL_TCP_STACKS ||
             host.isLocalNetworkPermissionGranted()
         ) {
             return options
         }
-        host.showToast(sharedState.localNetworkTip)
+        if (notify) host.showToast(sharedState.localNetworkTip)
         return options.copy(stack = FALLBACK_STACK)
     }
 
