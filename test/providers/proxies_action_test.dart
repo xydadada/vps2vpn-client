@@ -319,6 +319,56 @@ void main() {
       expect(container.read(pendingDelayTestsProvider), isEmpty);
     });
 
+    test(
+      'a late probe cannot overwrite a same-name protocol replacement',
+      () async {
+        final started = Completer<void>();
+        final old = Completer<Delay>();
+        const proxy = Proxy(name: 'HK-01', type: 'ss');
+        const newer = Proxy(name: 'HK-01', type: 'Vless');
+        const fresh = Delay(name: 'HK-01', url: _testUrl, value: 16);
+        const stale = Delay(name: 'HK-01', url: _testUrl, value: -1);
+        when(() => core.testDelay(any())).thenAnswer((_) {
+          if (started.isCompleted) return Future.value(fresh);
+          started.complete();
+          return old.future;
+        });
+        var data = result('New');
+        when(core.getProxies).thenAnswer((_) async => data);
+        final container = _delayContainer(buildContainer);
+        final action = actionOf(container);
+        await action.updateGroups();
+        final probe = action.proxyDelayTest(proxy, _testUrl);
+        await started.future;
+        container.read(delayDataSourceProvider.notifier).setDelays(const [
+          Delay(name: 'HK-01', url: 'https://other.test', value: 45),
+          Delay(name: 'New', url: _testUrl, value: 19),
+        ]);
+        action.setDelay(stale);
+        data = result('New').copyWith(
+          proxies: {
+            ...result('New').proxies,
+            'HK-01': <String, dynamic>{'name': 'HK-01', 'type': 'Vless'},
+          },
+        );
+        await action.updateGroups();
+        expect(container.read(groupsProvider).single.all.single.type, 'Vless');
+        expect(container.read(delayDataSourceProvider), {
+          _testUrl: {'New': 19},
+        });
+        await action.proxyDelayTest(newer, _testUrl);
+        action.setDelay(stale);
+        expect(container.read(delayDataSourceProvider)[_testUrl]?['HK-01'], 16);
+        old.complete(stale);
+        await probe;
+        expect(container.read(delayDataSourceProvider)[_testUrl], {
+          'HK-01': 16,
+          'New': 19,
+        });
+        expect(container.read(pendingDelayTestsProvider), isEmpty);
+      },
+    );
+
     test('a slower refresh cannot replace newer groups', () async {
       final old = Completer<ProxiesData>();
       var calls = 0;

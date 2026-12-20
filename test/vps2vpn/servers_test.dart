@@ -394,6 +394,52 @@ void main() {
     },
   );
 
+  testWidgets('direct remains available but never wins the fastest badge', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const url = 'https://example.org/';
+    const group = Group(
+      name: 'Main',
+      hidden: false,
+      type: GroupType.Selector,
+      testUrl: url,
+      all: [
+        Proxy(name: 'Only VPN', type: 'Vless'),
+        Proxy(name: 'DIRECT', type: 'Direct'),
+      ],
+    );
+    final container = await _pumpPage(
+      tester,
+      groups: const [group],
+      published: true,
+    );
+    container.read(delayDataSourceProvider.notifier).setDelays(const [
+      Delay(name: 'Only VPN', url: url, value: 85),
+      Delay(name: 'DIRECT', url: url, value: 10),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('10 ms'), findsOneWidget);
+    expect(find.text('85 ms'), findsOneWidget);
+    expect(find.text('Fastest'), findsOneWidget);
+    expect(find.byKey(const ValueKey('DIRECT')).hitTestable(), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('Only VPN')),
+        matching: find.text('Fastest'),
+      ),
+      findsOneWidget,
+    );
+    container
+        .read(delayDataSourceProvider.notifier)
+        .setDelay(const Delay(name: 'Only VPN', url: url, value: -1));
+    await tester.pumpAndSettle();
+    expect(find.text('Fastest'), findsNothing);
+    expect(find.text('10 ms'), findsOneWidget);
+  });
+
   testWidgets('sorting follows the inner selection and its test URL', (
     tester,
   ) async {

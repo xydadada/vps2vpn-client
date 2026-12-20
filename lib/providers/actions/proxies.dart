@@ -37,7 +37,7 @@ class ProxiesAction extends _$ProxiesAction {
   final List<_DelayTestJob> _delayTestJobs = [];
   int _visibleGroupPriority = 0;
 
-  Set<String>? _snapshotNames;
+  Map<String, (String?, String?)>? _snapshotNodes;
 
   final List<Delay> _bufferedDelays = [];
 
@@ -61,13 +61,13 @@ class ProxiesAction extends _$ProxiesAction {
     });
     ref.listen(currentProfileIdProvider, (_, _) {
       _groupRefresh++;
-      _snapshotNames = null;
+      _snapshotNodes = null;
       _cancelProxySelections();
     });
     ref.listen(coreStatusProvider, (_, next) {
       if (next != CoreStatus.connected) {
         _groupRefresh++;
-        _snapshotNames = null;
+        _snapshotNodes = null;
         cancelDelayTests();
       }
     });
@@ -199,22 +199,28 @@ class ProxiesAction extends _$ProxiesAction {
       if (!current()) return;
       if (snapshot != null && snapshot.groups.isNotEmpty) {
         // The Core also knows about nodes outside the displayed groups.
-        final proxies = snapshot.data.proxies;
-        _snapshotNames = proxies.keys.toSet();
+        final previous = _snapshotNodes;
+        final nodes = {
+          for (final MapEntry(:key, :value) in snapshot.data.proxies.entries)
+            key: (value['type'] as String?, value['provider-name'] as String?),
+        };
+        _snapshotNodes = nodes;
+        bool stillActive(String name) {
+          final node = nodes[name];
+          final old = previous?[name];
+          return node != null && (old == null || old == node);
+        }
+
         for (final job in _delayTestJobs) {
           for (final target in job.targets) {
             if (job.held.contains(target.key) &&
-                !proxies.containsKey(target.proxyName)) {
+                !stillActive(target.proxyName)) {
               job.retired.add(target.key);
             }
           }
         }
-        _bufferedDelays.removeWhere(
-          (delay) => !proxies.containsKey(delay.name),
-        );
-        ref
-            .read(delayDataSourceProvider.notifier)
-            .retainProxies(proxies.containsKey);
+        _bufferedDelays.removeWhere((delay) => !stillActive(delay.name));
+        ref.read(delayDataSourceProvider.notifier).retainProxies(stillActive);
       }
       ref.read(groupsProvider.notifier).value = ProfileGroups(
         profile,
@@ -298,7 +304,7 @@ class ProxiesAction extends _$ProxiesAction {
   }
 
   void _bufferDelay(Delay delay) {
-    if (_snapshotNames?.contains(delay.name) == false) return;
+    if (_snapshotNodes?.containsKey(delay.name) == false) return;
     _bufferedDelays.add(delay);
     _scheduleDelayFlush();
   }

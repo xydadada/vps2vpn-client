@@ -584,6 +584,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     final eligible = [
       for (final proxy in shown)
         if (!_isPinned(proxy.name) &&
+            !vpsBuiltinOutbound(proxy.name) &&
             (!_isGroupType(proxy.type) || servers.contains(proxy.name)) &&
             status[proxy.name]?.state != VpsNodeState.maintenance)
           proxy.name,
