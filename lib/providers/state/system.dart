@@ -270,11 +270,13 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
   );
   final vpnSetting = ref.watch(vpnSettingProvider);
   final safeMode = ref.watch(safeModeProvider);
-  final routeAddress = ref.watch(vpnRouteAddressProvider.future);
   final modules = ref.watch(mitmModuleNetworkProvider.future);
   final tun = clashConfig.tun;
   final enabled = vpnSetting.enable && !safeMode;
-  final routes = await routeAddress;
+  // ProxyService never installs routes. Revalidate them when VPN is enabled.
+  final routes = enabled
+      ? await ref.watch(vpnRouteAddressProvider.future)
+      : const <String>[];
   if (enabled &&
       !vpnSetting.ipv6 &&
       routes.isNotEmpty &&

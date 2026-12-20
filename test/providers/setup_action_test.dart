@@ -631,6 +631,41 @@ void main() {
   });
 
   group('running vpn options', () {
+    test(
+      'Android proxy-only starts with excluded routes but VPN still refuses them',
+      () async {
+        markInitialized();
+        final setup = container.read(setupActionProvider.notifier);
+        container
+            .read(patchClashConfigProvider.notifier)
+            .update(
+              (state) => state.copyWith(
+                tun: const Tun(routeExcludeAddress: ['0.0.0.0/0', '::/0']),
+              ),
+            );
+        container
+            .read(vpnSettingProvider.notifier)
+            .update((state) => state.copyWith(enable: false));
+
+        await setup.setRunning(true);
+        expect(action.coreRunningCalls, [true]);
+        expect(container.read(runningVpnOptionsProvider)?.enable, isFalse);
+        expect(container.read(sharedStateProvider).vpnOptions?.enable, isFalse);
+        await setup.setRunning(false);
+
+        container
+            .read(vpnSettingProvider.notifier)
+            .update((state) => state.copyWith(enable: true));
+        await expectLater(
+          setup.setRunning(true),
+          throwsA(isA<InvalidVpnRoutes>()),
+        );
+        expect(container.read(sharedStateProvider).vpnOptions, isNull);
+        expect(action.coreRunningCalls, [true, false]);
+        expect(container.read(isStartProvider), isFalse);
+      },
+    );
+
     test('a start keeps what the service starts with until a stop', () async {
       markInitialized();
       final setup = container.read(setupActionProvider.notifier);
