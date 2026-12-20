@@ -666,6 +666,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
       });
     }
     _shownOrder = [for (final proxy in proxies) proxy.name];
+    final titleSize = MediaQuery.textScalerOf(context).scale(14);
     return VpsPage(
       title: tr(context, '节点', 'Nodes'),
       subtitle: selectable
@@ -706,11 +707,11 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
       // subscription no longer mounts every card at once (#197).
       lazy: (
         count: (width) {
-          final cols = vpsNodeColumns(width);
+          final cols = vpsNodeColumns(width, titleSize: titleSize);
           return (proxies.length + cols - 1) ~/ cols;
         },
         builder: (context, row, width) {
-          final cols = vpsNodeColumns(width);
+          final cols = vpsNodeColumns(width, titleSize: titleSize);
           final w = (width - 12 * (cols - 1)) / cols;
           final start = row * cols;
           final end = min(start + cols, proxies.length);
@@ -790,7 +791,11 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
 }
 
 /// Cards per row for a content column [width] wide.
-int vpsNodeColumns(double width) => width >= 820 ? 3 : (width >= 520 ? 2 : 1);
+int vpsNodeColumns(double width, {double titleSize = 14}) {
+  // Keep room for about ten full-width characters as text gets larger.
+  final extra = max(0.0, titleSize - 14) * 10;
+  return width >= 820 + 3 * extra ? 3 : (width >= 520 + 2 * extra ? 2 : 1);
+}
 
 class _SortPill extends StatelessWidget {
   const _SortPill({required this.byLatency, required this.onChanged});
@@ -1231,7 +1236,7 @@ class _ProxyCard extends ConsumerWidget {
       highlight: selected,
       selected: selected,
       radius: VpsRadius.medium,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
       child: Opacity(
         opacity: down ? 0.55 : 1,
         child: Row(
@@ -1251,7 +1256,7 @@ class _ProxyCard extends ConsumerWidget {
                 children: [
                   Text(
                     shown.name,
-                    maxLines: 2,
+                    maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     style: vpsText(p, size: 14, weight: FontWeight.w600),
                   ),
@@ -1302,9 +1307,7 @@ class _ProxyCard extends ConsumerWidget {
               ),
             ),
             const SizedBox(width: 8),
-            // Signal bars, as on a phone: three for fast, one for slow, none
-            // for no answer. Read before the number.
-            _Bars(
+            _DelayCell(
               level: switch (delay) {
                 null || 0 => -1,
                 < 0 => 0,
@@ -1312,11 +1315,6 @@ class _ProxyCard extends ConsumerWidget {
                 < 500 => 2,
                 _ => 1,
               },
-              color: delayColor,
-              off: p.line,
-            ),
-            const SizedBox(width: 8),
-            _DelayCell(
               testing: delay == 0,
               text: delayText,
               color: delayColor,
@@ -1386,16 +1384,18 @@ extension on _ProxyCard {
   }
 }
 
-/// A node's delay. Pointing at it offers a test of this node alone; while a
-/// test runs a placeholder breathes where the number will land.
+/// The bars and delay share one target, including while a probe is running.
+/// Hover replaces only the bars so the reading stays visible.
 class _DelayCell extends StatefulWidget {
   const _DelayCell({
+    required this.level,
     required this.testing,
     required this.text,
     required this.color,
     required this.onRetest,
   });
 
+  final int level;
   final bool testing;
   final String text;
   final Color color;
@@ -1413,23 +1413,13 @@ class _DelayCellState extends State<_DelayCell> {
     final p = VpsPalette.of(context);
     final Widget shown = widget.testing
         ? const VpsSkeleton(key: ValueKey('testing'), width: 34, height: 10)
-        : _hover
-        ? VpsIconView(
-            key: const ValueKey('retest'),
-            VpsIcon.refresh,
-            size: 15,
-            color: p.soft,
-          )
-        // "2504 ms" no longer breaks onto two lines in its 52 dp column (#398).
         : FittedBox(
             key: ValueKey(widget.text),
             fit: BoxFit.scaleDown,
-            alignment: Alignment.centerRight,
             child: Text(
               widget.text,
               maxLines: 1,
               softWrap: false,
-              textAlign: TextAlign.right,
               style: vpsText(
                 p,
                 size: 12.5,
@@ -1444,14 +1434,37 @@ class _DelayCellState extends State<_DelayCell> {
       child: VpsPressable(
         onTap: widget.testing ? null : widget.onRetest,
         semanticLabel: tr(context, '重测这个节点', 'Test this node again'),
-        child: SizedBox(
-          width: 52,
-          height: 44,
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: AnimatedSwitcher(
-              duration: vpsTime(context, VpsMotion.medium),
-              child: shown,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: SizedBox(
+            width: MediaQuery.textScalerOf(context).scale(52).clamp(56.0, 70.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              spacing: 4,
+              children: [
+                SizedBox(
+                  height: 16,
+                  child: Center(
+                    child: _hover && !widget.testing
+                        ? VpsIconView(
+                            key: const ValueKey('retest'),
+                            VpsIcon.refresh,
+                            size: 15,
+                            color: p.soft,
+                          )
+                        : _Bars(
+                            level: widget.level,
+                            color: widget.color,
+                            off: p.line,
+                          ),
+                  ),
+                ),
+                AnimatedSwitcher(
+                  duration: vpsTime(context, VpsMotion.medium),
+                  child: shown,
+                ),
+              ],
             ),
           ),
         ),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:fl_clash/common/preferences.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -38,6 +39,15 @@ class _Proxies extends ProxiesAction {
 class _HeldProxies extends _Proxies {
   final runs = <Completer<void>>[];
   final batches = <List<String>>[];
+  final picks = <String>[];
+
+  @override
+  Future<void> changeProxy({
+    required String groupName,
+    required String proxyName,
+  }) async {
+    picks.add(proxyName);
+  }
 
   _HeldProxies() {
     addTearDown(() {
@@ -726,12 +736,78 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('signal bars, hover and a busy retest never select a node', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final held = _HeldProxies();
+    final container = await _pumpPage(
+      tester,
+      proxies: () => held,
+      settle: false,
+      selected: 'Bravo',
+      groups: const [
+        Group(
+          name: 'Main',
+          type: GroupType.Selector,
+          all: [
+            Proxy(name: 'Alpha', type: 'Vless'),
+            Proxy(name: 'Bravo', type: 'Vless'),
+          ],
+        ),
+      ],
+    );
+    final url = container.read(realTestUrlProvider());
+    Future<void> showDelay(int value) async {
+      container
+          .read(delayDataSourceProvider.notifier)
+          .setDelay(Delay(name: 'Alpha', url: url, value: value));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    held.runs.single.complete();
+    await showDelay(52);
+    final number = find.text('52 ms');
+    final bars = tester.getCenter(number) - const Offset(0, 18);
+    await tester.tapAt(bars);
+    await tester.pump();
+    expect(held.batches.last, ['Alpha']);
+    expect(held.picks, isEmpty);
+    final count = held.batches.length;
+    await showDelay(0);
+    await tester.tapAt(bars);
+    await tester.pump();
+    expect(held.batches, hasLength(count));
+    expect(held.picks, isEmpty);
+    held.runs.last.complete();
+    await showDelay(52);
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(bars);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('retest')), findsOneWidget);
+    expect(number, findsOneWidget);
+    await tester.tap(number);
+    expect(held.batches, hasLength(count + 1));
+    expect(held.picks, isEmpty);
+    await tester.tap(find.text('Alpha'));
+    expect(held.picks, ['Alpha']);
+  });
+
   test('one to three cards per row, as before', () {
     expect(vpsNodeColumns(300), 1);
     expect(vpsNodeColumns(519), 1);
     expect(vpsNodeColumns(520), 2);
     expect(vpsNodeColumns(819), 2);
     expect(vpsNodeColumns(820), 3);
+    expect(vpsNodeColumns(600, titleSize: 21), 1);
+    expect(vpsNodeColumns(900, titleSize: 21), 2);
+    expect(vpsNodeColumns(1100, titleSize: 21), 3);
   });
 
   group("a server's lines fold into its group", () {
