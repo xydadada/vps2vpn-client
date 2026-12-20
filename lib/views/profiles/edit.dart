@@ -28,6 +28,8 @@ class EditProfileView extends ConsumerStatefulWidget {
 }
 
 class _EditProfileViewState extends ConsumerState<EditProfileView> {
+  late final Profile _opened;
+  late final Object? _source;
   late final TextEditingController _labelController;
   late final TextEditingController _urlController;
   late final TextEditingController _ageSecretKeyController;
@@ -41,6 +43,10 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
   @override
   void initState() {
     super.initState();
+    _opened = widget.profile;
+    _source = _opened.type == ProfileType.url
+        ? ref.read(profilesProvider.notifier).sourceIdentity(_opened.id)
+        : null;
     _labelController = TextEditingController(text: widget.profile.label);
     _urlController = TextEditingController(text: widget.profile.url);
     _ageSecretKeyController = TextEditingController(
@@ -55,12 +61,12 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
   }
 
   Future<void> _updateFileInfo() async {
-    final file = await widget.profile.file;
+    final file = await _opened.fileForRead;
     final fileInfo = await file.getFileInfo();
     if (!mounted) {
       return;
     }
-    _fileInfoNotifier.value = fileInfo;
+    _fileInfoNotifier.value = fileInfo ?? const FileInfo(size: 0);
   }
 
   ({_ProfileField field, String message})? _issue(
@@ -122,51 +128,82 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
       });
       return;
     }
-    final current =
-        ref.read(profilesProvider).getProfile(widget.profile.id) ??
-        widget.profile;
-    final interval = int.tryParse(_autoUpdateDurationController.text);
-    final autoUpdateDuration = interval != null && interval > 0
-        ? Duration(minutes: interval)
-        : current.autoUpdateDuration;
-    var profile = current.copyWith(
-      url: _urlController.text,
-      ageSecretKey: _ageSecretKeyController.text.trim(),
-      label: _labelController.text,
-      autoUpdate: _autoUpdate,
-      autoUpdateDuration: autoUpdateDuration,
-      userAutoUpdateDuration:
-          current.userAutoUpdateDuration ||
-          autoUpdateDuration.inMinutes !=
-              widget.profile.autoUpdateDuration.inMinutes,
-    );
-    final profilesAction = ref.read(profilesActionProvider.notifier);
     final appLocalizations = context.appLocalizations;
-    final hasUpdate =
-        current.url != profile.url ||
-        current.ageSecretKey != profile.ageSecretKey;
-    if (_fileData != null) {
-      if (profile.type == ProfileType.url && _autoUpdate) {
-        final res = await dialogs.showMessage(
-          title: appLocalizations.tip,
-          message: TextSpan(text: appLocalizations.profileHasUpdate),
-        );
-        if (res == true) {
-          profile = profile.copyWith(autoUpdate: false);
-        }
+    final owner = ref.read(profilesProvider.notifier);
+    final profilesAction = ref.read(profilesActionProvider.notifier);
+    final key = _ageSecretKeyController.text.trim();
+    final url = _urlController.text;
+    final label = _labelController.text;
+    final autoUpdate = _autoUpdate;
+    final interval = int.tryParse(_autoUpdateDurationController.text);
+    final intervalEdited =
+        interval != null &&
+        interval > 0 &&
+        interval != _opened.autoUpdateDuration.inMinutes;
+    final fileData = _fileData;
+    final sourceEdited = url != _opened.url || key != _opened.ageSecretKey;
+    var disableAutoUpdate = false;
+
+    Profile? mergeEdits() {
+      if (!mounted) return null;
+      final current = ref.read(profilesProvider).getProfile(_opened.id);
+      if (current == null || current.type != _opened.type) return null;
+      if ((sourceEdited || fileData != null) &&
+          (current.url != _opened.url ||
+              current.ageSecretKey != _opened.ageSecretKey ||
+              (_source != null &&
+                  !identical(owner.sourceIdentity(_opened.id), _source)))) {
+        return null;
       }
-      final savedProfile = await globalState.safeRun(
-        () => profile.saveFile(
-          _fileData!,
+      return current.copyWith(
+        url: sourceEdited ? url : current.url,
+        ageSecretKey: sourceEdited ? key : current.ageSecretKey,
+        label: label == _opened.label ? current.label : label,
+        autoUpdate:
+            !disableAutoUpdate &&
+            (autoUpdate == _opened.autoUpdate
+                ? current.autoUpdate
+                : autoUpdate),
+        autoUpdateDuration: intervalEdited
+            ? Duration(minutes: interval)
+            : current.autoUpdateDuration,
+        userAutoUpdateDuration:
+            current.userAutoUpdateDuration || intervalEdited,
+      );
+    }
+
+    final profile = mergeEdits();
+    if (profile == null) {
+      dialogs.showBanner(appLocalizations.profileEditConflict);
+      return;
+    }
+    if (fileData != null) {
+      if (profile.type == ProfileType.url && profile.autoUpdate) {
+        disableAutoUpdate =
+            await dialogs.showMessage(
+              title: appLocalizations.tip,
+              message: TextSpan(text: appLocalizations.profileHasUpdate),
+            ) ==
+            true;
+        if (!mounted) return;
+      }
+      Profile checked() =>
+          mergeEdits() ??
+          (throw MessageException(appLocalizations.profileEditConflict));
+      final saved = await globalState.safeRun(() async {
+        final result = await checked().saveFile(
+          fileData,
           validate: (path, key) =>
               ref.read(coreHandlerProvider).validateProfile(path, key),
-        ),
-      );
-      if (savedProfile == null) {
-        return;
-      }
-      profilesAction.putProfile(savedProfile);
-    } else if (!hasUpdate) {
+          checkCommit: checked,
+        );
+        profilesAction.putProfile(
+          checked().copyWith(lastUpdateDate: result.lastUpdateDate),
+        );
+        return true;
+      });
+      if (saved != true) return;
+    } else if (!sourceEdited) {
       profilesAction.putProfile(profile);
     } else {
       unawaited(

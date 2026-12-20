@@ -405,11 +405,12 @@ class ProfileItem extends ConsumerWidget {
   Future<void> _handleExportFile(BuildContext context) async {
     final appLocalizations = context.appLocalizations;
     final res = await globalState.safeRun<bool>(() async {
-      final mFile = await profile.file;
-      final value = await picker.saveFile(
-        profile.exportFileName,
-        mFile.readAsBytesSync(),
-      );
+      final mFile = await profile.fileForRead;
+      final bytes = await mFile.readAsBytes();
+      if (bytes.isEmpty && profile.type == ProfileType.url) {
+        throw MessageException(appLocalizations.subscriptionEmpty);
+      }
+      final value = await picker.saveFile(profile.exportFileName, bytes);
       if (value == null) return false;
       return true;
     }, title: appLocalizations.tip);

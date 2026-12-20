@@ -200,15 +200,20 @@ class ProfilesAction extends _$ProfilesAction {
     );
   }
 
-  Future<void> updateProfiles() async {
-    for (final id in [
-      for (final profile in ref.read(profilesProvider)) profile.id,
-    ]) {
-      final profile = ref.read(profilesProvider).getProfile(id);
-      if (profile == null || profile.type != ProfileType.url) continue;
-      await updateProfile(profile, showLoading: true);
-    }
-  }
+  Future<void> updateProfiles() => globalState.batchRun(
+    [
+      for (final profile in ref.read(profilesProvider))
+        if (profile.type == ProfileType.url) profile,
+    ],
+    (profile) async {
+      final current = ref.read(profilesProvider).getProfile(profile.id);
+      if (current == null || current.type != ProfileType.url) return;
+      await updateProfile(current, showLoading: true);
+    },
+    label: (profile) => profile.realLabel,
+    concurrency: 1,
+    tag: null,
+  );
 
   /// Fetches the subscription again from its source as stored now: a queued
   /// refresh that captured an older link never brings that link back (#79).

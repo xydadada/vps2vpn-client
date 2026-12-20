@@ -381,6 +381,7 @@
   "dialog": "对话框",
   "cancel": "取消",
   "fileIsUpdate": "文件有修改，是否保存修改",
+  "profileEditConflict": "配置已更改或删除，请重新打开配置后再保存。",
   "profileHasUpdate": "配置文件已经修改，是否关闭自动更新？",
   "hasCacheChange": "是否缓存修改",
   "copySuccess": "复制成功",

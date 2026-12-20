@@ -189,14 +189,18 @@ extension ProfileExtension on Profile {
 
   String get updatingKey => 'profile_$id';
 
-  Future<bool> get waitsForFirstDownload async =>
-      type == ProfileType.url && !await (await _getFile(false)).exists();
+  Future<File> get fileForRead => _getFile(false);
+
+  Future<bool> get waitsForFirstDownload async {
+    if (type != ProfileType.url) return false;
+    final stat = await (await fileForRead).stat();
+    return stat.type == FileSystemEntityType.notFound || stat.size == 0;
+  }
 
   Future<File> _getFile([bool autoCreate = true]) async {
     final path = await appPath.getProfilePath(id.toString());
     final file = File(path);
-    final isExists = await file.exists();
-    if (!isExists && autoCreate) {
+    if (autoCreate && !await file.exists()) {
       return file.create(recursive: true);
     }
     return file;
@@ -259,7 +263,7 @@ extension ProfileExtension on Profile {
     required ValidateConfig validate,
     void Function()? checkCommit,
   }) async {
-    final mFile = await _getFile(false);
+    final mFile = await fileForRead;
     final tempFile = File('${mFile.path}.$pid.$uniqueId.tmp');
     try {
       await tempFile.parent.create(recursive: true);

@@ -939,13 +939,24 @@ class SetupAction extends _$SetupAction {
       );
     }
 
-    // A refresh failure is surfaced by safeRun; setup keeps the old profile.
     if (missing != null) {
-      await globalState.safeRun(
-        () => ref
-            .read(profilesActionProvider.notifier)
-            .downloadMissingProfile(missing),
-      );
+      final ready = await globalState.safeRun(() async {
+        try {
+          await ref
+              .read(profilesActionProvider.notifier)
+              .downloadMissingProfile(missing);
+          return true;
+        } catch (error) {
+          if (stillSelected() && missing.type == ProfileType.url) {
+            _rejectedReason = userFacingErrorMessage(
+              error,
+              currentAppLocalizations,
+            );
+          }
+          rethrow;
+        }
+      });
+      if (ready != true) return _SetupTaskResult.failed;
     }
     if (!stillSelected()) return _SetupTaskResult.failed;
     final requestedTun = ref.read(patchClashConfigProvider).tun.enable;

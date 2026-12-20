@@ -1183,6 +1183,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get fileIsUpdate => '文件有修改，是否保存修改';
 
   @override
+  String get profileEditConflict => '配置已更改或删除，请重新打开配置后再保存。';
+
+  @override
   String get profileHasUpdate => '配置文件已经修改，是否关闭自动更新？';
 
   @override

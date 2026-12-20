@@ -450,6 +450,54 @@ void main() {
     expect(await (await saved.file).readAsString(), 'proxies: [new]');
   });
 
+  testWidgets(
+    'update all reports failures and still refreshes later subscriptions',
+    (tester) async {
+      await pumpHost(tester);
+      final first = Profile.normal(
+        label: 'First',
+        url: 'https://sub.example.invalid/old',
+      );
+      final last = Profile.normal(
+        label: 'Last',
+        url: 'https://sub.example.invalid/current',
+      );
+      container.read(profilesProvider.notifier)
+        ..put(first)
+        ..put(Profile.normal(label: 'Local'))
+        ..put(last);
+      final fetched = <String>[];
+      final adapter = _UrlAdapter((url) async {
+        fetched.add(url);
+        return url == first.url ? '' : 'proxies: [current]';
+      });
+      final clashAdapter = request.clashDio.httpClientAdapter;
+      final directAdapter = request.directDio.httpClientAdapter;
+      addTearDown(() {
+        request.clashDio.httpClientAdapter = clashAdapter;
+        request.directDio.httpClientAdapter = directAdapter;
+      });
+      request
+        ..attach(container.read)
+        ..clashDio.httpClientAdapter = adapter
+        ..directDio.httpClientAdapter = adapter;
+      final action = container.read(profilesActionProvider.notifier);
+      await tester.runAsync(action.updateProfiles);
+      await tester.pump();
+      final l10n = currentAppLocalizations;
+      expect(fetched, [first.url, last.url]);
+      expect(
+        find.text(l10n.failedItem('First', l10n.subscriptionEmpty)),
+        findsOne,
+      );
+      expect(
+        container.read(profilesProvider).getProfile(last.id)?.lastUpdateDate,
+        isNotNull,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   group('profile file commit', () {
     late Profile original;
     late Profiles owner;
@@ -649,6 +697,18 @@ void main() {
       expect(await refresh, isFalse);
       expect(await file.readAsString(), 'proxies: [current]');
       await pumpEventQueue();
+    });
+
+    test('a zero-byte placeholder is downloaded once and replaced', () async {
+      final file = await original.file;
+      expect(await file.length(), 0);
+      final download = actions.downloadMissingProfile(original);
+      await validating.future;
+      release.complete(null);
+      expect((await download)?.lastUpdateDate, isNotNull);
+      expect(await file.readAsString(), 'proxies: [stale]');
+      expect(await actions.downloadMissingProfile(original), isNull);
+      verify(() => core.validateConfig(any())).called(1);
     });
 
     test('first download does not recreate a deleted profile file', () async {

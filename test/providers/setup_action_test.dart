@@ -1630,10 +1630,11 @@ void main() {
       },
     );
 
-    test(
-      'a refresh failure still runs core.setupConfig and preloadInvoke',
-      () async {
+    for (final cache in [null, '', 'proxies: []']) {
+      test('offline setup needs a nonempty subscription cache (size '
+          '${cache?.length})', () async {
         final profile = Profile.normal(label: 'p', url: 'http://127.0.0.1:9/');
+        if (cache != null) await (await profile.file).writeAsString(cache);
         final core = _MockCoreHandlerInterface();
         when(() => core.setupConfig(any())).thenAnswer((_) async {});
         var preloadRan = false;
@@ -1647,25 +1648,39 @@ void main() {
           ],
         );
         addTearDown(scoped.dispose);
-
-        await scoped
-            .read(setupActionProvider.notifier)
-            .applyProfile(
-              force: true,
-              preloadInvoke: () async {
-                preloadRan = true;
-              },
-            );
-
-        expect(preloadRan, isTrue);
+        final setup = scoped.read(setupActionProvider.notifier);
+        final applied = await setup.applyProfile(
+          force: true,
+          preloadInvoke: () async {
+            preloadRan = true;
+          },
+        );
+        if (cache == null || cache.isEmpty) {
+          expect(applied, isFalse);
+          expect(preloadRan, isFalse);
+          scoped.read(initProvider.notifier).value = true;
+          await expectLater(
+            setup.setRunning(true),
+            throwsA(isA<MessageException>()),
+          );
+          verifyNever(() => core.startListener());
+          verifyNever(() => core.setupConfig(any()));
+          expect(scoped.read(isStartProvider), isFalse);
+          await (await profile.file).writeAsString('proxies: []');
+          expect(await setup.applyProfile(force: true), isTrue);
+        } else {
+          expect(applied, isTrue);
+          expect(preloadRan, isTrue);
+        }
         verify(() => core.setupConfig(any())).called(1);
-      },
-    );
+      });
+    }
 
     test(
       'provider directories it cannot create leave the config applied',
       () async {
         final profile = Profile.normal(label: 'p', url: 'http://127.0.0.1:9/');
+        await (await profile.file).writeAsString('proxies: []');
         final providersRoot = File(await appPath.getProvidersRootPath());
         final earlierRoot = Directory(providersRoot.path);
         if (await earlierRoot.exists()) {
