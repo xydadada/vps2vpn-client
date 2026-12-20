@@ -24,6 +24,13 @@ var fallbackPatch = patchSpec{
 	after:    "5472c92ffe8ab5289c304060d73f03d7f6869c0c",
 }
 
+var urlTestEventsPatch = patchSpec{
+	revision: "5b453f80dbcee6b3ecfb0415bcace24a48c88707",
+	diff:     "28b80b10ddc96826723f0a1e4df1793336fbd829",
+	before:   "9cd4fa01a3407645de29315b8eecb04891c179ee",
+	after:    "d7bf5893aff4df86dde29a9c1a55c2013e6c728f",
+}
+
 var urlTestNetworkPatch = patchSpec{
 	revision: "5b453f80dbcee6b3ecfb0415bcace24a48c88707",
 	diff:     "3cf125026fc3d01c507b29dd8c3feddf142009b2",
@@ -101,6 +108,8 @@ const controllerSource = "hub/route/server.go"
 const controllerDiff = "tool/patches/clash-meta-controller-lifecycle.patch"
 const fallbackSource = "adapter/outboundgroup/fallback.go"
 const fallbackDiff = "tool/patches/clash-meta-fallback-concurrency.patch"
+const urlTestEventsSource = "adapter/adapter.go"
+const urlTestEventsDiff = "tool/patches/clash-meta-urltest-events.patch"
 const urlTestNetworkSource = "adapter/outboundgroup/urltest.go"
 const urlTestNetworkDiff = "tool/patches/clash-meta-urltest-network-cache.patch"
 const websocketSource = "transport/vmess/websocket.go"
@@ -211,6 +220,9 @@ func main() {
 		}
 		if err == nil {
 			err = applyVerifiedCorePatch(root, fallbackPatch, fallbackSource, fallbackDiff)
+		}
+		if err == nil {
+			err = applyVerifiedCorePatch(root, urlTestEventsPatch, urlTestEventsSource, urlTestEventsDiff)
 		}
 		if err == nil {
 			err = applyVerifiedCorePatch(root, urlTestNetworkPatch, urlTestNetworkSource, urlTestNetworkDiff)

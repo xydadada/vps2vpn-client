@@ -1,0 +1,30 @@
+diff --git a/adapter/adapter.go b/adapter/adapter.go
+index 9cd4fa01a340..d7bf5893aff4 100644
+--- a/adapter/adapter.go
++++ b/adapter/adapter.go
+@@ -161,6 +161,15 @@ func (p *Proxy) MarshalJSON() ([]byte, error) {
+ 	return json.Marshal(mapping)
+ }
+ 
++// Install the scoped observer before any health checks start. Older hosts
++// can still use the original name-only hook.
++var scopedURLTestHook func(*Proxy, string, uint16, bool)
++
++func (hook *UrlTestCheck) SetScoped(observer func(*Proxy, string, uint16, bool)) {
++	*hook = nil
++	scopedURLTestHook = observer
++}
++
+ // URLTest get the delay for the specified URL
+ // implements C.Proxy
+ func (p *Proxy) URLTest(ctx context.Context, url string, expectedStatus utils.IntRanges[uint16]) (t uint16, err error) {
+@@ -200,6 +209,9 @@ func (p *Proxy) URLTest(ctx context.Context, url string, expectedStatus utils.In
+ 		if state.history.Len() > defaultHistoriesNum {
+ 			state.history.Pop()
+ 		}
++		if scopedURLTestHook != nil {
++			scopedURLTestHook(p, url, record.Delay, ctx.Err() != nil)
++		}
+ 
+ 	}()
+ 

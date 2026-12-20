@@ -402,6 +402,27 @@ void main() {
       },
     );
 
+    test('a queued automatic check belongs to its original endpoint', () async {
+      when(core.getProxies).thenAnswer((_) async {
+        final data = result('Group');
+        data.proxies['HK-01']['endpoint-tag'] = 'current';
+        return data;
+      });
+      final container = _delayContainer(buildContainer);
+      final action = actionOf(container);
+      await action.updateGroups();
+      Delay event(String tag, int value) => Delay.fromJson({
+        'name': 'HK-01',
+        'url': _testUrl,
+        'value': value,
+        'endpoint-tag': tag,
+      });
+      action.setDelay(event('current', 17));
+      action.setDelay(event('previous', -1));
+      await Future<void>.delayed(renderThrottleDuration * 2);
+      expect(container.read(delayDataSourceProvider)[_testUrl]?['HK-01'], 17);
+    });
+
     test('a slower refresh cannot replace newer groups', () async {
       final old = Completer<ProxiesData>();
       var calls = 0;

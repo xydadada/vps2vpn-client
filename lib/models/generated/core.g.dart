@@ -685,6 +685,7 @@ _Delay _$DelayFromJson(Map<String, dynamic> json) => _Delay(
   name: json['name'] as String,
   url: json['url'] as String,
   value: (json['value'] as num?)?.toInt(),
+  endpointTag: json['endpoint-tag'] as String?,
   status: (json['status'] as num?)?.toInt(),
   kind: json['kind'] as String?,
 );
@@ -693,6 +694,7 @@ Map<String, dynamic> _$DelayToJson(_Delay instance) => <String, dynamic>{
   'name': instance.name,
   'url': instance.url,
   'value': instance.value,
+  'endpoint-tag': ?instance.endpointTag,
   'status': instance.status,
   'kind': instance.kind,
 };

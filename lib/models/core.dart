@@ -481,6 +481,9 @@ abstract class Delay with _$Delay {
     required String url,
     int? value,
 
+    /// Identifies the endpoint that produced a queued health event.
+    @JsonKey(name: 'endpoint-tag', includeIfNull: false) String? endpointTag,
+
     /// The HTTP status a diagnostic test saw; null when not observed.
     int? status,
 

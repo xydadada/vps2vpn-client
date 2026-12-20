@@ -107,6 +107,18 @@ func handleGetProxies() ProxiesData {
 // address out of the host snapshot, and keep samples across identical reloads.
 var endpointSeed = maphash.MakeSeed()
 
+func endpointTag(proxy constant.Proxy) string {
+	addr := proxy.Addr()
+	if addr == "" || isProxyGroupType(proxy.Type()) {
+		return ""
+	}
+	identity := struct {
+		addr, provider string
+		kind           constant.AdapterType
+	}{addr, proxy.ProxyInfo().ProviderName, proxy.Type()}
+	return strconv.FormatUint(maphash.Comparable(endpointSeed, identity), 36)
+}
+
 // Proxy.MarshalJSON encodes each node twice, with history the host never reads.
 func proxyView(proxy constant.Proxy) any {
 	node := nodeView{
@@ -115,9 +127,7 @@ func proxyView(proxy constant.Proxy) any {
 		ProviderName: proxy.ProxyInfo().ProviderName,
 	}
 	if !isProxyGroupType(proxy.Type()) {
-		if addr := proxy.Addr(); addr != "" {
-			node.EndpointTag = strconv.FormatUint(maphash.String(endpointSeed, addr), 36)
-		}
+		node.EndpointTag = endpointTag(proxy)
 		return node
 	}
 	view, err := groupView(proxy)

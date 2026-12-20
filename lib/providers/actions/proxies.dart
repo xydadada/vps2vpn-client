@@ -300,6 +300,13 @@ class ProxiesAction extends _$ProxiesAction {
   }
 
   void setDelay(Delay delay) {
+    // A provider refresh can overtake a health event already queued for IPC.
+    final endpoint = _snapshotNodes?[delay.name]?.$3;
+    if (delay.endpointTag != null &&
+        endpoint != null &&
+        delay.endpointTag != endpoint) {
+      return;
+    }
     if (_delayTestJobs.isNotEmpty) {
       final key = delayTestKey(delay.url, delay.name);
       if (_delayTestJobs.any((job) => job.retired.contains(key))) return;

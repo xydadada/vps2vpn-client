@@ -8092,7 +8092,8 @@ as bool,
 /// @nodoc
 mixin _$Delay {
 
- String get name; String get url; int? get value;/// The HTTP status a diagnostic test saw; null when not observed.
+ String get name; String get url; int? get value;/// Identifies the endpoint that produced a queued health event.
+@JsonKey(name: 'endpoint-tag', includeIfNull: false) String? get endpointTag;/// The HTTP status a diagnostic test saw; null when not observed.
  int? get status;/// ok, status, timeout, dns, refused, tls, unavailable or error.
  String? get kind;
 /// Create a copy of Delay
@@ -8108,20 +8109,20 @@ $DelayCopyWith<Delay> get copyWith => _$DelayCopyWithImpl<Delay>(this as Delay, 
 @override
 bool operator ==(Object other) {
   final _this = this as Delay;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is Delay&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.url, _this.url) || other.url == _this.url)&&(identical(other.value, _this.value) || other.value == _this.value)&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.kind, _this.kind) || other.kind == _this.kind));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Delay&&(identical(other.name, _this.name) || other.name == _this.name)&&(identical(other.url, _this.url) || other.url == _this.url)&&(identical(other.value, _this.value) || other.value == _this.value)&&(identical(other.endpointTag, _this.endpointTag) || other.endpointTag == _this.endpointTag)&&(identical(other.status, _this.status) || other.status == _this.status)&&(identical(other.kind, _this.kind) || other.kind == _this.kind));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as Delay;
-  return Object.hash(runtimeType,_this.name,_this.url,_this.value,_this.status,_this.kind);
+  return Object.hash(runtimeType,_this.name,_this.url,_this.value,_this.endpointTag,_this.status,_this.kind);
 }
 
 @override
 String toString() {
   final _this = this as Delay;
-  return 'Delay(name: ${_this.name}, url: ${_this.url}, value: ${_this.value}, status: ${_this.status}, kind: ${_this.kind})';
+  return 'Delay(name: ${_this.name}, url: ${_this.url}, value: ${_this.value}, endpointTag: ${_this.endpointTag}, status: ${_this.status}, kind: ${_this.kind})';
 }
 
 
@@ -8132,7 +8133,7 @@ abstract mixin class $DelayCopyWith<$Res>  {
   factory $DelayCopyWith(Delay value, $Res Function(Delay) _then) = _$DelayCopyWithImpl;
 @useResult
 $Res call({
- String name, String url, int? value, int? status, String? kind
+ String name, String url, int? value,@JsonKey(name: 'endpoint-tag', includeIfNull: false) String? endpointTag, int? status, String? kind
 });
 
 
@@ -8149,12 +8150,13 @@ class _$DelayCopyWithImpl<$Res>
 
 /// Create a copy of Delay
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? name = null,Object? url = null,Object? value = freezed,Object? status = freezed,Object? kind = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? name = null,Object? url = null,Object? value = freezed,Object? endpointTag = freezed,Object? status = freezed,Object? kind = freezed,}) {
   return _then(Delay(
 name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,url: null == url ? _self.url : url // ignore: cast_nullable_to_non_nullable
 as String,value: freezed == value ? _self.value : value // ignore: cast_nullable_to_non_nullable
-as int?,status: freezed == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
+as int?,endpointTag: freezed == endpointTag ? _self.endpointTag : endpointTag // ignore: cast_nullable_to_non_nullable
+as String?,status: freezed == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
 as int?,kind: freezed == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
 as String?,
   ));
@@ -8241,10 +8243,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String name,  String url,  int? value,  int? status,  String? kind)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String name,  String url,  int? value, @JsonKey(name: 'endpoint-tag', includeIfNull: false)  String? endpointTag,  int? status,  String? kind)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _Delay() when $default != null:
-return $default(_that.name,_that.url,_that.value,_that.status,_that.kind);case _:
+return $default(_that.name,_that.url,_that.value,_that.endpointTag,_that.status,_that.kind);case _:
   return orElse();
 
 }
@@ -8262,10 +8264,10 @@ return $default(_that.name,_that.url,_that.value,_that.status,_that.kind);case _
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String name,  String url,  int? value,  int? status,  String? kind)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String name,  String url,  int? value, @JsonKey(name: 'endpoint-tag', includeIfNull: false)  String? endpointTag,  int? status,  String? kind)  $default,) {final _that = this;
 switch (_that) {
 case _Delay():
-return $default(_that.name,_that.url,_that.value,_that.status,_that.kind);case _:
+return $default(_that.name,_that.url,_that.value,_that.endpointTag,_that.status,_that.kind);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -8282,10 +8284,10 @@ return $default(_that.name,_that.url,_that.value,_that.status,_that.kind);case _
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String name,  String url,  int? value,  int? status,  String? kind)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String name,  String url,  int? value, @JsonKey(name: 'endpoint-tag', includeIfNull: false)  String? endpointTag,  int? status,  String? kind)?  $default,) {final _that = this;
 switch (_that) {
 case _Delay() when $default != null:
-return $default(_that.name,_that.url,_that.value,_that.status,_that.kind);case _:
+return $default(_that.name,_that.url,_that.value,_that.endpointTag,_that.status,_that.kind);case _:
   return null;
 
 }
@@ -8297,12 +8299,14 @@ return $default(_that.name,_that.url,_that.value,_that.status,_that.kind);case _
 @JsonSerializable()
 
 class _Delay implements Delay {
-  const _Delay({required this.name, required this.url, this.value, this.status, this.kind});
+  const _Delay({required this.name, required this.url, this.value, @JsonKey(name: 'endpoint-tag', includeIfNull: false) this.endpointTag, this.status, this.kind});
   factory _Delay.fromJson(Map<String, dynamic> json) => _$DelayFromJson(json);
 
 @override final  String name;
 @override final  String url;
 @override final  int? value;
+/// Identifies the endpoint that produced a queued health event.
+@override@JsonKey(name: 'endpoint-tag', includeIfNull: false) final  String? endpointTag;
 /// The HTTP status a diagnostic test saw; null when not observed.
 @override final  int? status;
 /// ok, status, timeout, dns, refused, tls, unavailable or error.
@@ -8321,18 +8325,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _Delay&&(identical(other.name, name) || other.name == name)&&(identical(other.url, url) || other.url == url)&&(identical(other.value, value) || other.value == value)&&(identical(other.status, status) || other.status == status)&&(identical(other.kind, kind) || other.kind == kind));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _Delay&&(identical(other.name, name) || other.name == name)&&(identical(other.url, url) || other.url == url)&&(identical(other.value, value) || other.value == value)&&(identical(other.endpointTag, endpointTag) || other.endpointTag == endpointTag)&&(identical(other.status, status) || other.status == status)&&(identical(other.kind, kind) || other.kind == kind));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,name,url,value,status,kind);
+    return Object.hash(runtimeType,name,url,value,endpointTag,status,kind);
 }
 
 @override
 String toString() {
-    return 'Delay(name: $name, url: $url, value: $value, status: $status, kind: $kind)';
+    return 'Delay(name: $name, url: $url, value: $value, endpointTag: $endpointTag, status: $status, kind: $kind)';
 }
 
 
@@ -8343,7 +8347,7 @@ abstract mixin class _$DelayCopyWith<$Res> implements $DelayCopyWith<$Res> {
   factory _$DelayCopyWith(_Delay value, $Res Function(_Delay) _then) = __$DelayCopyWithImpl;
 @override @useResult
 $Res call({
- String name, String url, int? value, int? status, String? kind
+ String name, String url, int? value,@JsonKey(name: 'endpoint-tag', includeIfNull: false) String? endpointTag, int? status, String? kind
 });
 
 
@@ -8360,12 +8364,13 @@ class __$DelayCopyWithImpl<$Res>
 
 /// Create a copy of Delay
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? name = null,Object? url = null,Object? value = freezed,Object? status = freezed,Object? kind = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? name = null,Object? url = null,Object? value = freezed,Object? endpointTag = freezed,Object? status = freezed,Object? kind = freezed,}) {
   return _then(_Delay(
 name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,url: null == url ? _self.url : url // ignore: cast_nullable_to_non_nullable
 as String,value: freezed == value ? _self.value : value // ignore: cast_nullable_to_non_nullable
-as int?,status: freezed == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
+as int?,endpointTag: freezed == endpointTag ? _self.endpointTag : endpointTag // ignore: cast_nullable_to_non_nullable
+as String?,status: freezed == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
 as int?,kind: freezed == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
 as String?,
   ));
