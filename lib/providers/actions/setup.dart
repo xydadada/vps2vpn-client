@@ -1134,11 +1134,15 @@ class SetupAction extends _$SetupAction {
             if (error.code != 'config_rejected') {
               rethrow;
             }
-            // A current rejection installs the Core's empty fallback.
-            _groupsPending = false;
+            // On replacement the Core keeps the previous profile's graph.
+            // Never relabel it as this profile, even on a later health event.
             _rejectedReason = error.message;
             globalState.lastConfigCounts = configCountsOf(const {});
-            await globalState.safeRun(refreshGroups);
+            ref.read(groupsProvider.notifier).value = ProfileGroups(
+              version,
+              const [],
+            );
+            ref.read(providersProvider.notifier).value = const [];
             throw MessageException(error.message);
           }
         } catch (e, s) {

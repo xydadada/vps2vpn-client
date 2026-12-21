@@ -2090,7 +2090,13 @@ void main() {
       expect(shownGroups(), ['Proxy']);
     });
 
-    for (final outcome in ['accepted', 'rejected', 'refreshed', 'providers']) {
+    for (final outcome in [
+      'accepted',
+      'rejected',
+      'refreshed',
+      'providers',
+      'retained',
+    ]) {
       test(
         'a late $outcome setup cannot publish groups for another profile version',
         () async {
@@ -2180,10 +2186,12 @@ void main() {
             scoped
                 .read(profilesProvider.notifier)
                 .put(a.copyWith(lastUpdateDate: DateTime.utc(2026)));
-          } else {
+          } else if (outcome != 'retained') {
             scoped.read(currentProfileIdProvider.notifier).value = b.id;
           }
-          if (outcome == 'rejected') {
+          // config_rejected also means the previous graph is still running
+          // when this was a replacement rather than the first Core setup.
+          if (outcome == 'rejected' || outcome == 'retained') {
             finish.completeError(
               const CoreMethodException(
                 code: 'config_rejected',
@@ -2201,7 +2209,15 @@ void main() {
           expect(scoped.read(groupsProvider), isEmpty);
           expect(result, isFalse);
           expect(globalState.lastConfigMd5, isNull);
-          expect(globalState.lastConfigCounts, isNull);
+          if (outcome == 'retained') {
+            expect(globalState.lastConfigCounts, (
+              groups: 0,
+              proxies: 0,
+              rules: 0,
+            ));
+          } else {
+            expect(globalState.lastConfigCounts, isNull);
+          }
           verifyNever(() => core.getProxies());
           verifyNever(() => core.getExternalProviders());
         },
