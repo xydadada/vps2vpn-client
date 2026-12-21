@@ -1061,13 +1061,16 @@ class SetupAction extends _$SetupAction {
     final yamlString = realProfile.yaml;
     final yamlMd5 = realProfile.md5;
     if (!profileFailed && yamlMd5 == globalState.lastConfigMd5 && !force) {
+      final needsSnapshot = _groupsPending;
       _appliedInputs = inputs;
       _appliedProfile = version;
       _groupsPending = false;
       _rejectedReason = null;
       final groups = ref.read(groupsProvider);
       final owner = groupProfileKey(ref.read(currentProfileProvider));
-      if (groups is ProfileGroups && groups.profile != owner) {
+      if (!needsSnapshot &&
+          groups is ProfileGroups &&
+          groups.profile != owner) {
         ref.read(groupsProvider.notifier).value = ProfileGroups(
           owner,
           List.of(groups),
@@ -1075,6 +1078,9 @@ class SetupAction extends _$SetupAction {
       }
       globalState.lastConfigCounts = realProfile.counts;
       await preloadInvoke?.call();
+      if (needsSnapshot && currentBuild()) {
+        await globalState.safeRun(refreshGroups, silence: true);
+      }
       return currentBuild()
           ? _SetupTaskResult.completed
           : _SetupTaskResult.failed;

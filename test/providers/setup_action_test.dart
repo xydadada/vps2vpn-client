@@ -1972,6 +1972,22 @@ void main() {
         () => core.getProfileBase(any()),
       ).thenAnswer((_) async => const ProfileBase(config: {}, digest: 'd'));
       when(() => core.setupConfig(any())).thenAnswer((_) async {});
+      when(() => core.isInit).thenAnswer((_) async => true);
+      when(() => core.getExternalProviders()).thenAnswer((_) async => []);
+      when(() => core.getProxies()).thenAnswer(
+        (_) async => const ProxiesData(
+          all: ['Proxy'],
+          proxies: {
+            'Proxy': <String, dynamic>{
+              'name': 'Proxy',
+              'type': 'Selector',
+              'hidden': false,
+              'all': ['HK-01'],
+            },
+            'HK-01': <String, dynamic>{'name': 'HK-01', 'type': 'ss'},
+          },
+        ),
+      );
       final scoped = ProviderContainer(
         overrides: [
           profilesProvider.overrideWith(() => TestProfiles([profile])),
@@ -1990,6 +2006,13 @@ void main() {
       expect(counts, isNotNull);
       globalState.lastConfigCounts = null;
 
+      scoped.read(groupsProvider.notifier).value = const [];
+      verify(() => core.setupConfig(any())).called(1);
+      clearInteractions(core);
+      await scoped.read(coreActionProvider.notifier).initCore();
+      expect(scoped.read(groupsProvider), isEmpty);
+      verifyNever(() => core.getExternalProviders());
+
       var listenersOpened = false;
       final applied = await setupAction.applyProfile(
         preloadInvoke: () async {
@@ -2000,7 +2023,9 @@ void main() {
       expect(applied, isTrue);
       expect(listenersOpened, isTrue);
       expect(globalState.lastConfigCounts, counts);
-      verify(() => core.setupConfig(any())).called(1);
+      verifyNever(() => core.setupConfig(any()));
+      verify(() => core.getExternalProviders()).called(1);
+      expect(scoped.read(groupsProvider).single.name, 'Proxy');
     });
 
     test('a config the Core rejected is pushed again once reverted, and the '
@@ -2096,6 +2121,7 @@ void main() {
       'refreshed',
       'providers',
       'retained',
+      'reattached',
     ]) {
       test(
         'a late $outcome setup cannot publish groups for another profile version',
@@ -2162,6 +2188,17 @@ void main() {
           scoped.read(patchClashConfigProvider.notifier).value =
               const PatchClashConfig(mode: Mode.global);
           final action = scoped.read(setupActionProvider.notifier);
+          if (outcome == 'reattached') {
+            scoped.read(currentProfileIdProvider.notifier).value = b.id;
+            when(() => core.isInit).thenAnswer((_) async => true);
+            await scoped.read(coreActionProvider.notifier).initCore();
+            await scoped.read(proxiesActionProvider.notifier).updateGroups();
+            expect(scoped.read(currentProfileProvider)!.selectedMap, isEmpty);
+            expect(scoped.read(groupsProvider), isEmpty);
+            verifyNever(() => core.getExternalProviders());
+            verifyNever(() => core.getProxies());
+            return;
+          }
           final applied = action.applyProfile(force: true);
           await started.future;
           if (outcome == 'providers') {
