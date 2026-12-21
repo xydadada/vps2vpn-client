@@ -47,7 +47,17 @@ class SetupAction extends _$SetupAction {
   var _resumeOnRestart = false;
   ({String digest, Set<String> names})? _outboundNames;
   _SetupInputs? _appliedInputs;
-  // Why the Core refused the last config push, until a push succeeds.
+  GroupProfileKey? _appliedProfile;
+  // While the Core is replacing a graph, a delayed health event can ask for
+  // groups independently of setup. Only a confirmed graph can be relabelled.
+  bool _groupsPending = false;
+
+  bool get _canReadGroups =>
+      !_groupsPending &&
+      (_appliedProfile == null ||
+          _matchesProfile(_appliedProfile, ref.read(currentProfileProvider)));
+
+  // Why the selected profile could not be prepared or applied.
   String? _rejectedReason;
   var _lastPushDuration = Duration.zero;
   var _pendingForceApply = false;
@@ -246,16 +256,24 @@ class SetupAction extends _$SetupAction {
       return applied;
     }
 
-    if (_rejectedReason != null) {
-      // A rejected push leaves the Core on its built-in default, which has no
-      // proxies and so sends everything DIRECT, or on a graph older inputs made.
-      await applyProfile(force: true);
-      if (!_isCurrent(request)) {
-        return false;
-      }
-      if (_rejectedReason case final reason?) {
+    final selected = ref.read(currentProfileIdProvider);
+    final needsProfile =
+        selected != null &&
+        !_matchesProfile(_appliedProfile, ref.read(currentProfileProvider));
+    if (_rejectedReason != null || needsProfile) {
+      try {
+        final applied = await applyProfile(force: true);
+        if (!_isCurrent(request)) return false;
+        if (!applied) {
+          if (_rejectedReason case final reason?) {
+            throw MessageException(reason);
+          }
+          _rollbackRunning(request);
+          return false;
+        }
+      } catch (_) {
         _rollbackRunning(request);
-        throw MessageException(reason);
+        rethrow;
       }
     }
 
@@ -577,10 +595,6 @@ class SetupAction extends _$SetupAction {
         force: force,
         silence: silence,
         preloadInvoke: preloadInvoke,
-        onUpdated: () async {
-          await ref.read(proxiesActionProvider.notifier).updateGroups();
-          await ref.read(providersProvider.notifier).syncProviders();
-        },
       );
     });
     if (result != _SetupTaskResult.handoffToCoreRestart) {
@@ -903,12 +917,25 @@ class SetupAction extends _$SetupAction {
     return fallback;
   }
 
+  bool _matchesProfile(GroupProfileKey? built, Profile? current) {
+    if (built == null || built.$1 != current?.id || built.$2 != current?.url) {
+      return false;
+    }
+    final updated = current?.lastUpdateDate;
+    final original = built.$3;
+    if (original == updated) return true;
+    // Drift reads the optimistic timestamp back at whole-second precision.
+    if (original == null || updated == null) return false;
+    const second = Duration.microsecondsPerSecond;
+    final persisted = original.microsecondsSinceEpoch ~/ second * second;
+    return persisted == updated.microsecondsSinceEpoch;
+  }
+
   Future<_SetupTaskResult> _setupConfig({
     bool force = false,
     bool silence = false,
     bool retryProfileChange = true,
     Future<void> Function()? preloadInvoke,
-    FutureOr Function()? onUpdated,
   }) async {
     var profile = ref.read(currentProfileProvider) ?? recoverMissingProfile();
     final missing = profile;
@@ -935,7 +962,6 @@ class SetupAction extends _$SetupAction {
         silence: silence,
         retryProfileChange: false,
         preloadInvoke: preloadInvoke == null ? null : preloadOnce,
-        onUpdated: onUpdated,
       );
     }
 
@@ -966,6 +992,20 @@ class SetupAction extends _$SetupAction {
     }
     if (!stillSelected()) return _SetupTaskResult.failed;
     profile = ref.read(currentProfileProvider);
+    final version = groupProfileKey(profile);
+    bool currentBuild() =>
+        stillSelected() &&
+        _matchesProfile(version, ref.read(currentProfileProvider));
+    Future<void> refreshGroups() async {
+      if (!currentBuild()) return;
+      await ref.read(proxiesActionProvider.notifier).updateGroups();
+      if (!currentBuild()) return;
+      final providers = await _core.getExternalProviders();
+      if (currentBuild()) {
+        ref.read(providersProvider.notifier).value = providers;
+      }
+    }
+
     final patchConfig = ref.read(patchClashConfigProvider);
     if (patchConfig.tun.enable && !requestedTun) {
       return _SetupTaskResult.failed;
@@ -977,21 +1017,30 @@ class SetupAction extends _$SetupAction {
     SetupState? setupState;
     var changed = false;
     final realProfile = await globalState.safeRun<BuiltProfile?>(() async {
-      final state = await ref.read(setupStateProvider(profile?.id).future);
-      setupState = state;
       try {
+        final state = await ref.read(setupStateProvider(profile?.id).future);
+        setupState = state;
         return await getProfile(
           setupState: state,
           patchConfig: realPatchConfig,
         );
-      } on CoreMethodException catch (error) {
-        if (error.code != 'profile_changed' || !retryProfileChange) rethrow;
-        changed = true;
-        return null;
+      } catch (error) {
+        if (error is CoreMethodException &&
+            error.code == 'profile_changed' &&
+            retryProfileChange) {
+          changed = true;
+          return null;
+        }
+        if (!currentBuild()) return null;
+        _rejectedReason = userFacingErrorMessage(
+          error,
+          currentAppLocalizations,
+        );
+        rethrow;
       }
     }, title: 'build profile');
     if (changed) return retry();
-    if (!stillSelected()) return _SetupTaskResult.failed;
+    if (!currentBuild()) return _SetupTaskResult.failed;
     final profileFailed = realProfile == null;
     if (profileFailed) {
       // Pushing the empty YAML would be accepted as a valid config with no
@@ -1013,8 +1062,11 @@ class SetupAction extends _$SetupAction {
     final yamlMd5 = realProfile.md5;
     if (!profileFailed && yamlMd5 == globalState.lastConfigMd5 && !force) {
       _appliedInputs = inputs;
+      _appliedProfile = version;
+      _groupsPending = false;
+      _rejectedReason = null;
       final groups = ref.read(groupsProvider);
-      final owner = groupProfileKey(profile);
+      final owner = groupProfileKey(ref.read(currentProfileProvider));
       if (groups is ProfileGroups && groups.profile != owner) {
         ref.read(groupsProvider.notifier).value = ProfileGroups(
           owner,
@@ -1023,10 +1075,14 @@ class SetupAction extends _$SetupAction {
       }
       globalState.lastConfigCounts = realProfile.counts;
       await preloadInvoke?.call();
-      return _SetupTaskResult.completed;
+      return currentBuild()
+          ? _SetupTaskResult.completed
+          : _SetupTaskResult.failed;
     }
     // Do not publish the new inputs until the Core accepts the complete file.
     _appliedInputs = null;
+    _appliedProfile = null;
+    _groupsPending = true;
     globalState.lastConfigMd5 = null;
     globalState.lastConfigCounts = null;
     if (system.isAndroid) {
@@ -1058,7 +1114,7 @@ class SetupAction extends _$SetupAction {
             }
           }
           try {
-            if (!stillSelected()) {
+            if (!currentBuild()) {
               setupFailed = true;
               return;
             }
@@ -1071,30 +1127,47 @@ class SetupAction extends _$SetupAction {
               changed = true;
               return;
             }
+            if (!currentBuild()) {
+              setupFailed = true;
+              return;
+            }
             if (error.code != 'config_rejected') {
               rethrow;
             }
+            // A current rejection installs the Core's empty fallback.
+            _groupsPending = false;
             _rejectedReason = error.message;
             globalState.lastConfigCounts = configCountsOf(const {});
-            await globalState.safeRun(() => onUpdated?.call());
+            await globalState.safeRun(refreshGroups);
             throw MessageException(error.message);
           }
         } catch (e, s) {
           setupFailed = true;
+          if (!currentBuild()) return;
+          _rejectedReason = e is MessageException
+              ? e.message
+              : userFacingErrorMessage(e, currentAppLocalizations);
           if (preloadInvoke != null) {
             handoffFailure = (e, s);
           }
           rethrow;
         }
+        if (!currentBuild()) {
+          setupFailed = true;
+          return;
+        }
         globalState.lastConfigMd5 = yamlMd5;
         globalState.lastConfigCounts = realProfile.counts;
         _appliedInputs = inputs;
+        _appliedProfile = version;
+        _groupsPending = false;
         _rejectedReason = null;
         if (system.isAndroid) {
           await preferences.saveAppliedConfigMd5(yamlMd5);
         }
+        if (!currentBuild()) return;
         await coreModeApplied(realPatchConfig.mode);
-        await onUpdated?.call();
+        await refreshGroups();
       },
       silence: true,
       tag: !silence ? LoadingTag.proxies : null,
@@ -1104,7 +1177,7 @@ class SetupAction extends _$SetupAction {
     if (handoffFailure != null) {
       Error.throwWithStackTrace(handoffFailure!.$1, handoffFailure!.$2);
     }
-    if (setupFailed || profileFailed) {
+    if (setupFailed || profileFailed || !currentBuild()) {
       return _SetupTaskResult.failed;
     }
     return _SetupTaskResult.completed;

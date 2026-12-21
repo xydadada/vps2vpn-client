@@ -699,6 +699,52 @@ void main() {
       await pumpEventQueue();
     });
 
+    test('a manual file save wins over active and queued downloads', () async {
+      final refresh = actions.updateProfileApplied(original);
+      final tmp = await validating.future;
+      final queued = actions.updateProfileApplied(original);
+      final manual = await original
+          .copyWith(autoUpdate: false)
+          .saveFile(
+            utf8.encode('proxies: [manual]'),
+            validate: (_, _) async => null,
+          );
+      actions.putEditedFile(manual);
+      when(() => core.validateConfig(any())).thenAnswer((_) async => null);
+      release.complete(null);
+      expect(await Future.wait([refresh, queued]), [false, false]);
+      expect(await File(tmp).exists(), isFalse);
+      expect(container.read(profilesProvider).single, manual);
+      expect(await (await original.file).readAsString(), 'proxies: [manual]');
+      verify(() => core.validateConfig(any())).called(1);
+
+      // An explicit refresh requested after the save can still replace it.
+      expect(await actions.updateProfileApplied(manual), isTrue);
+      expect(await (await original.file).readAsString(), 'proxies: [stale]');
+      expect(container.read(profilesProvider).single.autoUpdate, isFalse);
+    });
+
+    for (final issue in [null, 'invalid download']) {
+      test(
+        'first download yields to a manual save, validation: $issue',
+        () async {
+          final download = actions.downloadMissingProfile(original);
+          await validating.future;
+          final manual = await original.saveFile(
+            utf8.encode('proxies: [manual]'),
+            validate: (_, _) async => null,
+          );
+          actions.putEditedFile(manual);
+          release.complete(issue);
+          expect(await download, manual);
+          expect(
+            await (await original.file).readAsString(),
+            'proxies: [manual]',
+          );
+        },
+      );
+    }
+
     test('a zero-byte placeholder is downloaded once and replaced', () async {
       final file = await original.file;
       expect(await file.length(), 0);

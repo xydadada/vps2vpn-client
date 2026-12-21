@@ -5,6 +5,7 @@ class _ProfileSuperseded implements Exception {}
 @Riverpod(keepAlive: true)
 class ProfilesAction extends _$ProfilesAction {
   final Map<int, Future<void>> _profileUpdates = {};
+  final _manualWrites = <int, Object>{};
   final _sourceEdits = <int, Object>{};
 
   @visibleForTesting
@@ -140,6 +141,15 @@ class ProfilesAction extends _$ProfilesAction {
     ref.read(currentProfileIdProvider.notifier).value = profile.id;
   }
 
+  /// A file saved in the editor supersedes even same-URL downloads that
+  /// started or queued before it. A later explicit refresh is still allowed.
+  void putEditedFile(Profile profile) {
+    if (_profileUpdates.containsKey(profile.id)) {
+      _manualWrites[profile.id] = Object();
+    }
+    putProfile(profile);
+  }
+
   Future<List<Profile>> providerUsers(Profile profile) async {
     if (profile.type == ProfileType.custom) {
       return const [];
@@ -242,12 +252,14 @@ class ProfilesAction extends _$ProfilesAction {
     final owner = ref.read(profilesProvider.notifier);
     final id = existing.id;
     final source = owner.sourceIdentity(id);
+    final manual = _manualWrites[id];
     return () {
       final latest = ref.mounted
           ? ref.read(profilesProvider).getProfile(id)
           : null;
       if (latest == null ||
           (edit != null && !identical(_sourceEdits[id], edit)) ||
+          !identical(manual, _manualWrites[id]) ||
           source == null ||
           !identical(source, owner.sourceIdentity(id)) ||
           latest.type != existing.type ||
@@ -266,6 +278,7 @@ class ProfilesAction extends _$ProfilesAction {
   }) {
     final owner = ref.read(profilesProvider.notifier);
     final source = owner.sourceIdentity(profile.id);
+    final manual = _manualWrites[profile.id];
     final beforeEdit = sourceEdit
         ? ref.read(profilesProvider).getProfile(profile.id)
         : null;
@@ -288,6 +301,10 @@ class ProfilesAction extends _$ProfilesAction {
       try {
         if (previous != null) {
           await previous.catchError((Object _) {});
+        }
+        if (!identical(manual, _manualWrites[profile.id])) {
+          if (sourceOnly) throw StateError('Subscription file changed');
+          return false;
         }
         if (sourceOnly &&
             (!sameSource() ||
@@ -351,6 +368,10 @@ class ProfilesAction extends _$ProfilesAction {
           if (sourceOnly) throw StateError('Subscription source changed');
           return false;
         } catch (e) {
+          if (!identical(manual, _manualWrites[profile.id])) {
+            if (sourceOnly) throw StateError('Subscription file changed');
+            return false;
+          }
           final saved = ref.read(profilesProvider).getProfile(target.id);
           if (!(sourceEdit && sourceChanged) &&
               saved != null &&
@@ -392,6 +413,7 @@ class ProfilesAction extends _$ProfilesAction {
         }
         if (identical(_profileUpdates[profile.id], completer.future)) {
           unawaited(_profileUpdates.remove(profile.id));
+          _manualWrites.remove(profile.id);
         }
         if (!completer.isCompleted) {
           completer.complete();
@@ -419,6 +441,7 @@ class ProfilesAction extends _$ProfilesAction {
       }
       final target = ref.read(profilesProvider).getProfile(profile.id);
       if (target == null) return null;
+      final manual = _manualWrites[target.id];
       final checkCommit = _commitGuard(target);
       if (!await target.waitsForFirstDownload) return target;
       final Profile updated;
@@ -429,7 +452,12 @@ class ProfilesAction extends _$ProfilesAction {
           checkCommit: checkCommit,
         );
         checkCommit();
-      } on _ProfileSuperseded {
+      } catch (error) {
+        // A failed old request must not reject a file saved while it ran.
+        if (error is! _ProfileSuperseded &&
+            identical(manual, _manualWrites[target.id])) {
+          rethrow;
+        }
         return ref.mounted
             ? ref.read(profilesProvider).getProfile(target.id)
             : null;
@@ -441,6 +469,7 @@ class ProfilesAction extends _$ProfilesAction {
     } finally {
       if (identical(_profileUpdates[profile.id], completer.future)) {
         unawaited(_profileUpdates.remove(profile.id));
+        _manualWrites.remove(profile.id);
       }
       completer.complete();
     }

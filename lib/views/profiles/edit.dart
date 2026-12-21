@@ -197,7 +197,7 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
               ref.read(coreHandlerProvider).validateProfile(path, key),
           checkCommit: checked,
         );
-        profilesAction.putProfile(
+        profilesAction.putEditedFile(
           checked().copyWith(lastUpdateDate: result.lastUpdateDate),
         );
         return true;

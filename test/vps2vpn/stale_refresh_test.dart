@@ -239,6 +239,27 @@ void main() {
       expect(await preferences.getVpsConfigVersion(profile.id), 'a');
     });
 
+    testWidgets('disabling auto update pauses panel downloads until enabled', (
+      tester,
+    ) async {
+      final profile = await start(tester, 25);
+      final owner = container.read(profilesProvider.notifier);
+      owner.put(profile.copyWith(autoUpdate: false));
+      await tester.pump(Duration.zero);
+      downloads.attempts.single.complete(false);
+      container.read(_version.notifier).announce('b');
+      await tester.pump(const Duration(hours: 1));
+      expect(downloads.attempts, hasLength(1));
+      expect(await preferences.getVpsConfigVersion(profile.id), isNull);
+
+      owner.put(profile);
+      await tester.pump(Duration.zero);
+      expect(downloads.attempts, hasLength(2));
+      downloads.attempts.last.complete(true);
+      await tester.pump(Duration.zero);
+      expect(await preferences.getVpsConfigVersion(profile.id), 'b');
+    });
+
     testWidgets('a failed download waits for backoff and then retries', (
       tester,
     ) async {

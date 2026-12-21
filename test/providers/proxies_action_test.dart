@@ -139,6 +139,25 @@ void main() {
       return container.read(profilesProvider).single.selectedMap['GLOBAL'];
     }
 
+    test('changing mode ignores groups left by another subscription', () {
+      final profile = _selectedProfile('HK-00');
+      final container = buildContainer(profile: profile);
+      container.read(patchClashConfigProvider.notifier).value =
+          const PatchClashConfig(mode: Mode.global);
+      container.read(groupsProvider.notifier).value = ProfileGroups(
+        groupProfileKey(profile.copyWith(id: 2)),
+        [
+          _group('GLOBAL', const [Proxy(name: 'Old', type: 'Selector')]),
+          _group('Old', const [_proxy]),
+        ],
+      );
+      actionOf(container).ensureGlobalOutbound();
+      expect(
+        container.read(profilesProvider).single.selectedMap['GLOBAL'],
+        isNull,
+      );
+    });
+
     test('prefers the smart selector over earlier special-purpose groups', () {
       expect(pick(), 'Main');
     });

@@ -6,7 +6,6 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
@@ -37,7 +36,7 @@ final vpsStaleRefreshProvider = Provider.autoDispose<void>((ref) {
   if (Platform.environment.containsKey('FLUTTER_TEST')) return;
   if (!ref.watch(isStartProvider) || ref.watch(suspendProvider)) return;
   final profile = ref.watch(currentProfileProvider);
-  if (profile == null || profile.type != ProfileType.url) return;
+  if (profile == null || !profile.realAutoUpdate) return;
   final group = ref.watch(vpsMainGroupProvider);
   if (group == null) return;
   final delay = ref.watch(
@@ -107,7 +106,7 @@ final vpsPanelSyncProvider = Provider.autoDispose<void>((ref) {
   if (member == null ||
       profile == null ||
       sub == null ||
-      profile.type != ProfileType.url ||
+      !profile.realAutoUpdate ||
       !vpsHeaderBehindPanel(sub, member)) {
     return;
   }
@@ -171,8 +170,14 @@ void vpsSynchronizeConfigVersion(
   DateTime Function() clock = DateTime.now,
 }) {
   final owner = ref.watch(vpsNodeStatusOwnerProvider);
-  final profile = ref.read(currentProfileProvider);
-  if (profile == null || profile.type != ProfileType.url) return;
+  // Watch the toggle separately: a download changes the timestamp, which
+  // must not invalidate the acknowledgement for that very download.
+  if (!ref.watch(
+    currentProfileProvider.select((p) => p?.realAutoUpdate ?? false),
+  )) {
+    return;
+  }
+  final profile = ref.read(currentProfileProvider)!;
   final id = profile.id;
   final sync = ref.watch(_configSyncProvider(id));
   final versions = vpsMemberNowProvider.select(

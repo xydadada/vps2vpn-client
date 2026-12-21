@@ -1712,21 +1712,25 @@ void main() {
     );
 
     test(
-      'a profile that fails to build leaves the running config alone',
+      'a failed build blocks manual connect until a retry succeeds',
       () async {
         // An empty config is valid to the core and has no rules, so with TUN
         // on it would send everything DIRECT. The last good config stays.
         final profile = Profile.normal(label: 'p');
         final core = _MockCoreHandlerInterface();
-        when(
-          () => core.getProfileBase(any()),
-        ).thenThrow(Exception('broken yaml'));
-        String? pushedConfig;
-        when(() => core.setupConfig(any())).thenAnswer((_) async {
-          pushedConfig = await File(
-            await appPath.configFilePath,
-          ).readAsString();
+        var broken = true;
+        when(() => core.getProfileBase(any())).thenAnswer((_) async {
+          if (broken) throw Exception('broken yaml');
+          return const ProfileBase(config: {}, digest: 'repaired');
         });
+        when(() => core.setupConfig(any())).thenAnswer((_) async {});
+        when(() => core.getExternalProviders()).thenAnswer((_) async => []);
+        when(
+          () => core.getProxies(),
+        ).thenAnswer((_) async => const ProxiesData(all: [], proxies: {}));
+        when(() => core.startListener()).thenAnswer((_) async {});
+        when(() => core.stopListener()).thenAnswer((_) async {});
+        when(() => core.resetTraffic()).thenAnswer((_) async {});
         final scoped = ProviderContainer(
           overrides: [
             profilesProvider.overrideWith(() => TestProfiles([profile])),
@@ -1736,19 +1740,32 @@ void main() {
                   nullProfileSetupState.copyWith(profileId: profileId),
             ),
             coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+            commonActionProvider.overrideWith(TestCommonAction.new),
             setupActionProvider.overrideWith(SetupAction.new),
           ],
         );
         addTearDown(scoped.dispose);
 
-        final succeeded = await scoped
-            .read(setupActionProvider.notifier)
-            .applyProfile(force: true);
-
-        expect(succeeded, isFalse);
-        expect(pushedConfig, isNull);
+        final setup = scoped.read(setupActionProvider.notifier);
+        expect(await setup.applyProfile(force: true), isFalse);
+        scoped.read(initProvider.notifier).value = true;
+        await expectLater(
+          setup.setRunning(true),
+          throwsA(isA<MessageException>()),
+        );
+        verify(() => core.getProfileBase(any())).called(2);
         verifyNever(() => core.setupConfig(any()));
+        verifyNever(() => core.startListener());
+        expect(scoped.read(isStartProvider), isFalse);
         expect(scoped.read(currentProfileIdProvider), profile.id);
+
+        broken = false;
+        expect(await setup.setRunning(true), isTrue);
+        verifyInOrder([
+          () => core.setupConfig(any()),
+          () => core.startListener(),
+        ]);
+        await setup.setRunning(false);
       },
     );
 
@@ -2072,6 +2089,185 @@ void main() {
       verify(() => core.setupConfig(any())).called(3);
       expect(shownGroups(), ['Proxy']);
     });
+
+    for (final outcome in ['accepted', 'rejected', 'refreshed', 'providers']) {
+      test(
+        'a late $outcome setup cannot publish groups for another profile version',
+        () async {
+          final a = Profile.normal(label: 'A').copyWith(id: 801);
+          final b = Profile.normal(label: 'B').copyWith(id: 802);
+          final core = _MockCoreHandlerInterface();
+          final started = Completer<void>();
+          final finish = Completer<void>();
+          final providers = Completer<List<ExternalProvider>>();
+          final fetching = Completer<void>();
+          when(
+            () => core.getProfileBase(any()),
+          ).thenAnswer((_) async => const ProfileBase(config: {}, digest: 'a'));
+          when(() => core.setupConfig(any())).thenAnswer((_) {
+            started.complete();
+            return finish.future;
+          });
+          when(() => core.getExternalProviders()).thenAnswer((_) async {
+            if (outcome != 'providers') return [];
+            fetching.complete();
+            return providers.future;
+          });
+          when(() => core.getProxies()).thenAnswer(
+            (_) async => const ProxiesData(
+              all: ['Old-A', 'GLOBAL'],
+              proxies: {
+                'Old-A': <String, dynamic>{
+                  'name': 'Old-A',
+                  'type': 'Selector',
+                  'hidden': false,
+                  'all': ['A-01'],
+                },
+                'A-01': <String, dynamic>{'name': 'A-01', 'type': 'ss'},
+                'DIRECT': <String, dynamic>{'name': 'DIRECT', 'type': 'Direct'},
+                'GLOBAL': <String, dynamic>{
+                  'name': 'GLOBAL',
+                  'type': 'Selector',
+                  'hidden': true,
+                  'all': ['DIRECT', 'Old-A'],
+                },
+              },
+            ),
+          );
+          final scoped = ProviderContainer(
+            overrides: [
+              profilesProvider.overrideWith(() => TestProfiles([a, b])),
+              currentProfileIdProvider.overrideWithBuild((_, _) => a.id),
+              profilesActionProvider.overrideWith(_PausedDownload.new),
+              setupStateProvider.overrideWith(
+                (_, id) => nullProfileSetupState.copyWith(profileId: id),
+              ),
+              coreHandlerProvider.overrideWithValue(
+                CoreController.scoped(core),
+              ),
+              setupActionProvider.overrideWith(SetupAction.new),
+            ],
+          );
+          addTearDown(scoped.dispose);
+          scoped.listen(currentProfileIdProvider, (_, _) {});
+          scoped.listen(patchClashConfigProvider, (_, _) {});
+          scoped.listen(profilesProvider, (_, _) {});
+          scoped.listen(groupsProvider, (_, _) {});
+          scoped.read(patchClashConfigProvider.notifier).value =
+              const PatchClashConfig(mode: Mode.global);
+          final action = scoped.read(setupActionProvider.notifier);
+          final applied = action.applyProfile(force: true);
+          await started.future;
+          if (outcome == 'providers') {
+            finish.complete();
+            await fetching.future;
+            scoped.read(currentProfileIdProvider.notifier).value = b.id;
+            providers.complete([
+              ExternalProvider(
+                name: 'Old-A',
+                type: 'Proxy',
+                count: 1,
+                vehicleType: 'HTTP',
+                updateAt: DateTime.utc(2026),
+              ),
+            ]);
+            expect(await applied, isFalse);
+            expect(scoped.read(providersProvider), isEmpty);
+            expect(scoped.read(currentProfileProvider)!.selectedMap, isEmpty);
+            return;
+          }
+          if (outcome == 'refreshed') {
+            scoped
+                .read(profilesProvider.notifier)
+                .put(a.copyWith(lastUpdateDate: DateTime.utc(2026)));
+          } else {
+            scoped.read(currentProfileIdProvider.notifier).value = b.id;
+          }
+          if (outcome == 'rejected') {
+            finish.completeError(
+              const CoreMethodException(
+                code: 'config_rejected',
+                message: 'rejected A',
+              ),
+            );
+          } else {
+            finish.complete();
+          }
+          final result = await applied;
+          // A delayed health check or opening Nodes can ask for another
+          // snapshot even after the outdated setup callback was discarded.
+          await scoped.read(proxiesActionProvider.notifier).updateGroups();
+          expect(scoped.read(currentProfileProvider)!.selectedMap, isEmpty);
+          expect(scoped.read(groupsProvider), isEmpty);
+          expect(result, isFalse);
+          expect(globalState.lastConfigMd5, isNull);
+          expect(globalState.lastConfigCounts, isNull);
+          verifyNever(() => core.getProxies());
+          verifyNever(() => core.getExternalProviders());
+        },
+      );
+    }
+
+    test(
+      'a timestamp read back from storage does not cancel setup, but a new source or file must apply before connecting',
+      () async {
+        final time = DateTime.utc(2026, 1, 1, 0, 0, 0, 125);
+        final profile = Profile.normal(
+          label: 'A',
+          url: 'https://example.invalid/a',
+        ).copyWith(lastUpdateDate: time);
+        final persisted = profile.copyWith(lastUpdateDate: DateTime.utc(2026));
+        final core = _MockCoreHandlerInterface();
+        late final ProviderContainer scoped;
+        var pushes = 0;
+        when(
+          () => core.getProfileBase(any()),
+        ).thenAnswer((_) async => const ProfileBase(config: {}, digest: 'd'));
+        when(() => core.setupConfig(any())).thenAnswer((_) async {
+          if (++pushes == 1) {
+            scoped.read(profilesProvider.notifier).put(persisted);
+          }
+        });
+        when(() => core.getExternalProviders()).thenAnswer((_) async => []);
+        when(
+          () => core.getProxies(),
+        ).thenAnswer((_) async => const ProxiesData(all: [], proxies: {}));
+        when(() => core.startListener()).thenAnswer((_) async {});
+        when(() => core.stopListener()).thenAnswer((_) async {});
+        when(() => core.resetTraffic()).thenAnswer((_) async {});
+        scoped = ProviderContainer(
+          overrides: [
+            profilesProvider.overrideWith(() => TestProfiles([profile])),
+            currentProfileIdProvider.overrideWithBuild((_, _) => profile.id),
+            profilesActionProvider.overrideWith(_PausedDownload.new),
+            setupStateProvider.overrideWith(
+              (_, id) => nullProfileSetupState.copyWith(profileId: id),
+            ),
+            coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+            commonActionProvider.overrideWith(TestCommonAction.new),
+            setupActionProvider.overrideWith(SetupAction.new),
+          ],
+        );
+        addTearDown(scoped.dispose);
+        scoped.read(initProvider.notifier).value = true;
+        final action = scoped.read(setupActionProvider.notifier);
+        expect(await action.applyProfile(force: true), isTrue);
+        expect(await action.setRunning(true), isTrue);
+        expect(pushes, 1);
+        await action.setRunning(false);
+        final moved = persisted.copyWith(url: 'https://example.invalid/b');
+        for (final next in [moved, moved.copyWith(lastUpdateDate: time)]) {
+          clearInteractions(core);
+          scoped.read(profilesProvider.notifier).put(next);
+          expect(await action.setRunning(true), isTrue);
+          verifyInOrder([
+            () => core.setupConfig(any()),
+            () => core.startListener(),
+          ]);
+          await action.setRunning(false);
+        }
+      },
+    );
 
     test('switching during profile compilation cancels the old push', () async {
       final a = Profile.normal(label: 'A');

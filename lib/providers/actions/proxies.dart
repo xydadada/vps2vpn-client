@@ -160,10 +160,13 @@ class ProxiesAction extends _$ProxiesAction {
 
   Future<void> updateGroups() async {
     final revision = ++_groupRefresh;
+    final setup = ref.read(setupActionProvider.notifier);
+    if (!setup._canReadGroups) return;
     final profile = groupProfileKey(ref.read(currentProfileProvider));
     bool current() =>
         ref.mounted &&
         revision == _groupRefresh &&
+        setup._canReadGroups &&
         profile == groupProfileKey(ref.read(currentProfileProvider));
     try {
       final snapshot = await retry<ProxyGroupSnapshot?>(
@@ -251,6 +254,10 @@ class ProxiesAction extends _$ProxiesAction {
       return;
     }
     final groups = ref.read(groupsProvider);
+    if (groups is ProfileGroups &&
+        groups.profile != groupProfileKey(ref.read(currentProfileProvider))) {
+      return;
+    }
     final members = {
       for (final proxy in groups.getGroup(global)?.all ?? const <Proxy>[])
         proxy.name,
