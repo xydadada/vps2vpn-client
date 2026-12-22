@@ -1,9 +1,16 @@
 part of '../state.dart';
 
-typedef GroupProfileKey = (int?, String?, DateTime?);
+typedef GroupProfileKey = (int?, String?, int?);
 
-GroupProfileKey groupProfileKey(Profile? profile) =>
-    (profile?.id, profile?.url, profile?.lastUpdateDate);
+/// Whole seconds, because Drift reads the optimistic timestamp back that way.
+GroupProfileKey groupProfileKey(Profile? profile) {
+  final updated = profile?.lastUpdateDate?.millisecondsSinceEpoch;
+  return (
+    profile?.id,
+    profile?.url,
+    updated == null ? null : updated ~/ Duration.millisecondsPerSecond,
+  );
+}
 
 class ProfileGroups extends UnmodifiableListView<Group> {
   ProfileGroups(this.profile, super.groups);
