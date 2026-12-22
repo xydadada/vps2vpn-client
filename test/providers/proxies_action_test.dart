@@ -184,6 +184,28 @@ void main() {
       },
     );
 
+    test('a snapshot survives the timestamp losing its microseconds', () async {
+      final refreshed = _selectedProfile(
+        'HK-01',
+      ).copyWith(lastUpdateDate: DateTime(2026, 12, 22, 8, 0, 5, 321, 654));
+      final container = buildContainer(profile: refreshed);
+      final pending = Completer<ProxiesData>();
+      when(core.getProxies).thenAnswer((_) => pending.future);
+
+      final update = actionOf(container).updateGroups();
+      await pumpEventQueue();
+      final stored = refreshed.copyWith(
+        lastUpdateDate: DateTime(2026, 12, 22, 8, 0, 5),
+      );
+      container.read(profilesProvider.notifier).put(stored);
+      pending.complete(result('Fresh'));
+      await update;
+
+      final groups = container.read(groupsProvider) as ProfileGroups;
+      expect(groups.map((group) => group.name), contains('Fresh'));
+      expect(groups.profile, groupProfileKey(stored));
+    });
+
     test(
       'provider churn keeps only the latest set of measured nodes',
       () async {
