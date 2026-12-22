@@ -92,6 +92,15 @@ jobs:
           choco install openvpn -y --no-progress
           choco list wireguard openvpn
 
+      - name: Start ${{ matrix.scenario }} outside the runner's job
+        if: contains(fromJSON('["recovery", "recovery-tun"]'), matrix.scenario)
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem app -Filter '*-setup.exe' | Select-Object -First 1).FullName
+          ./.github/scripts/harsh/detached.ps1 -Action start -Setup $setup -Out out -Scenario $env:PART
+        env:
+          PART: ${{ matrix.scenario == 'recovery-tun' && 'tun' || 'all' }}
+
       - name: Run ${{ matrix.scenario }}
         shell: pwsh
         run: |
@@ -100,7 +109,7 @@ jobs:
           switch ($env:SCENARIO) {
             { $_ -in 'dirty', 'protocols' } { & $script -Setup $setup -Tools tools -Out out }
             'chaos' { & $script -Setup $setup -Tools tools -Out out }
-            'recovery-tun' { & ./.github/scripts/harsh/recovery.ps1 -Setup $setup -Out out -Scenario tun }
+            { $_ -in 'recovery', 'recovery-tun' } { & ./.github/scripts/harsh/detached.ps1 -Action follow }
             'recovery-upstream' { & ./.github/scripts/harsh/recovery.ps1 -Setup $setup -Out out -Scenario upstream }
             'soak' { & $script -Setup $setup -Out out -Minutes ([math]::Min(300, [int]$env:SOAK_MINUTES)) }
             default { & $script -Setup $setup -Out out }
@@ -108,6 +117,18 @@ jobs:
         env:
           SCENARIO: ${{ matrix.scenario }}
           SOAK_MINUTES: ${{ inputs.soak_minutes }}
+
+      # The runner cancels the step above while the card is off; the test goes on.
+      - name: Result of ${{ matrix.scenario }}
+        if: ${{ always() && contains(fromJSON('["recovery", "recovery-tun"]'), matrix.scenario) }}
+        shell: pwsh
+        run: |
+          try { ./.github/scripts/harsh/detached.ps1 -Action follow -Minutes 4 }
+          finally {
+            Get-ChildItem -Path "$(Split-Path (Split-Path $env:RUNNER_TEMP))", 'C:\actions*', 'C:\runner*', 'D:\a' -Directory -Filter _diag -Recurse -Depth 4 -ErrorAction SilentlyContinue |
+              ForEach-Object { Get-ChildItem $_.FullName -File -Filter '*.log' } |
+              ForEach-Object { "== $($_.FullName)"; Select-String -Path $_.FullName -Pattern 'cancel|lost|expired|NotFound|renew|shutdown' | Where-Object Line -NotMatch 'token|authorization|sig=' | Select-Object -Last 40 | ForEach-Object { $_.Line } }
+          }
 
       - name: Upload results
         if: always()
