@@ -280,6 +280,9 @@ String vpsMaskLast(String ip) {
 
 enum VpsFindingLevel { good, warn, bad, none }
 
+/// What a row is about; a card keeps the rows of one together.
+enum VpsFindingAbout { service, exit, device }
+
 class VpsFinding {
   const VpsFinding(
     this.title,
@@ -287,12 +290,14 @@ class VpsFinding {
     this.level, {
     this.problem,
     this.incomplete = false,
+    this.about = VpsFindingAbout.exit,
   });
 
   final String title;
   final String value;
   final VpsFindingLevel level;
   final bool incomplete;
+  final VpsFindingAbout about;
 
   /// What the verdict line says when this is wrong.
   final String? problem;
@@ -448,6 +453,7 @@ List<VpsFinding> vpsExitFindings(
           ? tr(context, '$utc · 与出口不同', '$utc · differs from exit')
           : utc,
       zoneFits == true ? VpsFindingLevel.good : VpsFindingLevel.none,
+      about: VpsFindingAbout.device,
     ),
   );
   final languageFits = country == null
@@ -464,6 +470,7 @@ List<VpsFinding> vpsExitFindings(
             )
           : localeName,
       languageFits == true ? VpsFindingLevel.good : VpsFindingLevel.none,
+      about: VpsFindingAbout.device,
     ),
   );
   return rows;
@@ -668,7 +675,24 @@ class VpsFindingCard extends StatelessWidget {
             ),
           const SizedBox(height: 8),
           for (final (i, r) in rows.indexed) ...[
-            if (i > 0) Container(height: 1, color: p.line),
+            if (r.about != VpsFindingAbout.service &&
+                (i == 0 || rows[i - 1].about != r.about))
+              Padding(
+                padding: EdgeInsets.only(top: i == 0 ? 6 : 16, bottom: 2),
+                child: Text(
+                  r.about == VpsFindingAbout.exit
+                      ? tr(context, '出口', 'Exit')
+                      : tr(context, '本机', 'This device'),
+                  style: vpsText(
+                    p,
+                    size: 12.5,
+                    weight: FontWeight.w600,
+                    color: p.soft,
+                  ),
+                ),
+              )
+            else if (i > 0)
+              Container(height: 1, color: p.line),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 11),
               child: SizedBox(

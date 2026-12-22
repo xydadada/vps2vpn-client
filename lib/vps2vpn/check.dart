@@ -294,14 +294,6 @@ class _VpsCheckPageState extends ConsumerState<VpsCheckPage> {
             );
           },
         ),
-        if (isStart) ...[
-          const SizedBox(height: 18),
-          VpsSectionTitle(tr(context, '出口检查', 'Exit checks')),
-          VpsExitReport(
-            exit: info,
-            pending: ipEntry.isLoading || ipEntry.phase == ProbePhase.empty,
-          ),
-        ],
         for (final (name, targets) in _groups) ...[
           const SizedBox(height: 22),
           VpsSectionTitle(
@@ -327,6 +319,14 @@ class _VpsCheckPageState extends ConsumerState<VpsCheckPage> {
         const SizedBox(height: 22),
         VpsSectionTitle(tr(context, '网站测试', 'Website test')),
         const VpsSiteTestCard(),
+        if (isStart) ...[
+          const SizedBox(height: 22),
+          VpsSectionTitle(tr(context, '网络环境', 'Network environment')),
+          VpsExitReport(
+            exit: info,
+            pending: ipEntry.isLoading || ipEntry.phase == ProbePhase.empty,
+          ),
+        ],
         const SizedBox(height: 22),
         VpsSectionTitle(tr(context, '网络诊断', 'Network diagnosis')),
         const VpsDiagnoseCard(),

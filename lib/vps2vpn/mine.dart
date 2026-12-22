@@ -156,8 +156,8 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
           ? null
           : tr(
               context,
-              '订阅、外观与偏好',
-              'Subscriptions, appearance and preferences',
+              '订阅、连接、外观和更新',
+              'Subscription, connection, look and updates',
             ),
       children: [
         if (!compact || profiles.isNotEmpty)
@@ -202,6 +202,7 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
               onReplace: (link) => _replaceLink(profile, link),
             ),
           ),
+        const VpsDevicesRow(),
         VpsCard(
           highlight: profiles.isEmpty,
           child: Column(
@@ -235,63 +236,7 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
           ),
         ),
         const SizedBox(height: 24),
-        VpsSectionTitle(tr(context, '外观', 'Appearance')),
-        VpsCard(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-          child: Column(
-            children: [
-              _ChoiceRow(
-                icon: VpsIcon.sun,
-                label: tr(context, '主题', 'Theme'),
-                child: VpsSegmented<ThemeMode>(
-                  items: const [
-                    ThemeMode.system,
-                    ThemeMode.light,
-                    ThemeMode.dark,
-                  ],
-                  value: themeMode,
-                  labelOf: (m) => switch (m) {
-                    ThemeMode.system => tr(context, '跟随系统', 'System'),
-                    ThemeMode.light => tr(context, '浅色', 'Light'),
-                    ThemeMode.dark => tr(context, '深色', 'Dark'),
-                  },
-                  onChanged: (m) => ref
-                      .read(themeSettingProvider.notifier)
-                      .update((s) => s.copyWith(themeMode: m)),
-                ),
-              ),
-              Container(height: 1, color: p.line),
-              _ChoiceRow(
-                icon: VpsIcon.sparkle,
-                label: tr(context, '主题色', 'Accent color'),
-                child: const VpsAccentPicker(),
-              ),
-              Container(height: 1, color: p.line),
-              _ChoiceRow(
-                icon: VpsIcon.globe,
-                label: tr(context, '语言', 'Language'),
-                child: VpsSegmented<String?>(
-                  items: const [null, 'zh', 'en'],
-                  value: locale == null
-                      ? null
-                      : (locale.startsWith('zh')
-                            ? 'zh'
-                            : (locale.startsWith('en') ? 'en' : null)),
-                  labelOf: (l) => switch (l) {
-                    'zh' => '中文',
-                    'en' => 'English',
-                    _ => tr(context, '跟随系统', 'System'),
-                  },
-                  onChanged: (l) => ref
-                      .read(appSettingProvider.notifier)
-                      .update((s) => s.copyWith(locale: l)),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 24),
-        VpsSectionTitle(tr(context, '通用', 'General')),
+        VpsSectionTitle(tr(context, '连接', 'Connection')),
         VpsCard(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
           child: Column(
@@ -377,7 +322,24 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
                   Container(height: 1, color: p.line),
                   const _LanCompatibilityRow(),
                 ],
-                Container(height: 1, color: p.line),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+        VpsSectionTitle(
+          system.isDesktop
+              ? tr(context, '局域网和终端', 'LAN and terminal')
+              : tr(context, '局域网', 'LAN'),
+        ),
+        const _ShareTools(),
+        const SizedBox(height: 24),
+        if (system.isDesktop) ...[
+          VpsSectionTitle(tr(context, '启动与后台', 'Startup and background')),
+          VpsCard(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+            child: Column(
+              children: [
                 VpsRow(
                   icon: VpsIcon.power,
                   title: tr(context, '开机自启', 'Launch at startup'),
@@ -388,42 +350,109 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
                         .update((s) => s.copyWith(autoLaunch: v)),
                   ),
                 ),
-              ],
-              Container(height: 1, color: p.line),
-              VpsRow(
-                icon: VpsIcon.gear,
-                title: tr(context, '高级模式', 'Advanced mode'),
-                subtitle: tr(
-                  context,
-                  '显示全部页面和专业设置',
-                  'Show every page and expert setting',
-                ),
-                trailing: VpsSwitch(
-                  value: advanced,
-                  onChanged: (v) {
-                    vps2vpnAdvancedMode = v;
-                    ref
+                Container(height: 1, color: p.line),
+                VpsRow(
+                  icon: VpsIcon.tray,
+                  title: tr(context, '关闭窗口时留在托盘', 'Keep running in tray'),
+                  subtitle: tr(
+                    context,
+                    '点击 × 只隐藏窗口，连接不中断',
+                    'Closing the window keeps the connection',
+                  ),
+                  trailing: VpsSwitch(
+                    value: ref.watch(
+                      appSettingProvider.select((s) => s.minimizeOnExit),
+                    ),
+                    onChanged: (v) => ref
                         .read(appSettingProvider.notifier)
-                        .update((s) => s.copyWith(advancedMode: v));
+                        .update((s) => s.copyWith(minimizeOnExit: v)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+        ],
+        VpsSectionTitle(tr(context, '外观和语言', 'Appearance and language')),
+        VpsCard(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+          child: Column(
+            children: [
+              _ChoiceRow(
+                icon: VpsIcon.sun,
+                label: tr(context, '主题', 'Theme'),
+                child: VpsSegmented<ThemeMode>(
+                  items: const [
+                    ThemeMode.system,
+                    ThemeMode.light,
+                    ThemeMode.dark,
+                  ],
+                  value: themeMode,
+                  labelOf: (m) => switch (m) {
+                    ThemeMode.system => tr(context, '跟随系统', 'System'),
+                    ThemeMode.light => tr(context, '浅色', 'Light'),
+                    ThemeMode.dark => tr(context, '深色', 'Dark'),
                   },
+                  onChanged: (m) => ref
+                      .read(themeSettingProvider.notifier)
+                      .update((s) => s.copyWith(themeMode: m)),
+                ),
+              ),
+              Container(height: 1, color: p.line),
+              _ChoiceRow(
+                icon: VpsIcon.sparkle,
+                label: tr(context, '主题色', 'Accent color'),
+                child: const VpsAccentPicker(),
+              ),
+              Container(height: 1, color: p.line),
+              _ChoiceRow(
+                icon: VpsIcon.globe,
+                label: tr(context, '语言', 'Language'),
+                child: VpsSegmented<String?>(
+                  items: const [null, 'zh', 'en'],
+                  value: locale == null
+                      ? null
+                      : (locale.startsWith('zh')
+                            ? 'zh'
+                            : (locale.startsWith('en') ? 'en' : null)),
+                  labelOf: (l) => switch (l) {
+                    'zh' => '中文',
+                    'en' => 'English',
+                    _ => tr(context, '跟随系统', 'System'),
+                  },
+                  onChanged: (l) => ref
+                      .read(appSettingProvider.notifier)
+                      .update((s) => s.copyWith(locale: l)),
                 ),
               ),
             ],
           ),
         ),
         const SizedBox(height: 24),
-        VpsSectionTitle(tr(context, '共享和工具', 'Sharing and tools')),
-        const _ShareTools(),
-        const SizedBox(height: 24),
-        const VpsDevicesRow(),
-        VpsSectionTitle(tr(context, '帮助', 'Help')),
-        const VpsCard(
-          padding: EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-          child: VpsFeedbackRow(),
+        VpsSectionTitle(tr(context, '高级', 'Advanced')),
+        VpsCard(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+          child: VpsRow(
+            icon: VpsIcon.gear,
+            title: tr(context, '高级模式', 'Advanced mode'),
+            subtitle: tr(
+              context,
+              '显示全部页面和专业设置',
+              'Show every page and expert setting',
+            ),
+            trailing: VpsSwitch(
+              value: advanced,
+              onChanged: (v) {
+                vps2vpnAdvancedMode = v;
+                ref
+                    .read(appSettingProvider.notifier)
+                    .update((s) => s.copyWith(advancedMode: v));
+              },
+            ),
+          ),
         ),
         const SizedBox(height: 24),
-        VpsSectionTitle(tr(context, '关于', 'About')),
-        const VpsUpdateCard(),
+        VpsSectionTitle(tr(context, '关于和帮助', 'About and help')),
         VpsCard(
           child: Row(
             children: [
@@ -456,6 +485,12 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
               ),
             ],
           ),
+        ),
+        const SizedBox(height: 12),
+        const VpsUpdateCard(),
+        const VpsCard(
+          padding: EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+          child: VpsFeedbackRow(),
         ),
         const _LegalLine(),
       ],
@@ -522,8 +557,7 @@ class _LegalLineState extends State<_LegalLine> {
   }
 }
 
-/// LAN sharing, a terminal proxy command and the tray behaviour: what
-/// mature clients put one click away.
+/// Letting other devices and the terminal use the line.
 class _ShareTools extends ConsumerStatefulWidget {
   const _ShareTools();
 
@@ -566,7 +600,6 @@ class _ShareToolsState extends ConsumerState<_ShareTools> {
     );
     final port = ref.watch(patchClashConfigProvider.select((s) => s.mixedPort));
     final localIp = ref.watch(localIpProvider);
-    final tray = ref.watch(appSettingProvider.select((s) => s.minimizeOnExit));
     final needsAuthentication = ref.watch(
       networkSettingProvider.select(
         (s) => s.authentication.credentials.isNotEmpty,
@@ -652,22 +685,6 @@ class _ShareToolsState extends ConsumerState<_ShareTools> {
                       ),
                   ],
                 ),
-              ),
-            ),
-            Container(height: 1, color: p.line),
-            VpsRow(
-              icon: VpsIcon.tray,
-              title: tr(context, '关闭窗口时留在托盘', 'Keep running in tray'),
-              subtitle: tr(
-                context,
-                '点击 × 只隐藏窗口，连接不中断',
-                'Closing the window keeps the connection',
-              ),
-              trailing: VpsSwitch(
-                value: tray,
-                onChanged: (v) => ref
-                    .read(appSettingProvider.notifier)
-                    .update((s) => s.copyWith(minimizeOnExit: v)),
               ),
             ),
           ],

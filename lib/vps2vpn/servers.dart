@@ -2,7 +2,8 @@
 
 import 'dart:math';
 
-import 'package:collection/collection.dart' show UnorderedIterableEquality;
+import 'package:collection/collection.dart'
+    show ListExtensions, UnorderedIterableEquality;
 import 'package:fl_clash/common/compute.dart'
     show computeRealSelectedProxyState;
 import 'package:fl_clash/common/context.dart';
@@ -258,6 +259,80 @@ bool _isGroupType(String type) => const {
   }
   if (servers.length < 2) return (servers: const {}, folded: const {});
   return (servers: servers, folded: folded..remove(selected));
+}
+
+/// What a card on the nodes page is, in the order the page lists them.
+enum VpsNodeKind { auto, follow, node, builtin }
+
+/// Sorts the members of [group] by what choosing them means.
+@visibleForTesting
+Map<String, VpsNodeKind> vpsNodeKinds(List<Group> groups, Group group) {
+  final lines = <(String, Set<String>)>[];
+  for (final proxy in group.all) {
+    final inner = groups.getGroup(proxy.name);
+    if (inner == null || _isPinned(proxy.name) || inner.all.isEmpty) continue;
+    if (inner.all.any((line) => _isGroupType(line.type))) continue;
+    lines.add((proxy.name, {for (final line in inner.all) line.name}));
+  }
+  lines.sort((a, b) => a.$2.length.compareTo(b.$2.length));
+  final places = <String>{};
+  final taken = <String>{};
+  for (final (name, members) in lines) {
+    if (members.any(taken.contains)) continue;
+    places.add(name);
+    taken.addAll(members);
+  }
+  // One group over lines that are listed too is their "auto", not a place.
+  if (places.length == 1 && group.all.any((x) => taken.contains(x.name))) {
+    places.clear();
+  }
+  return {
+    for (final proxy in group.all)
+      proxy.name: vpsBuiltinOutbound(proxy.name)
+          ? VpsNodeKind.builtin
+          : _isPinned(proxy.name)
+          ? VpsNodeKind.auto
+          : places.contains(proxy.name) || groups.getGroup(proxy.name) == null
+          ? VpsNodeKind.node
+          : proxy.type.toLowerCase() == 'selector'
+          ? VpsNodeKind.follow
+          : VpsNodeKind.auto,
+  };
+}
+
+/// The groups that choose a line, and those that route some sites: a group
+/// the main one does not lead to is only reached through a rule.
+@visibleForTesting
+({List<String> lines, List<String> rules}) vpsGroupRoles(
+  List<Group> groups,
+  Group? main,
+) {
+  final offered = <String>{};
+  void offer(Group? group) {
+    for (final proxy in group?.all ?? const <Proxy>[]) {
+      if (offered.add(proxy.name)) offer(groups.getGroup(proxy.name));
+    }
+  }
+
+  offer(main);
+  bool picks(Group g) =>
+      main == null ||
+      g.name == main.name ||
+      _isPinned(g.name) ||
+      offered.contains(g.name);
+  return (
+    lines: [
+      ?main?.name,
+      for (final pinned in const [true, false])
+        for (final g in groups)
+          if (picks(g) && g.name != main?.name && _isPinned(g.name) == pinned)
+            g.name,
+    ],
+    rules: [
+      for (final g in groups)
+        if (!picks(g)) g.name,
+    ],
+  );
 }
 
 class _NodeDelays {
@@ -649,7 +724,25 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
         return c != 0 ? c : order[a.name]!.compareTo(order[b.name]!);
       });
     }
-    _shownOrder = [for (final proxy in proxies) proxy.name];
+    final kinds = vpsNodeKinds(allGroups, group);
+    final sections = [
+      for (final kind in VpsNodeKind.values)
+        if (proxies.where((x) => kinds[x.name] == kind).toList() case final list
+            when list.isNotEmpty)
+          (kind, list),
+    ];
+    _shownOrder = [
+      for (final (_, list) in sections)
+        for (final proxy in list) proxy.name,
+    ];
+    // Asked for on every row built, so kept per column count.
+    final laid = <int, List<(VpsNodeKind?, List<Proxy>)>>{};
+    List<(VpsNodeKind?, List<Proxy>)> rowsOf(int cols) => laid[cols] ??= [
+      for (final (kind, list) in sections) ...[
+        if (sections.length > 1) (kind, const []),
+        for (final row in list.slices(cols)) (null, row),
+      ],
+    ];
     final titleSize = MediaQuery.textScalerOf(context).scale(14);
     return VpsPage(
       title: tr(context, '节点', 'Nodes'),
@@ -692,20 +785,27 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
       lazy: (
         count: (width) {
           final cols = vpsNodeColumns(width, titleSize: titleSize);
-          return (proxies.length + cols - 1) ~/ cols;
+          return rowsOf(cols).length;
         },
         builder: (context, row, width) {
           final cols = vpsNodeColumns(width, titleSize: titleSize);
           final w = (width - 12 * (cols - 1)) / cols;
-          final start = row * cols;
-          final end = min(start + cols, proxies.length);
+          final rows = rowsOf(cols);
+          final (kind, cards) = rows[row];
+          if (kind != null) {
+            return Padding(
+              padding: EdgeInsets.only(top: row == 0 ? 0 : 14),
+              child: VpsSectionTitle(_kindLabel(context, kind)),
+            );
+          }
+          final first = row == 0 || rows[row - 1].$1 != null;
           return Padding(
-            padding: EdgeInsets.only(top: row == 0 ? 0 : 12),
+            padding: EdgeInsets.only(top: first ? 0 : 12),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               spacing: 12,
               children: [
-                for (final proxy in proxies.sublist(start, end))
+                for (final proxy in cards)
                   SizedBox(
                     key: ValueKey(proxy.name),
                     width: w,
@@ -741,9 +841,11 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
             if (groups.length == 1) {
               return Align(alignment: Alignment.centerRight, child: sort);
             }
+            final roles = vpsGroupRoles(groups, fallback);
             final tabs = _GroupTabs(
               key: ValueKey((profileKey, mode)),
-              names: [for (final g in groups) g.name],
+              lines: roles.lines,
+              rules: roles.rules,
               selected: group.name,
               onSelect: (name) => setState(() => _groupName = name),
             );
@@ -773,6 +875,13 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     );
   }
 }
+
+String _kindLabel(BuildContext context, VpsNodeKind kind) => switch (kind) {
+  VpsNodeKind.auto => tr(context, '自动', 'Automatic'),
+  VpsNodeKind.follow => tr(context, '跟随分组', 'Follow a group'),
+  VpsNodeKind.node => tr(context, '节点', 'Nodes'),
+  VpsNodeKind.builtin => tr(context, '不走节点', 'Without a node'),
+};
 
 /// Cards per row for a content column [width] wide.
 int vpsNodeColumns(double width, {double titleSize = 14}) {
@@ -846,25 +955,154 @@ class _SortPill extends StatelessWidget {
   }
 }
 
-/// Show a picker when the selected label could be clipped. Wider views
-/// wrap up to two rows, then scroll sideways to the selected tab.
-class _GroupTabs extends StatefulWidget {
+/// The groups, those that choose a line apart from those that route sites. A
+/// picker replaces the tabs when a label could be clipped.
+class _GroupTabs extends StatelessWidget {
   const _GroupTabs({
     super.key,
+    required this.lines,
+    required this.rules,
+    required this.selected,
+    required this.onSelect,
+  });
+
+  final List<String> lines;
+  final List<String> rules;
+  final String selected;
+  final ValueChanged<String> onSelect;
+
+  List<(String, List<String>)> _sections(BuildContext context) => [
+    if (lines.isNotEmpty) (tr(context, '选线路', 'Lines'), lines),
+    if (rules.isNotEmpty) (tr(context, '按网站', 'By site'), rules),
+  ];
+
+  Future<void> _pick(BuildContext context) async {
+    final sections = _sections(context);
+    final name = await showNestedSheet<String>(
+      context,
+      builder: (context) => SelectionSheet<String>(
+        title: context.appLocalizations.proxyGroup,
+        sections: [
+          for (final (label, names) in sections)
+            SelectionSection(
+              label: sections.length > 1 ? label : null,
+              items: names,
+              subtitleBuilder: (context, n) =>
+                  vpsGroupLabel(context, n) == n ? null : n,
+            ),
+        ],
+        labelBuilder: (n) => vpsGroupLabel(context, n),
+        titleBuilder: (n, _) => Text(vpsGroupLabel(context, n)),
+        selectedOf: (_) => selected,
+        onSelected: (n) => Navigator.of(context).pop(n),
+      ),
+    );
+    if (context.mounted &&
+        name != null &&
+        (lines.contains(name) || rules.contains(name))) {
+      onSelect(name);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = VpsPalette.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    double widthOf(String text, TextStyle style) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textScaler: scaler,
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      final width = painter.width;
+      painter.dispose();
+      return width;
+    }
+
+    final sections = _sections(context);
+    final titled = sections.length > 1;
+    final titleStyle = vpsText(p, size: 12.5, color: p.muted);
+    final titleWidth = !titled
+        ? 0.0
+        : sections.map((s) => widthOf(s.$1, titleStyle)).reduce(max) + 12;
+    return LayoutBuilder(
+      builder: (context, c) {
+        Widget picker() => _GroupTab(
+          label: vpsGroupLabel(context, selected),
+          tooltip: selected,
+          selected: true,
+          picker: true,
+          onTap: () => _pick(context),
+        );
+        if (c.maxWidth < 22 * scaler.scale(13.5)) return picker();
+        final tabStyle = vpsText(p, size: 13.5, weight: FontWeight.w600);
+        final rows = <Widget>[];
+        for (final (title, names) in sections) {
+          final labels = [for (final n in names) vpsGroupLabel(context, n)];
+          final widths = [for (final l in labels) widthOf(l, tabStyle) + 30];
+          if (widths.any((w) => w > c.maxWidth - titleWidth)) return picker();
+          final tabs = _TabRow(
+            names: names,
+            labels: labels,
+            widths: widths,
+            selected: selected,
+            onSelect: onSelect,
+          );
+          rows.add(
+            !titled
+                ? tabs
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: titleWidth,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                            title,
+                            strutStyle: vpsStrut(13.5),
+                            style: titleStyle,
+                          ),
+                        ),
+                      ),
+                      Expanded(child: tabs),
+                    ],
+                  ),
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: rows,
+        );
+      },
+    );
+  }
+}
+
+/// One set of tabs: wraps up to two rows, then scrolls sideways to the
+/// selected one.
+class _TabRow extends StatefulWidget {
+  const _TabRow({
     required this.names,
+    required this.labels,
+    required this.widths,
     required this.selected,
     required this.onSelect,
   });
 
   final List<String> names;
+  final List<String> labels;
+  final List<double> widths;
   final String selected;
   final ValueChanged<String> onSelect;
 
   @override
-  State<_GroupTabs> createState() => _GroupTabsState();
+  State<_TabRow> createState() => _TabRowState();
 }
 
-class _GroupTabsState extends State<_GroupTabs> {
+class _TabRowState extends State<_TabRow> {
   static const _gap = 8.0;
   static const _maxRows = 2;
   final _scroll = ScrollController();
@@ -888,7 +1126,7 @@ class _GroupTabsState extends State<_GroupTabs> {
   }
 
   @override
-  void didUpdateWidget(_GroupTabs old) {
+  void didUpdateWidget(_TabRow old) {
     super.didUpdateWidget(old);
     if (old.selected != widget.selected ||
         !listEquals(old.names, widget.names)) {
@@ -948,80 +1186,26 @@ class _GroupTabsState extends State<_GroupTabs> {
     return rows;
   }
 
-  Future<void> _pick() async {
-    final names = widget.names;
-    final selected = widget.selected;
-    final name = await showNestedSheet<String>(
-      context,
-      builder: (context) => SelectionSheet<String>(
-        title: context.appLocalizations.proxyGroup,
-        sections: [
-          SelectionSection(
-            items: names,
-            subtitleBuilder: (context, n) =>
-                vpsGroupLabel(context, n) == n ? null : n,
-          ),
-        ],
-        labelBuilder: (n) => vpsGroupLabel(context, n),
-        titleBuilder: (n, _) => Text(vpsGroupLabel(context, n)),
-        selectedOf: (_) => selected,
-        onSelected: (n) => Navigator.of(context).pop(n),
-      ),
-    );
-    if (mounted && name != null && widget.names.contains(name)) {
-      widget.onSelect(name);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final p = VpsPalette.of(context);
-    final scaler = MediaQuery.textScalerOf(context);
     return LayoutBuilder(
       builder: (context, c) {
         if (_layoutWidth != c.maxWidth) {
           _layoutWidth = c.maxWidth;
           _reveal();
         }
-        Widget picker() => _GroupTab(
-          label: vpsGroupLabel(context, widget.selected),
-          tooltip: widget.selected,
-          selected: true,
-          picker: true,
-          onTap: _pick,
-        );
-        if (c.maxWidth < 22 * scaler.scale(13.5)) return picker();
-        final labels = [
-          for (final n in widget.names) vpsGroupLabel(context, n),
-        ];
-        final widths = <double>[];
-        for (final label in labels) {
-          final painter = TextPainter(
-            text: TextSpan(
-              text: label,
-              style: vpsText(p, size: 13.5, weight: FontWeight.w600),
-            ),
-            textScaler: scaler,
-            textDirection: TextDirection.ltr,
-            maxLines: 1,
-          )..layout();
-          final width = painter.width + 30;
-          painter.dispose();
-          if (width > c.maxWidth) return picker();
-          widths.add(width);
-        }
         Widget tab(int i) => _GroupTab(
           key: widget.names[i] == widget.selected ? _selectedKey : null,
-          label: labels[i],
+          label: widget.labels[i],
           tooltip: widget.names[i],
           selected: widget.names[i] == widget.selected,
           onTap: () => widget.onSelect(widget.names[i]),
         );
-        if (_rows(widths, c.maxWidth) <= _maxRows) {
+        if (_rows(widget.widths, c.maxWidth) <= _maxRows) {
           return Wrap(
             spacing: _gap,
             runSpacing: _gap,
-            children: [for (var i = 0; i < labels.length; i++) tab(i)],
+            children: [for (var i = 0; i < widget.names.length; i++) tab(i)],
           );
         }
         WidgetsBinding.instance.addPostFrameCallback((_) => _edges());
@@ -1042,7 +1226,7 @@ class _GroupTabsState extends State<_GroupTabs> {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                for (var i = 0; i < labels.length; i++) ...[
+                for (var i = 0; i < widget.names.length; i++) ...[
                   if (i > 0) const SizedBox(width: _gap),
                   tab(i),
                 ],

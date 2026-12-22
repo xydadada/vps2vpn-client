@@ -89,6 +89,7 @@ List<VpsFinding> vpsClaudeFindings(
           : status == ServiceProbeStatus.available
           ? VpsFindingLevel.good
           : VpsFindingLevel.bad,
+      about: VpsFindingAbout.service,
       incomplete: unknown,
       problem: unknown || status == ServiceProbeStatus.available
           ? null
@@ -189,6 +190,7 @@ List<VpsFinding> vpsClaudeFindings(
                 kind == VpsProxyEvidenceKind.uncertain
             ? VpsFindingLevel.warn
             : VpsFindingLevel.none,
+        about: VpsFindingAbout.device,
       );
     }
 
@@ -215,6 +217,7 @@ List<VpsFinding> vpsClaudeFindings(
           'Cannot confirm here; check in the terminal that runs it',
         ),
         VpsFindingLevel.none,
+        about: VpsFindingAbout.device,
       ),
     );
   }
@@ -329,7 +332,7 @@ class _VpsClaudePageState extends ConsumerState<VpsClaudePage> {
     final ip = exit?.ip;
     final quality = ip == null ? null : ref.watch(ipQualityProvider(ip));
     final port = ref.watch(patchClashConfigProvider.select((s) => s.mixedPort));
-    final rows = [
+    final found = [
       ...vpsClaudeFindings(
         context,
         claude: claude,
@@ -350,6 +353,10 @@ class _VpsClaudePageState extends ConsumerState<VpsClaudePage> {
         offset: DateTime.now().timeZoneOffset,
         localeName: Platform.localeName,
       ),
+    ];
+    final rows = [
+      for (final about in VpsFindingAbout.values)
+        ...found.where((r) => r.about == about),
     ];
     final settled =
         !entry.isLoading &&

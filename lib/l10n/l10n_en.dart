@@ -3977,6 +3977,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get vProxyAll => 'Global mode';
 
   @override
+  String get vToolsLook => 'Interface';
+
+  @override
+  String get vToolsActivity => 'Records and resources';
+
+  @override
+  String get vToolsRunning => 'Running and proxy';
+
+  @override
+  String get vToolsData => 'Data';
+
+  @override
   String get vAdvancedMode => 'Advanced mode';
 
   @override
