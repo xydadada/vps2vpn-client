@@ -9,6 +9,8 @@ typedef _SetupInputs = (
   SetupParams,
 );
 
+typedef _ProfileVersion = (int?, String?, DateTime?);
+
 typedef BuiltProfile = ({
   String yaml,
   String md5,
@@ -47,7 +49,7 @@ class SetupAction extends _$SetupAction {
   var _resumeOnRestart = false;
   ({String digest, Set<String> names})? _outboundNames;
   _SetupInputs? _appliedInputs;
-  GroupProfileKey? _appliedProfile;
+  _ProfileVersion? _appliedProfile;
   // While the Core is replacing a graph, a delayed health event can ask for
   // groups independently of setup. Only a confirmed graph can be relabelled.
   bool _groupsPending = false;
@@ -917,7 +919,7 @@ class SetupAction extends _$SetupAction {
     return fallback;
   }
 
-  bool _matchesProfile(GroupProfileKey? built, Profile? current) {
+  bool _matchesProfile(_ProfileVersion? built, Profile? current) {
     if (built == null || built.$1 != current?.id || built.$2 != current?.url) {
       return false;
     }
@@ -992,7 +994,7 @@ class SetupAction extends _$SetupAction {
     }
     if (!stillSelected()) return _SetupTaskResult.failed;
     profile = ref.read(currentProfileProvider);
-    final version = groupProfileKey(profile);
+    final version = (profile?.id, profile?.url, profile?.lastUpdateDate);
     bool currentBuild() =>
         stillSelected() &&
         _matchesProfile(version, ref.read(currentProfileProvider));
@@ -1145,7 +1147,7 @@ class SetupAction extends _$SetupAction {
             _rejectedReason = error.message;
             globalState.lastConfigCounts = configCountsOf(const {});
             ref.read(groupsProvider.notifier).value = ProfileGroups(
-              version,
+              groupProfileKey(profile),
               const [],
             );
             ref.read(providersProvider.notifier).value = const [];
