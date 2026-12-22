@@ -23,20 +23,17 @@ class _FileImport extends ProfilesAction {
   var calls = 0;
 
   @override
-  Future<void> addProfileFormFile() async {
+  Future<Profile?> addProfileFormFile({bool use = false}) async {
     calls++;
     await done.future;
-    if (adds) {
-      ref
-          .read(profilesProvider.notifier)
-          .put(
-            const Profile(
-              id: 7,
-              label: 'local.yaml',
-              autoUpdateDuration: Duration(hours: 1),
-            ),
-          );
-    }
+    if (!adds) return null;
+    const profile = Profile(
+      id: 7,
+      label: 'local.yaml',
+      autoUpdateDuration: Duration(hours: 1),
+    );
+    ref.read(profilesProvider.notifier).put(profile);
+    return profile;
   }
 }
 

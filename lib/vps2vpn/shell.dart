@@ -19,6 +19,7 @@ import 'package:fl_clash/vps2vpn/mine.dart';
 import 'package:fl_clash/vps2vpn/notice.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
 import 'package:fl_clash/vps2vpn/servers.dart';
+import 'package:fl_clash/vps2vpn/subscriptions.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -37,6 +38,10 @@ const vpsTabServers = 1;
 const vpsTabCheck = 2;
 const vpsTabClaude = 3;
 const vpsTabMe = 4;
+
+/// The subscriptions page, opened from Settings: no entry of its own in the
+/// navigation, which keeps Settings lit.
+const vpsTabSubs = 5;
 
 class VpsShell extends StatefulWidget {
   const VpsShell({super.key});
@@ -69,6 +74,7 @@ class _VpsShellState extends State<VpsShell> {
     VpsCheckPage(),
     VpsClaudePage(),
     VpsMePage(),
+    VpsSubscriptionsPage(),
   ];
 
   @override
@@ -93,6 +99,7 @@ class _VpsShellState extends State<VpsShell> {
               return ValueListenableBuilder<int>(
                 valueListenable: vpsTab,
                 builder: (context, tab, _) {
+                  final nav = tab == vpsTabSubs ? vpsTabMe : tab;
                   final body = AnimatedSwitcher(
                     key: _bodyKey,
                     duration: vpsTime(context, VpsMotion.medium),
@@ -116,7 +123,7 @@ class _VpsShellState extends State<VpsShell> {
                   if (wide) {
                     return Row(
                       children: [
-                        _SideNav(tab: tab),
+                        _SideNav(tab: nav),
                         Expanded(child: body),
                       ],
                     );
@@ -134,7 +141,7 @@ class _VpsShellState extends State<VpsShell> {
                       if (keyboard == 0)
                         Padding(
                           padding: EdgeInsets.fromLTRB(margin, 6, margin, 8),
-                          child: _BottomNav(tab: tab),
+                          child: _BottomNav(tab: nav),
                         ),
                     ],
                   );
@@ -700,6 +707,7 @@ class VpsPage extends StatelessWidget {
     this.action,
     required this.children,
     this.lazy,
+    this.back,
   });
 
   final String title;
@@ -711,6 +719,9 @@ class VpsPage extends StatelessWidget {
   /// a list that can be thousands long (#197). Both callbacks get the width
   /// of the content column.
   final VpsLazyRows? lazy;
+
+  /// Where a page opened from another leads back to, named above the title.
+  final ({String label, VoidCallback onTap})? back;
 
   @override
   Widget build(BuildContext context) {
@@ -758,6 +769,7 @@ class VpsPage extends StatelessWidget {
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (back case final back?) _BackLink(back.label, back.onTap),
               Row(
                 crossAxisAlignment: under
                     ? CrossAxisAlignment.center
@@ -820,6 +832,53 @@ class VpsPage extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+class _BackLink extends StatelessWidget {
+  const _BackLink(this.label, this.onTap);
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = VpsPalette.of(context);
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: VpsPressable(
+        onTap: onTap,
+        semanticLabel: tr(context, '返回$label', 'Back to $label'),
+        child: ExcludeSemantics(
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(0, 8, 12, 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                RotatedBox(
+                  quarterTurns: 2,
+                  child: VpsIconView(
+                    VpsIcon.chevron,
+                    size: 16,
+                    color: p.accent,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  label,
+                  style: vpsText(
+                    p,
+                    size: 13.5,
+                    weight: FontWeight.w600,
+                    color: p.accent,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

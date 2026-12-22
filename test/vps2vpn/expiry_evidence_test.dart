@@ -106,7 +106,7 @@ void main() {
                 locale: Locale(locale),
                 child: home
                     ? const VpsHomePage()
-                    : const SingleChildScrollView(child: VpsAccountCard()),
+                    : const SingleChildScrollView(child: VpsAccountInfo()),
               ),
             ),
           );
@@ -137,7 +137,7 @@ void main() {
           await tester.pump(const Duration(milliseconds: 300));
           expect(find.text(pending), findsNothing);
           final context = tester.element(
-            find.byType(home ? VpsHomePage : VpsAccountCard),
+            find.byType(home ? VpsHomePage : VpsAccountInfo),
           );
           final label = find.text(
             vpsMemberExpiryText(context, member, withDate: !home)!,

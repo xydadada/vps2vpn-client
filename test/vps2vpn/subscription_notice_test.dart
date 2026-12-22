@@ -2,7 +2,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
-import 'package:fl_clash/vps2vpn/mine.dart';
+import 'package:fl_clash/vps2vpn/subscriptions.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
 import 'package:fl_clash/vps2vpn/subscription_notice.dart';
 import 'package:flutter/widgets.dart';
@@ -207,7 +207,7 @@ void main() {
   ) async {
     await _pump(
       tester,
-      const VpsMePage(),
+      const VpsSubscriptionsPage(),
       overrides: [
         profilesProvider.overrideWith(() => TestProfiles([_profile])),
         vpsMemberProvider.overrideWith((ref) async => null),
@@ -230,7 +230,7 @@ void main() {
       await _pump(
         tester,
         settings
-            ? const VpsMePage()
+            ? const VpsSubscriptionsPage()
             : const HostScaffold(body: VpsSubscriptionNotice()),
         size: const Size(380, 1000),
         scale: 2,

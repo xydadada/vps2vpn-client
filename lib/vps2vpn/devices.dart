@@ -1175,6 +1175,7 @@ class VpsDevicesRow extends ConsumerWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: VpsCard(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
         child: VpsRow(
           icon: VpsIcon.shield,
           title: tr(context, '设备管理', 'Devices'),

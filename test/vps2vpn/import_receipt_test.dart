@@ -29,6 +29,7 @@ class _Imports extends ProfilesAction {
     String link, {
     String? label,
     String ageSecretKey = '',
+    bool use = false,
   }) async {
     links.add(link);
     final profile = await receipt.future;

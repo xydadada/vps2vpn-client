@@ -8,6 +8,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/manager/hotkey_manager.dart';
 import 'package:fl_clash/manager/manager.dart';
+import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
@@ -197,6 +198,7 @@ class ApplicationState extends ConsumerState<Application> {
       // The link's path is the subscription's secret: name only its host,
       // so the question is short and safe on a shared screen.
       final source = vpsLinkSource(url);
+      final current = ref.read(currentProfileProvider);
       final res = await dialogs.showMessage(
         title: tr('导入订阅', 'Import subscription'),
         confirmText: tr('导入', 'Import'),
@@ -213,10 +215,16 @@ class ApplicationState extends ConsumerState<Application> {
               TextSpan(text: tr(' 的订阅吗？', '?')),
             ],
             TextSpan(
-              text: tr(
-                '\n导入后，点概览页的连接按钮即可使用。',
-                '\nOnce imported, press Connect on the overview.',
-              ),
+              text: current == null
+                  ? tr(
+                      '\n导入后，点概览页的连接按钮即可使用。',
+                      '\nOnce imported, press Connect on the overview.',
+                    )
+                  : tr(
+                      '\n只导入，不切换：仍使用「${current.realLabel}」。要改用新的，请到「设置」里的「订阅」。',
+                      '\nIt is only imported: "${current.realLabel}" stays in '
+                          'use. To switch, open Subscriptions in Settings.',
+                    ),
             ),
           ],
         ),

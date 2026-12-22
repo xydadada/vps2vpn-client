@@ -1,5 +1,5 @@
-// vps2vpn "Me": your subscriptions, look and language, and the door to
-// advanced mode.
+// vps2vpn "Me": settings, look and language, and the doors to the
+// subscriptions page and advanced mode.
 
 import 'dart:async';
 
@@ -10,19 +10,15 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/vps2vpn/account.dart';
 import 'package:fl_clash/vps2vpn/clipboard_import.dart';
-import 'package:fl_clash/vps2vpn/devices.dart';
 import 'package:fl_clash/vps2vpn/feedback.dart';
 import 'package:fl_clash/vps2vpn/flags.dart';
 import 'package:fl_clash/vps2vpn/kit.dart';
-import 'package:fl_clash/vps2vpn/panel.dart' show vpsMemberNowProvider;
-import 'package:fl_clash/vps2vpn/profile_health.dart';
-import 'package:fl_clash/vps2vpn/qr_view.dart';
 import 'package:fl_clash/vps2vpn/shell.dart';
-import 'package:fl_clash/vps2vpn/subscription_notice.dart';
+import 'package:fl_clash/vps2vpn/subscriptions.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:prism_ui/prism_ui.dart' show BannerLevel, ThemeMode, Tooltip;
+import 'package:prism_ui/prism_ui.dart' show ThemeMode;
 
 /// vps2vpn: strict-route is on by default for the Windows TUN (see
 /// withWindowsStrictRoute in lib/common/migration.dart). This switch turns it
@@ -76,67 +72,12 @@ class _LanCompatibilityRow extends ConsumerWidget {
   }
 }
 
-class VpsMePage extends ConsumerStatefulWidget {
+class VpsMePage extends ConsumerWidget {
   const VpsMePage({super.key});
 
   @override
-  ConsumerState<VpsMePage> createState() => _VpsMePageState();
-}
-
-class _VpsMePageState extends ConsumerState<VpsMePage> {
-  bool _updating = false;
-
-  // Every tap ends in a sentence: what changed, nothing changed, or why not.
-  Future<void> _updateProfiles(List<Profile> profiles) async {
-    if (_updating) return;
-    final container = ProviderScope.containerOf(context, listen: false);
-    final action = container.read(profilesActionProvider.notifier);
-    setState(() => _updating = true);
-    final results = <(String, VpsProfileHealth)>[];
-    try {
-      for (final profile in profiles) {
-        final current = container.read(profilesProvider).getProfile(profile.id);
-        if (current == null || current.type != ProfileType.url) continue;
-        try {
-          await action.updateProfile(current, showLoading: true);
-        } catch (_) {}
-        final health = container.read(vpsProfileHealthProvider)[current.id];
-        if (health != null) results.add((current.realLabel, health));
-      }
-    } finally {
-      if (mounted) setState(() => _updating = false);
-    }
-    if (!mounted || results.isEmpty) return;
-    dialogs.showBanner(
-      [for (final (label, h) in results) vpsUpdateResultText(context, label, h)]
-          .join('\n'),
-      level: results.any((r) => !r.$2.ok)
-          ? BannerLevel.warning
-          : BannerLevel.info,
-    );
-  }
-
-  Future<String?> _replaceLink(Profile profile, String link) async {
-    final container = ProviderScope.containerOf(context, listen: false);
-    final failure = await vpsReplaceProfileLink(container, profile, link);
-    if (failure != null) return failure;
-    final health = container.read(vpsProfileHealthProvider)[profile.id];
-    if (mounted && health != null && health.ok) {
-      dialogs.showBanner(
-        vpsUpdateResultText(context, profile.realLabel, health),
-      );
-    }
-    return null;
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final p = VpsPalette.of(context);
-    final profiles = ref.watch(profilesProvider);
-    final remoteProfiles = profiles
-        .where((p) => p.type == ProfileType.url)
-        .length;
-    final currentId = ref.watch(currentProfileIdProvider);
     final themeMode = ref.watch(
       themeSettingProvider.select((s) => s.themeMode),
     );
@@ -160,81 +101,7 @@ class _VpsMePageState extends ConsumerState<VpsMePage> {
               'Subscription, connection, look and updates',
             ),
       children: [
-        if (!compact || profiles.isNotEmpty)
-          VpsSectionTitle(
-            tr(context, '订阅', 'Subscriptions'),
-            // One subscription has its own refresh on its card.
-            trailing: remoteProfiles < 2
-                ? null
-                : VpsPressable(
-                    onTap: _updating ? null : () => _updateProfiles(profiles),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        VpsIconView(VpsIcon.refresh, size: 15, color: p.accent),
-                        const SizedBox(width: 5),
-                        Text(
-                          _updating
-                              ? context.appLocalizations.loading
-                              : tr(context, '全部更新', 'Update all'),
-                          style: vpsText(
-                            p,
-                            size: 13,
-                            weight: FontWeight.w600,
-                            color: p.accent,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-          ),
-        const VpsAccountCard(),
-        for (final profile in profiles)
-          Padding(
-            key: ValueKey(profile.id),
-            padding: const EdgeInsets.only(bottom: 12),
-            child: _ProfileCard(
-              profile: profile,
-              selected: profile.id == currentId,
-              onTap: () => ref.read(currentProfileIdProvider.notifier).value =
-                  profile.id,
-              onUpdate: _updating ? null : () => _updateProfiles([profile]),
-              onReplace: (link) => _replaceLink(profile, link),
-            ),
-          ),
-        const VpsDevicesRow(),
-        VpsCard(
-          highlight: profiles.isEmpty,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                profiles.isEmpty
-                    ? tr(context, '导入订阅', 'Import a subscription')
-                    : tr(context, '导入更多订阅', 'Import another'),
-                style: vpsText(p, size: 14.5, weight: FontWeight.w600),
-              ),
-              if (!compact) ...[
-                const SizedBox(height: 4),
-                Text(
-                  tr(
-                    context,
-                    '粘贴或输入订阅链接后点击「导入」，也可以导入本地配置文件',
-                    'Paste or type the link, then ${vpsClick()} "Import"; or import '
-                        'a local config file',
-                  ),
-                  style: vpsText(p, size: 13, color: p.soft),
-                ),
-              ],
-              const SizedBox(height: 14),
-              // Added: the next step is connecting, which lives on Home.
-              VpsImportField(
-                withFile: true,
-                onAdded: () => vpsTab.value = vpsTabHome,
-              ),
-            ],
-          ),
-        ),
+        const VpsSubscriptionsRow(),
         const SizedBox(height: 24),
         VpsSectionTitle(tr(context, '连接', 'Connection')),
         VpsCard(
@@ -848,271 +715,4 @@ class _ChoiceRow extends StatelessWidget {
       ),
     );
   }
-}
-
-class _ProfileCard extends ConsumerStatefulWidget {
-  const _ProfileCard({
-    required this.profile,
-    required this.selected,
-    required this.onTap,
-    required this.onUpdate,
-    required this.onReplace,
-  });
-
-  final Profile profile;
-  final bool selected;
-  final VoidCallback onTap;
-  final VoidCallback? onUpdate;
-  final Future<String?> Function(String link) onReplace;
-
-  @override
-  ConsumerState<_ProfileCard> createState() => _ProfileCardState();
-}
-
-class _ProfileCardState extends ConsumerState<_ProfileCard> {
-  bool _replacing = false;
-  bool _qr = false;
-
-  @override
-  void didUpdateWidget(_ProfileCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final before = oldWidget.profile;
-    final current = widget.profile;
-    if (before.url != current.url ||
-        before.ageSecretKey != current.ageSecretKey) {
-      _replacing = false;
-    }
-  }
-
-  void _closeReplacement() => setState(() => _replacing = false);
-
-  @override
-  Widget build(BuildContext context) {
-    final profile = widget.profile;
-    final selected = widget.selected;
-    final onTap = widget.onTap;
-    final onUpdate = widget.onUpdate;
-    final p = VpsPalette.of(context);
-    final busy = ref.watch(
-      updatingKeysProvider.select((k) => k.contains(profile.updatingKey)),
-    );
-    final health = ref.watch(
-      vpsProfileHealthProvider.select((m) => m[profile.id]),
-    );
-    final failing = busy || _replacing ? null : vpsFailingText(context, health);
-    // The panel no longer takes this link: the new one replaces it here
-    // rather than being imported beside it, even before an update failed.
-    final linkChanged =
-        ref.watch(vpsMemberNowProvider.select((s) => s.value?.linkChanged)) ==
-            true &&
-        selected;
-    final sub = profile.subscriptionInfo;
-    final used = sub?.used ?? 0.0;
-    final total = sub?.total ?? 0;
-    final ratio = sub?.usage ?? 0.0;
-    String? expire;
-    final d = sub?.expireDate;
-    if (d != null) {
-      expire = tr(
-        context,
-        '${vpsDateText(context, d)}到期',
-        'Expires ${vpsDateText(context, d)}',
-      );
-    }
-    final updated = profile.lastUpdateDate;
-    return VpsCard(
-      onTap: onTap,
-      selected: selected,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              AnimatedContainer(
-                duration: vpsTime(context, VpsMotion.medium),
-                width: 34,
-                height: 34,
-                alignment: Alignment.center,
-                decoration: ShapeDecoration(
-                  color: selected ? p.accentWash : p.track,
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: BorderRadius.circular(VpsRadius.small),
-                    side: BorderSide(
-                      color: selected ? const Color(0x00000000) : p.line,
-                    ),
-                  ),
-                ),
-                child: VpsIconView(
-                  VpsIcon.servers,
-                  size: 17,
-                  color: selected ? p.accent : p.soft,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      profile.realLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: vpsText(p, size: 14.5, weight: FontWeight.w600),
-                    ),
-                    // Only "in use" takes the accent; the rest is a note,
-                    // and in the accent it read like an error (#398).
-                    Text.rich(
-                      TextSpan(
-                        children: [
-                          if (selected)
-                            TextSpan(
-                              text: tr(context, '使用中', 'In use'),
-                              style: TextStyle(color: p.accent),
-                            ),
-                          TextSpan(
-                            text: [
-                              if (selected) '',
-                              if (busy)
-                                tr(context, '正在更新…', 'Updating…')
-                              else if (updated != null)
-                                tr(
-                                  context,
-                                  '上次更新：${_ago(context, updated)}',
-                                  'Updated ${_ago(context, updated)}',
-                                ),
-                              if (!busy &&
-                                  health != null &&
-                                  health.ok &&
-                                  health.changedAt != null &&
-                                  DateTime.now().difference(health.changedAt!) <
-                                      vpsNewNodeFor &&
-                                  health.added.isNotEmpty)
-                                tr(
-                                  context,
-                                  '新增 ${health.added.length} 个节点',
-                                  '${health.added.length} new nodes',
-                                ),
-                            ].join(' · '),
-                          ),
-                        ],
-                      ),
-                      style: vpsText(p, size: 12.5, color: p.soft),
-                    ),
-                  ],
-                ),
-              ),
-              if (profile.url.isNotEmpty) ...[
-                Tooltip(
-                  message: tr(context, '手机扫码导入', 'Scan with a phone'),
-                  child: VpsPressable(
-                    onTap: () => setState(() => _qr = !_qr),
-                    selected: _qr,
-                    semanticLabel: tr(context, '手机扫码导入', 'Scan with a phone'),
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: VpsIconView(
-                        VpsIcon.qr,
-                        size: 18,
-                        color: _qr ? p.accent : p.soft,
-                      ),
-                    ),
-                  ),
-                ),
-                VpsPressable(
-                  onTap: busy ? null : onUpdate,
-                  semanticLabel: context.appLocalizations.update,
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: VpsIconView(
-                      VpsIcon.refresh,
-                      size: 18,
-                      color: busy ? p.accent : p.soft,
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-          if (failing != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              failing,
-              style: vpsText(p, size: 12.5, color: p.warn, height: 1.45),
-            ),
-          ],
-          if (profile.url.isNotEmpty &&
-              (_replacing ||
-                  (!busy && (linkChanged || health?.ok == false)))) ...[
-            const SizedBox(height: 10),
-            if (_replacing)
-              VpsImportField(
-                key: ValueKey(profile.id),
-                replace: widget.onReplace,
-                onAdded: _closeReplacement,
-                onCancel: _closeReplacement,
-              )
-            else
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: VpsButton(
-                  label: tr(context, '替换链接', 'Replace link'),
-                  icon: VpsIcon.paste,
-                  filled:
-                      linkChanged || (health?.deadAt(DateTime.now()) ?? false),
-                  onTap: () => setState(() => _replacing = true),
-                ),
-              ),
-          ],
-          if (total > 0 || expire != null) ...[
-            const SizedBox(height: 14),
-            if (total > 0) VpsBar(value: ratio),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: Wrap(
-                alignment: total > 0
-                    ? WrapAlignment.spaceBetween
-                    : WrapAlignment.end,
-                spacing: 12,
-                runSpacing: 4,
-                children: [
-                  if (total > 0)
-                    Text(
-                      tr(
-                        context,
-                        '已用 ${used.traffic.spaced} / ${total.traffic.spaced}',
-                        'Used ${used.traffic.spaced} of ${total.traffic.spaced}',
-                      ),
-                      style: vpsText(p, size: 12.5, color: p.soft),
-                    ),
-                  if (expire != null)
-                    Text(expire, style: vpsText(p, size: 12.5, color: p.soft)),
-                ],
-              ),
-            ),
-          ],
-          if (hasSubscriptionExtras(sub)) ...[
-            const SizedBox(height: 14),
-            VpsSubscriptionExtras(info: sub),
-          ],
-          if (profile.url.isNotEmpty && _qr) ...[
-            const SizedBox(height: 14),
-            VpsQrPanel(link: shareableLink(profile.url)),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-String _ago(BuildContext context, DateTime t) {
-  final d = DateTime.now().difference(t);
-  if (d.inMinutes < 1) return tr(context, '刚刚', 'just now');
-  if (d.inHours < 1) {
-    return tr(context, '${d.inMinutes} 分钟前', '${d.inMinutes} min ago');
-  }
-  if (d.inDays < 1) {
-    return tr(context, '${d.inHours} 小时前', '${d.inHours} h ago');
-  }
-  return tr(context, '${d.inDays} 天前', '${d.inDays} d ago');
 }

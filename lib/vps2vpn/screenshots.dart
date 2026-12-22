@@ -54,6 +54,7 @@ const _tabs = {
   vpsTabCheck: 'check',
   vpsTabClaude: 'claude',
   vpsTabMe: 'settings',
+  vpsTabSubs: 'subscriptions',
 };
 
 bool _started = false;
@@ -84,7 +85,7 @@ class _ShotRun {
       if (sub != null && container.read(profilesProvider).isEmpty) {
         await container
             .read(profilesActionProvider.notifier)
-            .addProfileFromLink(sub);
+            .addProfileFromLink(sub, use: true);
       }
       await _until(() => container.read(profilesProvider).isNotEmpty, 60);
       await _settle(5000);
@@ -419,7 +420,7 @@ class _ShotRun {
     final before = container.read(profilesProvider).length;
     await container
         .read(profilesActionProvider.notifier)
-        .addProfileFromLink(link);
+        .addProfileFromLink(link, use: true);
     await _until(() => container.read(profilesProvider).length > before, 60);
     final profile = container.read(currentProfileProvider);
     if (profile == null) return;

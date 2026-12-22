@@ -26,6 +26,7 @@ class _ProfilesAction extends ProfilesAction {
     String link, {
     String? label,
     String ageSecretKey = '',
+    bool use = false,
   }) async {
     links.add(link);
     await gate.future;

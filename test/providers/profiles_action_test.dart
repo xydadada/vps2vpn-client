@@ -176,9 +176,11 @@ void main() {
     },
   );
 
-  for (final switches in [0, 1, 2]) {
+  for (final switches in [null, 0, 1, 2]) {
     test(
-      'link import respects $switches selection changes during download',
+      switches == null
+          ? 'link import keeps the subscription in use unless told to switch'
+          : 'link import respects $switches selection changes during download',
       () async {
         final started = Completer<void>();
         final response = Completer<String>();
@@ -203,11 +205,14 @@ void main() {
         action.putProfile(first);
         action.putProfile(second);
         const link = 'https://sub.example.invalid/import';
-        final importing = action.addProfileFromLink(link);
+        final importing = action.addProfileFromLink(
+          link,
+          use: switches != null,
+        );
         await started.future;
         final selection = container.read(currentProfileIdProvider.notifier);
-        if (switches > 0) selection.value = second.id;
-        if (switches > 1) selection.value = first.id;
+        if ((switches ?? 0) > 0) selection.value = second.id;
+        if ((switches ?? 0) > 1) selection.value = first.id;
         response.complete('proxies: [imported]');
         await importing;
         final imported = container
@@ -219,7 +224,9 @@ void main() {
         );
         expect(
           container.read(currentProfileIdProvider),
-          [imported.id, second.id, first.id][switches],
+          switches == null
+              ? first.id
+              : [imported.id, second.id, first.id][switches],
         );
       },
     );
