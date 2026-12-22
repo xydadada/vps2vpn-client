@@ -533,23 +533,7 @@ class VpsAccountCard extends ConsumerWidget {
             if (action != null) ...[const SizedBox(height: 10), action],
             if (progress != null) ...[
               const SizedBox(height: 10),
-              ClipRSuperellipse(
-                borderRadius: BorderRadius.circular(VpsRadius.pill),
-                child: SizedBox(
-                  height: 6,
-                  child: Stack(
-                    children: [
-                      Container(color: p.line),
-                      FractionallySizedBox(
-                        widthFactor: progress,
-                        child: Container(
-                          color: progress > 0.9 ? p.warn : p.accent,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              VpsBar(value: progress),
             ],
           ],
         ),

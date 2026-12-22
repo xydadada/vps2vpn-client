@@ -266,7 +266,6 @@ class _VpsClaudePageState extends ConsumerState<VpsClaudePage> {
 
   @override
   Widget build(BuildContext context) {
-    final p = VpsPalette.of(context);
     final isStart = ref.watch(isStartProvider);
     final narrow =
         MediaQuery.sizeOf(context).width <
@@ -274,7 +273,7 @@ class _VpsClaudePageState extends ConsumerState<VpsClaudePage> {
     final recheck = VpsButton(
       label: tr(context, '重新检测', 'Check again'),
       icon: VpsIcon.refresh,
-      onTap: isStart ? _recheck : null,
+      onTap: _recheck,
     );
     return VpsPage(
       title: tr(context, 'Claude 环境检查', 'Claude environment'),
@@ -283,18 +282,27 @@ class _VpsClaudePageState extends ConsumerState<VpsClaudePage> {
         '只检查环境是否一致；Anthropic 未公开其判断规则',
         'Checks only that things agree; Anthropic does not publish its rules',
       ),
-      action: narrow ? null : recheck,
+      action: narrow || !isStart ? null : recheck,
       children: [
         if (narrow && isStart) ...[
           Align(alignment: Alignment.centerLeft, child: recheck),
           const SizedBox(height: 12),
         ],
         if (!isStart)
-          VpsCard(
-            onTap: () => vpsTab.value = vpsTabHome,
-            child: Text(
-              tr(context, '请先连接，再进行检测', 'Connect first, then check'),
-              style: vpsText(p, size: 14, color: p.warn),
+          VpsEmptyCard(
+            icon: VpsIcon.sparkle,
+            title: tr(context, '请先连接，再进行检测', 'Connect first, then check'),
+            text: tr(
+              context,
+              '连接后检查能否打开、地区是否支持、出口是否一致',
+              'Once connected, this checks that Claude opens, serves your exit '
+                  'region and sees one exit for all its hosts',
+            ),
+            action: VpsButton(
+              label: tr(context, '去连接', 'Go to Overview'),
+              icon: VpsIcon.power,
+              filled: true,
+              onTap: () => vpsTab.value = vpsTabHome,
             ),
           )
         else

@@ -14,6 +14,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/routed_probe.dart';
 import 'package:fl_clash/providers/service_status.dart';
 import 'package:fl_clash/vps2vpn/account.dart';
+import 'package:fl_clash/vps2vpn/check.dart' show statusText;
 import 'package:fl_clash/vps2vpn/clipboard_import.dart';
 import 'package:fl_clash/vps2vpn/devices.dart';
 import 'package:fl_clash/vps2vpn/exit_hold.dart';
@@ -1482,6 +1483,7 @@ class _PowerRingState extends State<_PowerRing> with TickerProviderStateMixin {
     final off = widget.off && !widget.on;
     return VpsPressable(
       onTap: off ? null : widget.onTap,
+      radius: VpsRadius.pill,
       child: SizedBox(
         width: s,
         height: s,
@@ -1793,7 +1795,7 @@ class _Stats extends ConsumerWidget {
               curveStrip: true,
             ),
             _Stat(
-              icon: VpsIcon.sparkle,
+              icon: VpsIcon.transfer,
               label: tr(context, '本次流量', 'This session'),
               value: (total.up + total.down).traffic.value,
               unit: (total.up + total.down).traffic.unit,
@@ -1801,7 +1803,7 @@ class _Stats extends ConsumerWidget {
           ],
           if (left != null || unknownQuota)
             _Stat(
-              icon: VpsIcon.shield,
+              icon: VpsIcon.data,
               label: tr(context, '剩余流量', 'Data left'),
               value: left?.value ?? '—',
               unit: left?.unit,
@@ -1825,7 +1827,7 @@ class _Stats extends ConsumerWidget {
             ),
           if (expire != null)
             _Stat(
-              icon: VpsIcon.info,
+              icon: VpsIcon.calendar,
               label: tr(context, '到期', 'Expires'),
               value: expire,
               foot: expireDate == null || !expireFoot
@@ -2028,6 +2030,7 @@ class _Stat extends StatelessWidget {
             Flexible(
               child: VpsRollingText(
                 value,
+                strut: vpsStrut(22),
                 style: vpsText(
                   p,
                   size: 22,
@@ -2055,6 +2058,7 @@ class _Stat extends StatelessWidget {
             padding: const EdgeInsets.only(top: 2),
             child: Text(
               foot!,
+              strutStyle: vpsStrut(11.5),
               maxLines: curveStrip && spark == null ? 2 : 1,
               overflow: TextOverflow.ellipsis,
               style: vpsText(p, size: 11.5, color: p.muted, tabular: true),
@@ -2315,14 +2319,30 @@ Widget serviceChip(
   ProbeEntry<ServiceCheck> entry,
 ) {
   final p = VpsPalette.of(context);
-  final check = entry.value;
-  final (mark, color) = switch (check?.status) {
-    null => ('', p.muted),
-    ServiceProbeStatus.available => ('', p.good),
+  final status = entry.value?.status;
+  final color = switch (status) {
+    null => entry.phase == ProbePhase.failed ? p.warn : p.muted,
+    ServiceProbeStatus.available => p.good,
+    ServiceProbeStatus.failed ||
+    ServiceProbeStatus.timeout ||
     ServiceProbeStatus.restricted ||
     ServiceProbeStatus.originalsOnly ||
-    ServiceProbeStatus.comingSoon => ('', p.warn),
-    _ => ('', p.bad),
+    ServiceProbeStatus.comingSoon => p.warn,
+    _ => p.bad,
   };
-  return VpsChip(label: t.label + mark, color: color);
+  // Green says it alone; anything else is spelled out, so the state never
+  // rests on the colour of a dot.
+  final plain =
+      status == ServiceProbeStatus.available ||
+      status == null && entry.phase != ProbePhase.failed;
+  return VpsBreathe(
+    active: entry.isLoading && status == null,
+    child: Semantics(
+      label: plain ? statusText(context, entry) : null,
+      child: VpsChip(
+        label: plain ? t.label : '${t.label} · ${statusText(context, entry)}',
+        color: color,
+      ),
+    ),
+  );
 }

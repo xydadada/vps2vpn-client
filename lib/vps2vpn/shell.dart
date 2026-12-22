@@ -121,7 +121,6 @@ class _VpsShellState extends State<VpsShell> {
                       ],
                     );
                   }
-                  final background = VpsPalette.of(context).bg;
                   final margin = c.maxWidth < 360 ? 8.0 : 16.0;
                   // Give the page its own scroll viewport. No buttons or
                   // half-lines can show through or below the navigation.
@@ -129,33 +128,7 @@ class _VpsShellState extends State<VpsShell> {
                     children: [
                       Expanded(
                         child: ClipRect(
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              body,
-                              if (keyboard == 0)
-                                Positioned(
-                                  left: 0,
-                                  right: 0,
-                                  bottom: 0,
-                                  height: 18,
-                                  child: IgnorePointer(
-                                    child: DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                          begin: Alignment.topCenter,
-                                          end: Alignment.bottomCenter,
-                                          colors: [
-                                            background.withValues(alpha: 0),
-                                            background,
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
+                          child: _BottomFade(show: keyboard == 0, child: body),
                         ),
                       ),
                       if (keyboard == 0)
@@ -177,6 +150,33 @@ class _VpsShellState extends State<VpsShell> {
       child: Focus(autofocus: true, skipTraversal: true, child: page),
     );
   }
+}
+
+/// Fades the page itself out above the navigation. Painting the background
+/// colour over it drew a band across the window's glow.
+class _BottomFade extends StatelessWidget {
+  const _BottomFade({required this.show, required this.child});
+
+  static const _height = 18.0;
+
+  /// A flag, so the page keeps its state when the keyboard opens.
+  final bool show;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ShaderMask(
+    blendMode: BlendMode.dstIn,
+    shaderCallback: (r) => LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        const Color(0xFF000000),
+        show ? const Color(0x00000000) : const Color(0xFF000000),
+      ],
+      stops: [1 - min(1, _height / r.height), 1],
+    ).createShader(r),
+    child: child,
+  );
 }
 
 const _wideFrom = 760.0;
@@ -419,6 +419,7 @@ class _SideStatus extends ConsumerWidget {
     final small = vpsText(p, size: 11.5, color: p.soft, tabular: true);
     return VpsPressable(
       onTap: () => vpsTab.value = vpsTabHome,
+      radius: VpsRadius.medium,
       child: Container(
         padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
         decoration: ShapeDecoration(
@@ -643,6 +644,7 @@ class _BottomNav extends StatelessWidget {
             child: VpsPressable(
               onTap: () => vpsTab.value = i,
               selected: i == tab,
+              radius: VpsRadius.large,
               child: _TabFill(
                 selected: i == tab,
                 radius: VpsRadius.large,

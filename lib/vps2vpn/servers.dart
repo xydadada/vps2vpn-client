@@ -485,7 +485,6 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
     ref.listen(isStartProvider, (_, running) {
       if (!running) _cancelAi();
     });
-    final p = VpsPalette.of(context);
     ref.listen(patchClashConfigProvider.select((s) => s.mode), (_, next) {
       _groupName = next == Mode.global ? 'GLOBAL' : null;
     });
@@ -511,46 +510,31 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
         title: tr(context, '节点', 'Nodes'),
         subtitle: tr(context, '订阅中的全部节点', 'Every node in your subscription'),
         children: [
-          VpsCard(
-            padding: const EdgeInsets.all(36),
-            child: Column(
-              children: [
-                VpsIconView(VpsIcon.servers, size: 40, color: p.accent),
-                const SizedBox(height: 14),
-                Text(
-                  hasProfile
-                      ? tr(context, '暂无可选节点', 'No nodes to choose')
-                      : tr(context, '未导入订阅', 'No subscription yet'),
-                  style: vpsText(p, size: 17, weight: FontWeight.w600),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  hasProfile
-                      ? tr(
-                          context,
-                          '订阅里暂时没有可选的节点。可以到「设置」更新订阅；仍然没有时，请向管理员确认。',
-                          'The subscription has no nodes to choose yet. Update '
-                              'it in Settings; if none appear, check with the admin.',
-                        )
-                      : tr(
-                          context,
-                          '导入订阅后，节点会显示在这里',
-                          'Import a subscription and its nodes show up here',
-                        ),
-                  textAlign: TextAlign.center,
-                  style: vpsText(p, size: 13.5, color: p.soft),
-                ),
-                if (!hasProfile) ...[
-                  const SizedBox(height: 18),
-                  VpsButton(
+          VpsEmptyCard(
+            icon: VpsIcon.servers,
+            title: hasProfile
+                ? tr(context, '暂无可选节点', 'No nodes to choose')
+                : tr(context, '未导入订阅', 'No subscription yet'),
+            text: hasProfile
+                ? tr(
+                    context,
+                    '订阅里暂时没有可选的节点。可以到「设置」更新订阅；仍然没有时，请向管理员确认。',
+                    'The subscription has no nodes to choose yet. Update '
+                        'it in Settings; if none appear, check with the admin.',
+                  )
+                : tr(
+                    context,
+                    '导入订阅后，节点会显示在这里',
+                    'Import a subscription and its nodes show up here',
+                  ),
+            action: hasProfile
+                ? null
+                : VpsButton(
                     label: tr(context, '导入订阅', 'Import'),
                     icon: VpsIcon.plus,
                     filled: true,
                     onTap: () => vpsTab.value = vpsTabMe,
                   ),
-                ],
-              ],
-            ),
           ),
         ],
       );
@@ -812,6 +796,7 @@ class _SortPill extends StatelessWidget {
       targetBuilder: (open) => VpsPressable(
         onTap: open,
         semanticLabel: tr(context, '排序', 'Sort'),
+        radius: VpsRadius.pill,
         child: Container(
           padding: const EdgeInsets.fromLTRB(12, 6, 9, 6),
           decoration: ShapeDecoration(

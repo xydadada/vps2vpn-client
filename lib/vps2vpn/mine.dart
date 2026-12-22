@@ -717,6 +717,7 @@ class VpsAccentPicker extends ConsumerWidget {
           VpsPressable(
             semanticLabel: tr(context, zh, en),
             selected: value == current,
+            radius: VpsRadius.pill,
             onTap: () => ref
                 .read(themeSettingProvider.notifier)
                 .update((s) => s.copyWith(primaryColor: value)),
@@ -818,7 +819,13 @@ class _ChoiceRow extends StatelessWidget {
             : Row(
                 children: [
                   Expanded(child: head),
-                  SizedBox(width: 300, child: child),
+                  SizedBox(
+                    width: 300,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: child,
+                    ),
+                  ),
                 ],
               ),
       ),
@@ -1041,22 +1048,7 @@ class _ProfileCardState extends ConsumerState<_ProfileCard> {
           ],
           if (total > 0 || expire != null) ...[
             const SizedBox(height: 14),
-            if (total > 0)
-              ClipRSuperellipse(
-                borderRadius: BorderRadius.circular(VpsRadius.pill),
-                child: SizedBox(
-                  height: 6,
-                  child: Stack(
-                    children: [
-                      Container(color: p.line),
-                      FractionallySizedBox(
-                        widthFactor: ratio,
-                        child: Container(color: p.accent),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+            if (total > 0) VpsBar(value: ratio),
             const SizedBox(height: 8),
             SizedBox(
               width: double.infinity,

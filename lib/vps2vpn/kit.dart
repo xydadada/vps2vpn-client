@@ -8,7 +8,6 @@ import 'dart:math' as math;
 import 'package:fl_clash/ui/fonts.dart';
 import 'package:prism_ui/prism_ui.dart'
     show
-        AppRadius,
         AppShape,
         BuildContextExtension,
         InputDecoration,
@@ -481,6 +480,7 @@ class _VpsCardState extends State<VpsCard> {
     return VpsPressable(
       onTap: widget.onTap,
       selected: widget.selected,
+      radius: widget.radius,
       child: hovered,
     );
   }
@@ -494,10 +494,14 @@ class VpsPressable extends StatefulWidget {
     this.semanticLabel,
     this.selected,
     this.toggled,
+    this.radius = VpsRadius.small,
     required this.child,
   });
 
   final VoidCallback? onTap;
+
+  /// Corners of [child], which the keyboard focus ring follows.
+  final double radius;
   final String? semanticLabel;
   final bool? selected;
   final bool? toggled;
@@ -602,7 +606,7 @@ class _VpsPressableState extends State<VpsPressable> {
             position: DecorationPosition.foreground,
             decoration: ShapeDecoration(
               shape: RoundedSuperellipseBorder(
-                borderRadius: AppRadius.sm,
+                borderRadius: BorderRadius.circular(widget.radius),
                 side: _showFocus && _focused && enabled
                     ? BorderSide(color: VpsPalette.of(context).accent, width: 2)
                     : BorderSide.none,
@@ -889,11 +893,13 @@ class VpsRollingText extends StatelessWidget {
     this.text, {
     super.key,
     required this.style,
+    this.strut,
     this.maxLines = 1,
   });
 
   final String text;
   final TextStyle style;
+  final StrutStyle? strut;
   final int maxLines;
 
   @override
@@ -923,6 +929,7 @@ class VpsRollingText extends StatelessWidget {
         key: ValueKey(text),
         maxLines: maxLines,
         overflow: TextOverflow.ellipsis,
+        strutStyle: strut,
         style: style,
       ),
     );
@@ -934,7 +941,7 @@ class VpsRollingText extends StatelessWidget {
 final vpsAmbient = ValueNotifier<Color?>(null);
 
 /// A pill button: filled (accent) or quiet (outline).
-class VpsButton extends StatelessWidget {
+class VpsButton extends StatefulWidget {
   const VpsButton({
     super.key,
     required this.label,
@@ -951,54 +958,76 @@ class VpsButton extends StatelessWidget {
   final bool stretch;
 
   @override
+  State<VpsButton> createState() => _VpsButtonState();
+}
+
+class _VpsButtonState extends State<VpsButton> {
+  bool _hover = false;
+
+  @override
   Widget build(BuildContext context) {
+    final VpsButton(:label, :onTap, :icon, :filled, :stretch) = widget;
     final p = VpsPalette.of(context);
     final disabled = onTap == null;
+    final hover = _hover && !disabled;
     // The coral of the default theme is light for white text (2.6:1 in
     // dark); a filled button darkens it until its label reads (#398).
     final fill = filled ? vpsReadable(p.accent, p.accentInk, 4.5) : p.card;
-    final bg = filled && disabled ? fill.withValues(alpha: 0.45) : fill;
+    final bg = filled && disabled
+        ? fill.withValues(alpha: 0.45)
+        : hover
+        ? Color.lerp(fill, p.text, filled ? 0.08 : 0.04)!
+        : fill;
     final fg = disabled
         ? (filled ? p.accentInk.withValues(alpha: 0.85) : p.muted)
         : (filled ? p.accentInk : p.text);
     return VpsPressable(
       onTap: onTap,
-      child: Container(
-        constraints: stretch ? const BoxConstraints(minHeight: 48) : null,
-        padding: EdgeInsets.symmetric(
-          horizontal: stretch ? 8 : 16,
-          vertical: 10,
-        ),
-        decoration: ShapeDecoration(
-          color: bg,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(VpsRadius.medium),
-            side: filled ? BorderSide.none : BorderSide(color: p.line),
+      radius: VpsRadius.medium,
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: AnimatedContainer(
+          duration: vpsTime(context, VpsMotion.fast),
+          curve: VpsMotion.settle,
+          constraints: stretch ? const BoxConstraints(minHeight: 48) : null,
+          padding: EdgeInsets.symmetric(
+            horizontal: stretch ? 8 : 16,
+            vertical: 10,
           ),
-          shadows: filled ? const [] : p.raise,
-        ),
-        child: Row(
-          mainAxisSize: stretch ? MainAxisSize.max : MainAxisSize.min,
-          mainAxisAlignment: stretch
-              ? MainAxisAlignment.center
-              : MainAxisAlignment.start,
-          children: [
-            if (icon != null) ...[
-              VpsIconView(icon!, size: 16, color: fg),
-              const SizedBox(width: 7),
-            ],
-            Flexible(
-              child: Text(
-                label,
-                style: vpsText(
-                  p,
-                  size: 13.5,
-                  weight: FontWeight.w600,
-                  color: fg,
+          decoration: ShapeDecoration(
+            color: bg,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(VpsRadius.medium),
+              side: filled
+                  ? BorderSide.none
+                  : BorderSide(color: hover ? p.lineHover : p.line),
+            ),
+            shadows: filled ? const [] : p.raise,
+          ),
+          child: Row(
+            mainAxisSize: stretch ? MainAxisSize.max : MainAxisSize.min,
+            mainAxisAlignment: stretch
+                ? MainAxisAlignment.center
+                : MainAxisAlignment.start,
+            children: [
+              if (icon != null) ...[
+                VpsIconView(icon, size: 16, color: fg),
+                const SizedBox(width: 7),
+              ],
+              Flexible(
+                child: Text(
+                  label,
+                  style: vpsText(
+                    p,
+                    size: 13.5,
+                    weight: FontWeight.w600,
+                    color: fg,
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1664,6 +1693,9 @@ enum VpsIcon {
   network,
   tray,
   qr,
+  calendar,
+  transfer,
+  data,
 }
 
 class VpsIconView extends StatelessWidget {
@@ -1984,6 +2016,49 @@ class _IconPainter extends CustomPainter {
           ..drawRect(Rect.fromLTRB(17.5 * u, 17.5 * u, 20 * u, 20 * u), fill)
           ..drawRect(Rect.fromLTRB(17.5 * u, 13.5 * u, 20 * u, 16 * u), fill)
           ..drawRect(Rect.fromLTRB(13.5 * u, 17.5 * u, 16 * u, 20 * u), fill);
+      case VpsIcon.calendar:
+        canvas
+          ..drawRSuperellipse(rr(4, 5, 20, 20, 2.5), p)
+          ..drawLine(o(4, 10), o(20, 10), p)
+          ..drawLine(o(8.5, 3), o(8.5, 6.5), p)
+          ..drawLine(o(15.5, 3), o(15.5, 6.5), p);
+      case VpsIcon.transfer:
+        canvas
+          ..drawLine(o(8, 19), o(8, 5), p)
+          ..drawPath(
+            poly([
+              [4, 9],
+              [8, 5],
+              [12, 9],
+            ]),
+            p,
+          )
+          ..drawLine(o(16, 5), o(16, 19), p)
+          ..drawPath(
+            poly([
+              [12, 15],
+              [16, 19],
+              [20, 15],
+            ]),
+            p,
+          );
+      case VpsIcon.data:
+        canvas
+          ..drawArc(
+            Rect.fromCircle(center: o(12, 12), radius: 8.5 * u),
+            0,
+            math.pi * 1.5,
+            false,
+            p,
+          )
+          ..drawPath(
+            poly([
+              [12, 3.5],
+              [12, 12],
+              [20.5, 12],
+            ]),
+            p,
+          );
     }
   }
 
@@ -2064,6 +2139,116 @@ class _Glow extends StatelessWidget {
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           gradient: RadialGradient(colors: [color, color.withValues(alpha: 0)]),
+        ),
+      ),
+    );
+  }
+}
+
+/// A page with nothing to show yet: what is missing and the way to get it.
+class VpsEmptyCard extends StatelessWidget {
+  const VpsEmptyCard({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.text,
+    this.action,
+  });
+
+  final VpsIcon icon;
+  final String title;
+  final String text;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = VpsPalette.of(context);
+    return VpsCard(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 52,
+              height: 52,
+              alignment: Alignment.center,
+              decoration: ShapeDecoration(
+                color: p.accentWash,
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: BorderRadius.circular(VpsRadius.large),
+                ),
+              ),
+              child: VpsIconView(icon, size: 26, color: p.accent),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: vpsText(p, size: 17, weight: FontWeight.w600),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            style: vpsText(p, size: 13.5, color: p.soft, height: 1.5),
+          ),
+          if (action case final action?) ...[
+            const SizedBox(height: 16),
+            Center(child: action),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// A bar filled to [value]. Without a [color] it is a plan's usage: calm until
+/// little is left, then amber, then red, where the overview's gauge turns.
+class VpsBar extends StatelessWidget {
+  const VpsBar({super.key, required this.value, this.color, this.height = 6});
+
+  /// 0 to 1.
+  final double value;
+  final Color? color;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = VpsPalette.of(context);
+    final fill =
+        color ??
+        (value > 0.9
+            ? p.bad
+            : value > 0.75
+            ? p.warn
+            : p.accent);
+    return ClipRSuperellipse(
+      borderRadius: BorderRadius.circular(VpsRadius.pill),
+      child: SizedBox(
+        height: height,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ColoredBox(color: p.line),
+            TweenAnimationBuilder<double>(
+              tween: Tween(end: value.clamp(0.0, 1.0)),
+              duration: vpsTime(context, VpsMotion.slow),
+              curve: VpsMotion.settle,
+              builder: (_, v, _) => FractionallySizedBox(
+                alignment: AlignmentDirectional.centerStart,
+                widthFactor: v,
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: fill,
+                    shape: AppShape.full,
+                  ),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

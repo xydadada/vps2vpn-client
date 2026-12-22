@@ -138,11 +138,13 @@ void main() {
     await _openSettings(tester, const Size(320, 780));
     final field = find.byType(EditableText).first;
     await tester.enterText(field, 'example');
+    final page = tester.state(field);
     tester.view.viewInsets = const FakeViewPadding(bottom: 500);
     await tester.pumpAndSettle();
     expect(find.text('Nodes'), findsNothing);
     expect(tester.getBottomRight(field).dy, lessThanOrEqualTo(280));
     expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+    expect(tester.state(field), same(page));
     tester.view.resetViewInsets();
     await tester.pumpAndSettle();
     expect(find.text('Nodes'), findsOneWidget);

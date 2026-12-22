@@ -86,10 +86,7 @@ class VpsNotice extends StatelessWidget {
                 child: SizedBox.square(
                   dimension: 32,
                   child: Center(
-                    child: Text(
-                      '×',
-                      style: vpsText(p, size: 18, color: p.muted),
-                    ),
+                    child: VpsIconView(VpsIcon.close, size: 16, color: p.soft),
                   ),
                 ),
               ),
