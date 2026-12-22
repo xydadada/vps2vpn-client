@@ -294,7 +294,7 @@ class _VpsClaudePageState extends ConsumerState<VpsClaudePage> {
             title: tr(context, '请先连接，再进行检测', 'Connect first, then check'),
             text: tr(
               context,
-              '连接后检查能否打开、地区是否支持、出口是否一致',
+              '连接后检查能否打开、地区和出口是否正常',
               'Once connected, this checks that Claude opens, serves your exit '
                   'region and sees one exit for all its hosts',
             ),
