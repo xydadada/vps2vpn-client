@@ -89,18 +89,19 @@ Future<String?> vpsReplaceProfileLink(
   Profile profile,
   String link,
 ) async {
+  final current = container.read(profilesProvider).getProfile(profile.id);
+  if (current == null ||
+      current.type != profile.type ||
+      current.url != profile.url ||
+      current.ageSecretKey != profile.ageSecretKey) {
+    return currentAppLocalizations.updateFailed;
+  }
   try {
-    await container
+    final applied = await container
         .read(profilesActionProvider.notifier)
-        .changeProfileSource(profile.copyWith(url: link), showLoading: true);
-    return null;
+        .changeProfileSource(current.copyWith(url: link), showLoading: true);
+    return applied ? null : currentAppLocalizations.updateFailed;
   } catch (e) {
-    final latest = container.read(profilesProvider).getProfile(profile.id);
-    if (latest != null && latest.url == link) {
-      container
-          .read(profilesProvider.notifier)
-          .put(latest.copyWith(url: profile.url));
-    }
     return vpsUpdateErrorText(e);
   }
 }
@@ -297,8 +298,10 @@ class _VpsClipboardOfferState extends ConsumerState<VpsClipboardOffer> {
                       ? tr(context, '导入中…', 'Importing…')
                       : replaces
                       ? tr(context, '替换', 'Replace')
+                      : first
+                      ? tr(context, '导入剪贴板中的订阅', 'Import from clipboard')
                       : tr(context, '导入', 'Import'),
-                  filled: true,
+                  filled: !first,
                   onTap: _busy ? null : _import,
                 ),
               ],
@@ -347,14 +350,19 @@ String? vpsLinkProblem(BuildContext context, String text) {
 /// "Paste from clipboard" (which only fills the box). Long links wrap, so
 /// the whole link stays visible.
 class VpsImportField extends ConsumerStatefulWidget {
+  static bool compactLayout(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < 600;
+
   const VpsImportField({
     super.key,
     this.onAdded,
+    this.onCancel,
     this.withFile = false,
     this.replace,
   });
 
   final VoidCallback? onAdded;
+  final VoidCallback? onCancel;
   final bool withFile;
 
   /// Replaces a subscription's link; answers why it failed, or null.
@@ -375,19 +383,6 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
     _controller.dispose();
     _focus.dispose();
     super.dispose();
-  }
-
-  /// Imports what is in the box; an empty box is filled from the clipboard
-  /// first, for the user to check and confirm.
-  Future<void> submitOrFill() async {
-    if (_busy) return;
-    if (_controller.text.trim().isEmpty) {
-      await _paste();
-      if (!mounted) return;
-      _focus.requestFocus();
-      return;
-    }
-    await _import();
   }
 
   Future<void> _paste() async {
@@ -459,8 +454,31 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
     }
   }
 
+  Widget _actions({required bool compact, required List<Widget> children}) {
+    if (!compact) {
+      return Wrap(spacing: 10, runSpacing: 10, children: children);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 10,
+      children: [
+        children.first,
+        Row(
+          spacing: 10,
+          children: [
+            for (final action in children.skip(1)) Expanded(child: action),
+          ],
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final compact =
+        widget.withFile &&
+        widget.replace == null &&
+        VpsImportField.compactLayout(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -468,6 +486,7 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
         VpsField(
           controller: _controller,
           focusNode: _focus,
+          readOnly: _busy && widget.replace != null,
           minLines: 1,
           maxLines: 4,
           keyboardType: TextInputType.url,
@@ -476,18 +495,19 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
           onChanged: (_) {
             if (_error != null) setState(() => _error = null);
           },
-          hint: tr(
-            context,
-            '粘贴或输入订阅链接',
-            'Paste or type your subscription link',
-          ),
+          hint: compact
+              ? tr(context, '订阅链接', 'Subscription link')
+              : tr(
+                  context,
+                  '粘贴或输入订阅链接',
+                  'Paste or type your subscription link',
+                ),
           error: _error,
           errorMaxLines: 3,
         ),
         const SizedBox(height: 12),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
+        _actions(
+          compact: compact,
           children: [
             VpsButton(
               label: widget.replace != null
@@ -498,16 +518,28 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
                   ? tr(context, '导入中…', 'Importing…')
                   : tr(context, '导入', 'Import'),
               filled: true,
+              stretch: compact,
               onTap: _busy ? null : _import,
             ),
             VpsButton(
-              label: tr(context, '从剪贴板粘贴', 'Paste from clipboard'),
+              stretch: compact,
+              label: compact
+                  ? context.appLocalizations.paste
+                  : tr(context, '从剪贴板粘贴', 'Paste from clipboard'),
               icon: VpsIcon.paste,
               onTap: _busy ? null : _paste,
             ),
+            if (widget.onCancel != null)
+              VpsButton(
+                label: context.appLocalizations.cancel,
+                onTap: _busy ? null : widget.onCancel,
+              ),
             if (widget.withFile && widget.replace == null)
               VpsButton(
-                label: tr(context, '本地文件', 'Local file'),
+                stretch: compact,
+                label: compact
+                    ? context.appLocalizations.file
+                    : tr(context, '本地文件', 'Local file'),
                 icon: VpsIcon.file,
                 onTap: _busy ? null : _importFile,
               ),

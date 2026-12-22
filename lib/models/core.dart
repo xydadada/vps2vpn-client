@@ -43,8 +43,11 @@ abstract class CoreOptions with _$CoreOptions {
 
 @freezed
 abstract class SetupBase with _$SetupBase {
-  const factory SetupBase({required String path, required String overlay}) =
-      _SetupBase;
+  const factory SetupBase({
+    required String path,
+    required String overlay,
+    @JsonKey(includeIfNull: false) String? digest,
+  }) = _SetupBase;
 
   factory SetupBase.fromJson(Map<String, dynamic> json) =>
       _$SetupBaseFromJson(json);
@@ -477,6 +480,9 @@ abstract class Delay with _$Delay {
     required String name,
     required String url,
     int? value,
+
+    /// Identifies the endpoint that produced a queued health event.
+    @JsonKey(name: 'endpoint-tag', includeIfNull: false) String? endpointTag,
 
     /// The HTTP status a diagnostic test saw; null when not observed.
     int? status,

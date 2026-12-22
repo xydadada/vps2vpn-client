@@ -6,7 +6,6 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
@@ -37,7 +36,7 @@ final vpsStaleRefreshProvider = Provider.autoDispose<void>((ref) {
   if (Platform.environment.containsKey('FLUTTER_TEST')) return;
   if (!ref.watch(isStartProvider) || ref.watch(suspendProvider)) return;
   final profile = ref.watch(currentProfileProvider);
-  if (profile == null || profile.type != ProfileType.url) return;
+  if (profile == null || !profile.realAutoUpdate) return;
   final group = ref.watch(vpsMainGroupProvider);
   if (group == null) return;
   final delay = ref.watch(
@@ -87,10 +86,14 @@ final vpsStaleRefreshProvider = Provider.autoDispose<void>((ref) {
 
 /// A top-up or renewal since: the header and its Announce line are stale.
 bool vpsHeaderBehindPanel(SubscriptionInfo sub, VpsMember m) {
-  final total = m.unlimited ? 0 : math.max(1, (m.quotaGb * (1 << 30)).floor());
   final expire = (m.expireAt?.millisecondsSinceEpoch ?? 0) ~/ 1000;
-  return (sub.total - total).abs() > (1 << 20) ||
-      (sub.expire - expire).abs() > 60;
+  if ((sub.expire - expire).abs() > 60) return true;
+  final quota = m.quotaBytes;
+  if (quota == null) return false;
+  final total = m.unlimited ? 0 : math.max(1, quota);
+  // The header uses 0 for unlimited and 1 for a fully shared allowance.
+  if (sub.total != total && (sub.total <= 1 || total <= 1)) return true;
+  return (sub.total - total).abs() > (1 << 20);
 }
 
 final _syncedAt = <int, DateTime>{};
@@ -103,7 +106,7 @@ final vpsPanelSyncProvider = Provider.autoDispose<void>((ref) {
   if (member == null ||
       profile == null ||
       sub == null ||
-      profile.type != ProfileType.url ||
+      !profile.realAutoUpdate ||
       !vpsHeaderBehindPanel(sub, member)) {
     return;
   }
@@ -146,83 +149,101 @@ Duration vpsConfigRetryDelay(int failures) {
   return Duration(minutes: minutes < 30 ? minutes : 30);
 }
 
-final _configBusy = <int>{};
-final _configTriedAt = <int, DateTime>{};
-final _configFailures = <int, int>{};
-final _configDone = <int, String>{}; // acknowledged, as last read
-final _configWanted = <int, String>{}; // the newest version announced
+class _ConfigSync {
+  Future<void>? running;
+  DateTime? triedAt;
+  int failures = 0;
+  String? done;
+}
+
+final _configSyncProvider = Provider.family<_ConfigSync, int>(
+  (ref, id) => _ConfigSync(),
+);
 
 final vpsConfigVersionSyncProvider = Provider.autoDispose<void>((ref) {
   if (Platform.environment.containsKey('FLUTTER_TEST')) return;
-  final version = ref.watch(
-    vpsMemberNowProvider.select((s) => s.value?.member?.configVersion),
-  );
-  final profile = ref.watch(currentProfileProvider);
-  if (version == null || profile == null || profile.type != ProfileType.url) {
+  vpsSynchronizeConfigVersion(ref);
+});
+
+void vpsSynchronizeConfigVersion(
+  Ref ref, {
+  DateTime Function() clock = DateTime.now,
+}) {
+  final owner = ref.watch(vpsNodeStatusOwnerProvider);
+  // Watch the toggle separately: a download changes the timestamp, which
+  // must not invalidate the acknowledgement for that very download.
+  if (!ref.watch(
+    currentProfileProvider.select((p) => p?.realAutoUpdate ?? false),
+  )) {
     return;
   }
-  _configWanted[profile.id] = version;
-  if (_configDone[profile.id] == version) return;
-  Timer? again;
-  ref.onDispose(() => again?.cancel());
-  // A try too recent: look again once the back-off is over, so a version
-  // announced meanwhile is not lost until something else changes.
-  void retryIn(Duration delay) {
-    again?.cancel();
-    again = Timer(delay, () {
-      if (ref.mounted) ref.invalidateSelf();
-    });
+  final profile = ref.read(currentProfileProvider)!;
+  final id = profile.id;
+  final sync = ref.watch(_configSyncProvider(id));
+  final versions = vpsMemberNowProvider.select(
+    (s) => s.value?.member?.configVersion,
+  );
+  // A version change during a download is picked up on completion.
+  ref.listen(versions, (_, _) {
+    if (sync.running == null) ref.invalidateSelf();
+  });
+  final version = ref.read(versions);
+  if (version == null) return;
+
+  void recheck() {
+    if (ref.mounted) ref.invalidateSelf();
   }
 
-  // A try still running looks again when it ends (see whenComplete below).
-  if (_configBusy.contains(profile.id)) return;
-  final now = DateTime.now();
-  final tried = _configTriedAt[profile.id];
-  final wait = vpsConfigRetryDelay(_configFailures[profile.id] ?? 0);
-  if (tried != null && now.difference(tried) < wait) {
-    retryIn(wait - now.difference(tried));
+  final pending = sync.running;
+  if (pending != null) {
+    unawaited(pending.then((_) => recheck()));
     return;
   }
-  _configBusy.add(profile.id);
-  final action = ref.read(profilesActionProvider.notifier);
-  final url = profile.url;
-  unawaited(
-    vpsFollowConfigVersion(
-          version: version,
-          load: () => preferences.getVpsConfigVersion(profile.id),
-          save: (v) => preferences.setVpsConfigVersion(profile.id, v),
-          update: () {
-            _configTriedAt[profile.id] = DateTime.now();
-            return action.updateProfileApplied(profile);
-          },
-          stillSame: () =>
-              ref.mounted &&
-              ref.read(profilesProvider).getProfile(profile.id)?.url == url,
-        )
-        .then((_) async {
-          final stored = await preferences.getVpsConfigVersion(profile.id);
-          if (stored != null) _configDone[profile.id] = stored;
-          if (stored == version) {
-            _configFailures.remove(profile.id);
-          } else {
-            _configFailures[profile.id] =
-                (_configFailures[profile.id] ?? 0) + 1;
-          }
-        })
-        .catchError((Object _) {
-          _configFailures[profile.id] = (_configFailures[profile.id] ?? 0) + 1;
-        })
-        .whenComplete(() {
-          _configBusy.remove(profile.id);
-          // Not acknowledged, or a newer one came meanwhile: go again (the
-          // back-off above spaces the tries).
-          if (ref.mounted &&
-              _configDone[profile.id] != _configWanted[profile.id]) {
-            ref.invalidateSelf();
-          }
-        }),
-  );
-});
+  if (sync.done == version) return;
+  final tried = sync.triedAt;
+  final wait = vpsConfigRetryDelay(sync.failures);
+  if (tried != null) {
+    final remaining = wait - clock().difference(tried);
+    if (remaining > Duration.zero) {
+      final timer = Timer(remaining, recheck);
+      ref.onDispose(timer.cancel);
+      return;
+    }
+  }
+
+  bool stillSame() =>
+      ref.mounted && identical(owner, ref.read(vpsNodeStatusOwnerProvider));
+
+  Future<void> follow() async {
+    try {
+      await vpsFollowConfigVersion(
+        version: version,
+        load: () => preferences.getVpsConfigVersion(id),
+        save: (v) => preferences.setVpsConfigVersion(id, v),
+        update: () async {
+          if (!stillSame()) return false;
+          sync.triedAt = clock();
+          return ref
+              .read(profilesActionProvider.notifier)
+              .updateProfileApplied(profile);
+        },
+        stillSame: stillSame,
+      );
+      if (!stillSame()) return;
+      sync.done = await preferences.getVpsConfigVersion(id);
+      sync.failures = sync.done == version ? 0 : sync.failures + 1;
+    } catch (_) {
+      if (!stillSame()) return;
+      sync.triedAt = clock();
+      sync.failures++;
+    } finally {
+      sync.running = null;
+      recheck();
+    }
+  }
+
+  sync.running = follow();
+}
 
 final _toldDownProvider = Provider<Set<(String, DateTime?)>>((ref) {
   ref.watch(vpsNodeStatusOwnerProvider);

@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -101,6 +103,22 @@ func handleGetProxies() ProxiesData {
 	return ProxiesData{All: names, Proxies: views}
 }
 
+// Match refreshed endpoints only within this Core process. Keep the server
+// address out of the host snapshot, and keep samples across identical reloads.
+var endpointSeed = maphash.MakeSeed()
+
+func endpointTag(proxy constant.Proxy) string {
+	addr := proxy.Addr()
+	if addr == "" || isProxyGroupType(proxy.Type()) {
+		return ""
+	}
+	identity := struct {
+		addr, provider string
+		kind           constant.AdapterType
+	}{addr, proxy.ProxyInfo().ProviderName, proxy.Type()}
+	return strconv.FormatUint(maphash.Comparable(endpointSeed, identity), 36)
+}
+
 // Proxy.MarshalJSON encodes each node twice, with history the host never reads.
 func proxyView(proxy constant.Proxy) any {
 	node := nodeView{
@@ -109,6 +127,7 @@ func proxyView(proxy constant.Proxy) any {
 		ProviderName: proxy.ProxyInfo().ProviderName,
 	}
 	if !isProxyGroupType(proxy.Type()) {
+		node.EndpointTag = endpointTag(proxy)
 		return node
 	}
 	view, err := groupView(proxy)
@@ -201,21 +220,52 @@ func handleChangeProxy(params *ChangeProxyParams) *ChangeProxyResult {
 	} else if err := selector.Set(params.ProxyName); err != nil {
 		return &ChangeProxyResult{Message: err.Error()}
 	}
+	smartServerHolds.forget(params.GroupName)
+	udpCheckState.forget(params.GroupName)
 	udpStallState.forget(params.GroupName)
 	changed := selector.Now() != before
 	refreshRouteLocked(routeUnchanged)
 	return &ChangeProxyResult{Changed: changed}
 }
 
-func patchSelectGroup(mapping map[string]string) {
+func patchSelectGroup(mapping map[string]string, raw *config.RawConfig) {
 	selectMu.Lock()
 	defer selectMu.Unlock()
 	proxies := tunnel.AllProxies()
 	for name, selected := range mapping {
-		if selector, ok := adapterAs[outboundgroup.SelectAble](proxies[name]); ok {
-			selector.ForceSet(selected)
+		selector, ok := adapterAs[outboundgroup.SelectAble](proxies[name])
+		if !ok {
+			continue
 		}
+		// Only the built-in GLOBAL has a complete, static membership at
+		// load time. Provider-backed groups can receive their saved pick later.
+		if name == globalProxyName && selected != "" && isBuiltInGlobal(proxies[name]) {
+			if selector.Set(selected) == nil {
+				continue
+			}
+			target := globalRecoveryTarget(raw)
+			group, isGroup := adapterAs[outboundgroup.ProxyGroup](proxies[target])
+			if target != "" && (!isGroup || !group.Hidden()) && selector.Set(target) == nil {
+				continue
+			}
+			selected = ""
+		}
+		selector.ForceSet(selected)
 	}
+}
+
+func globalRecoveryTarget(raw *config.RawConfig) string {
+	if raw == nil {
+		return ""
+	}
+	if target := vpsMatchTarget(raw.Rule); target != "" {
+		return target
+	}
+	if i, _ := vpsMainSelector(raw.ProxyGroup, nil); i >= 0 {
+		name, _ := raw.ProxyGroup[i]["name"].(string)
+		return name
+	}
+	return ""
 }
 
 // Tailscale and EasyTier register a DNS client under the proxy name when built

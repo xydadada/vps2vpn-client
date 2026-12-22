@@ -37,13 +37,17 @@ class _Imports extends ProfilesAction {
   }
 
   final sources = <Profile>[];
+  Future<bool> Function(Profile)? replace;
 
   @override
-  Future<void> changeProfileSource(
+  Future<bool> changeProfileSource(
     Profile profile, {
     bool showLoading = false,
   }) async {
     sources.add(profile);
+    if (replace != null) return replace!(profile);
+    ref.read(profilesProvider.notifier).put(profile);
+    return true;
   }
 }
 
@@ -156,15 +160,18 @@ void main() {
     clipboard = first;
     await pump(tester, const VpsClipboardOffer());
     clipboard = second;
-    await tester.tap(find.widgetWithText(VpsButton, 'Import'));
+    await tester.tap(find.widgetWithText(VpsButton, 'Import from clipboard'));
     await tester.pumpAndSettle();
     expect(imports.links, isEmpty);
-    await tester.tap(find.widgetWithText(VpsButton, 'Import'));
+    await tester.tap(find.widgetWithText(VpsButton, 'Import from clipboard'));
     await tester.pump();
     expect(imports.links, [second]);
     imports.receipt.complete(_profile(1, second));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(VpsButton, 'Import'), findsNothing);
+    expect(
+      find.widgetWithText(VpsButton, 'Import from clipboard'),
+      findsNothing,
+    );
   });
 
   testWidgets('a new link for a dead one replaces it instead of adding', (
@@ -195,16 +202,44 @@ void main() {
     expect(imports.sources.single.url, fresh);
   });
 
+  test('a discarded replacement is not a successful import', () async {
+    final original = _profile(7, 'https://192.0.2.1/old');
+    const link = 'https://192.0.2.1/new';
+    final profiles = container.read(profilesProvider.notifier);
+    profiles.put(original.copyWith(label: 'Renamed'));
+    imports.replace = (_) async => false;
+    expect(await vpsReplaceProfileLink(container, original, link), isNotNull);
+    expect(imports.sources.single.label, 'Renamed');
+    profiles.put(original.copyWith(url: 'https://192.0.2.1/other'));
+    expect(await vpsReplaceProfileLink(container, original, link), isNotNull);
+    expect(imports.sources, hasLength(1));
+  });
+
+  test('a late error cannot undo a separately committed link', () async {
+    final original = _profile(7, 'https://192.0.2.1/old');
+    const link = 'https://192.0.2.1/new';
+    final profiles = container.read(profilesProvider.notifier)..put(original);
+    imports.replace = (candidate) async {
+      profiles.put(candidate);
+      throw StateError('Late error');
+    };
+    expect(await vpsReplaceProfileLink(container, original, link), isNotNull);
+    expect(container.read(profilesProvider).single.url, link);
+  });
+
   testWidgets('an ordinary replacement clipboard clears the stale offer', (
     tester,
   ) async {
     clipboard = 'https://example.com/subscription/stale-offer';
     await pump(tester, const VpsClipboardOffer());
     clipboard = 'ordinary text';
-    await tester.tap(find.widgetWithText(VpsButton, 'Import'));
+    await tester.tap(find.widgetWithText(VpsButton, 'Import from clipboard'));
     await tester.pumpAndSettle();
     expect(imports.links, isEmpty);
-    expect(find.widgetWithText(VpsButton, 'Import'), findsNothing);
+    expect(
+      find.widgetWithText(VpsButton, 'Import from clipboard'),
+      findsNothing,
+    );
   });
 
   testWidgets(

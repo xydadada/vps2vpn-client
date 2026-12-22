@@ -1,3 +1,8 @@
+// The autostart mock owns the isolate's Rust bridge. Keep this VM test in
+// its own entrypoint so editor tests can initialize the real library.
+@TestOn('vm')
+library;
+
 import 'dart:io';
 
 import 'package:fl_clash/common/constant.dart';

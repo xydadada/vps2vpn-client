@@ -6,13 +6,21 @@ import (
 	"time"
 )
 
+func stallLineNames(batch []stallSuspect) []string {
+	var names []string
+	for _, candidate := range batch {
+		names = append(names, candidate.line)
+	}
+	return names
+}
+
 func TestUDPStallFlagsALineThatSendsButHearsNothing(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
 	s := newUDPStall(func() time.Time { return now })
 	wait := func(string) time.Duration { return 4 * time.Second }
 	tick := func(conns ...stallConn) []string {
 		now = now.Add(lineWatchInterval)
-		return s.observe(conns, wait)
+		return stallLineNames(s.observe(s.networkContext(), conns, wait))
 	}
 	if got := tick(stallConn{id: "a", line: "SG HY2", up: 500, down: 4000}); got != nil {
 		t.Fatalf("a connection that got its answer: %v", got)
@@ -44,7 +52,7 @@ func TestUDPStallAnswerOrDownloadClearsTheWait(t *testing.T) {
 	wait := func(string) time.Duration { return 3 * time.Second }
 	tick := func(conns ...stallConn) []string {
 		now = now.Add(lineWatchInterval)
-		return s.observe(conns, wait)
+		return stallLineNames(s.observe(s.networkContext(), conns, wait))
 	}
 	tick(stallConn{id: "a", line: "SG TUIC", up: 100})
 	// Another connection on the same line hears back: the line is alive.
@@ -81,7 +89,7 @@ func TestUDPStallHoldDoublesWhenCutOffAgainSoon(t *testing.T) {
 	want := []time.Duration{5 * time.Minute, 10 * time.Minute, 20 * time.Minute, 40 * time.Minute,
 		80 * time.Minute, 2 * time.Hour, 2 * time.Hour}
 	for i, w := range want {
-		if got := s.hold("⚡ SG", id, "SG HY2", "SG Reality"); got != w {
+		if got := s.hold(t.Context(), "⚡ SG", id, "SG HY2", "SG Reality"); got != w {
 			t.Fatalf("hold %d: got %v, want %v", i+1, got, w)
 		}
 		now = now.Add(w - time.Second)
@@ -95,7 +103,7 @@ func TestUDPStallHoldDoublesWhenCutOffAgainSoon(t *testing.T) {
 		now = now.Add(time.Minute)
 	}
 	now = now.Add(2*time.Hour + time.Second)
-	if got := s.hold("⚡ SG", id, "SG HY2", "SG Reality"); got != udpStallHoldBase {
+	if got := s.hold(t.Context(), "⚡ SG", id, "SG HY2", "SG Reality"); got != udpStallHoldBase {
 		t.Fatalf("cut off again long after: got %v, want the first hold again", got)
 	}
 }
@@ -104,7 +112,7 @@ func TestUDPStallHoldGivesWayToAHandPickAndSurvivesAReload(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
 	s := newUDPStall(func() time.Time { return now })
 	id, reloaded := new(int), new(int)
-	s.hold("⚡ SG", id, "SG HY2", "SG Reality")
+	s.hold(t.Context(), "⚡ SG", id, "SG HY2", "SG Reality")
 	alive := true
 	group := func(gid any, fixed string) func(string) (stallGroupNow, bool) {
 		return func(string) (stallGroupNow, bool) {
@@ -124,12 +132,12 @@ func TestUDPStallHoldGivesWayToAHandPickAndSurvivesAReload(t *testing.T) {
 	if s.holds["⚡ SG"].on != "" {
 		t.Fatal("a hand pick ends the hold")
 	}
-	s.hold("⚡ SG", reloaded, "SG HY2", "SG Reality")
+	s.hold(t.Context(), "⚡ SG", reloaded, "SG HY2", "SG Reality")
 	alive = false
 	if a := s.review(group(new(int), "")); a != nil {
 		t.Fatalf("the held line is down after a reload: let the group pick, got %v", a)
 	}
-	s.hold("⚡ SG", id, "SG HY2", "SG Reality")
+	s.hold(t.Context(), "⚡ SG", id, "SG HY2", "SG Reality")
 	if a := s.review(func(string) (stallGroupNow, bool) { return stallGroupNow{}, false }); a != nil {
 		t.Fatalf("a group that is gone has nothing to set: %v", a)
 	}
@@ -142,14 +150,14 @@ func TestUDPStallResetLetsGoButKeepsTheBackoff(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
 	s := newUDPStall(func() time.Time { return now })
 	id := new(int)
-	s.hold("⚡ SG", id, "SG HY2", "SG Reality")
-	s.observe([]stallConn{{id: "a", line: "SG HY2", up: 1}}, func(string) time.Duration { return time.Second })
+	s.hold(t.Context(), "⚡ SG", id, "SG HY2", "SG Reality")
+	s.observe(s.networkContext(), []stallConn{{id: "a", line: "SG HY2", up: 1}}, func(string) time.Duration { return time.Second })
 	held := s.reset()
 	if held["⚡ SG"].on != "SG Reality" || len(s.conns) != 0 || len(s.lines) != 0 {
 		t.Fatalf("reset: held %v, %d conns, %d lines", held, len(s.conns), len(s.lines))
 	}
 	now = now.Add(time.Minute)
-	if got := s.hold("⚡ SG", id, "SG HY2", "SG Reality"); got != 2*udpStallHoldBase {
+	if got := s.hold(t.Context(), "⚡ SG", id, "SG HY2", "SG Reality"); got != 2*udpStallHoldBase {
 		t.Fatalf("cut off again right after a network change: got %v", got)
 	}
 }

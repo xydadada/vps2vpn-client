@@ -100,6 +100,9 @@ class TestCommonAction extends CommonAction {
 }
 
 class TestSetupAction extends SetupAction {
+  @override
+  bool usesAndroidVpn = true;
+
   final List<bool> coreRunningCalls = [];
   final List<Completer<void>> pendingCoreCalls = [];
   int trafficResets = 0;
@@ -347,6 +350,34 @@ void main() {
       expect(container.read(runningVpnOptionsProvider), isNull);
       expect(action.trafficResets, 1);
     });
+
+    test('a VPN restart cannot reconnect after an unanswered stop', () async {
+      markInitialized();
+      await action.setRunning(true);
+      action.unansweredCoreCalls.add(false);
+
+      await expectLater(action.restartVpn(), throwsA(unanswered));
+
+      expect(action.coreRunningCalls, [true, false]);
+      expect(container.read(isStartProvider), isFalse);
+      expect(container.read(runningVpnOptionsProvider), isNull);
+    });
+
+    test(
+      'a rejected VPN stop keeps the original run without restarting',
+      () async {
+        markInitialized();
+        await action.setRunning(true);
+        final options = container.read(runningVpnOptionsProvider);
+        action.coreRunningError = StateError('stop failed');
+
+        await expectLater(action.restartVpn(), throwsStateError);
+
+        expect(action.coreRunningCalls, [true, false]);
+        expect(container.read(isStartProvider), isTrue);
+        expect(container.read(runningVpnOptionsProvider), options);
+      },
+    );
 
     test(
       'an initial start the core leaves unanswered is stopped again',
@@ -600,6 +631,41 @@ void main() {
   });
 
   group('running vpn options', () {
+    test(
+      'Android proxy-only starts with excluded routes but VPN still refuses them',
+      () async {
+        markInitialized();
+        final setup = container.read(setupActionProvider.notifier);
+        container
+            .read(patchClashConfigProvider.notifier)
+            .update(
+              (state) => state.copyWith(
+                tun: const Tun(routeExcludeAddress: ['0.0.0.0/0', '::/0']),
+              ),
+            );
+        container
+            .read(vpnSettingProvider.notifier)
+            .update((state) => state.copyWith(enable: false));
+
+        await setup.setRunning(true);
+        expect(action.coreRunningCalls, [true]);
+        expect(container.read(runningVpnOptionsProvider)?.enable, isFalse);
+        expect(container.read(sharedStateProvider).vpnOptions?.enable, isFalse);
+        await setup.setRunning(false);
+
+        container
+            .read(vpnSettingProvider.notifier)
+            .update((state) => state.copyWith(enable: true));
+        await expectLater(
+          setup.setRunning(true),
+          throwsA(isA<InvalidVpnRoutes>()),
+        );
+        expect(container.read(sharedStateProvider).vpnOptions, isNull);
+        expect(action.coreRunningCalls, [true, false]);
+        expect(container.read(isStartProvider), isFalse);
+      },
+    );
+
     test('a start keeps what the service starts with until a stop', () async {
       markInitialized();
       final setup = container.read(setupActionProvider.notifier);
@@ -628,6 +694,33 @@ void main() {
 
       expect(container.read(runningVpnOptionsProvider), isNull);
     });
+
+    test(
+      'invalid edited routes never prevent disconnect or become a new run',
+      () async {
+        markInitialized();
+        final setup = container.read(setupActionProvider.notifier);
+        await setup.setRunning(true);
+        container
+            .read(patchClashConfigProvider.notifier)
+            .update(
+              (state) => state.copyWith(
+                tun: const Tun(routeExcludeAddress: ['0.0.0.0/0', '::/0']),
+              ),
+            );
+        await setup.setRunning(false);
+        expect(action.coreRunningCalls, [true, false]);
+        await expectLater(
+          setup.setRunning(true),
+          throwsA(isA<InvalidVpnRoutes>()),
+        );
+        expect(container.read(isStartProvider), isFalse);
+        expect(action.coreRunningCalls, [true, false]);
+        action.usesAndroidVpn = false;
+        await setup.setRunning(true);
+        expect(action.coreRunningCalls, [true, false, true]);
+      },
+    );
 
     test('a restart stops and starts with the current options', () async {
       markInitialized();
@@ -658,6 +751,28 @@ void main() {
   });
 
   group('latest-intent arbitration', () {
+    for (final running in [false, true]) {
+      final command = running ? 'start' : 'stop';
+      test('a newer $command supersedes a pending VPN restart', () async {
+        markInitialized();
+        await action.setRunning(true);
+        action.blockCoreCalls = true;
+
+        final restart = action.restartVpn();
+        await Future<void>.delayed(Duration.zero);
+        expect(action.pendingCoreCalls, hasLength(1));
+        final latest = action.setRunning(running);
+        action.blockCoreCalls = false;
+        action.pendingCoreCalls.single.complete();
+        await restart;
+        await latest;
+
+        expect(action.coreRunningCalls, [true, false, running]);
+        expect(container.read(isStartProvider), running);
+        expect(container.read(runningVpnOptionsProvider) != null, running);
+      });
+    }
+
     test('a superseded stop does not run the post-stop cleanup', () async {
       markInitialized();
       final notifier = container.read(setupActionProvider.notifier);
@@ -1351,6 +1466,37 @@ void main() {
       overrides: ProfileOverrides(),
     );
 
+    test('unchanged YAML keeps the groups testable after a refresh', () async {
+      final profile = Profile.normal(label: 'Fixture');
+      final core = _MockCoreHandlerInterface();
+      when(() => core.setupConfig(any())).thenAnswer((_) async {});
+      final scoped = ProviderContainer(
+        overrides: [
+          profilesProvider.overrideWith(() => TestProfiles([profile])),
+          currentProfileIdProvider.overrideWithBuild((_, _) => profile.id),
+          profilesActionProvider.overrideWith(_PausedDownload.new),
+          setupStateProvider.overrideWith((_, _) => nullProfileSetupState),
+          coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+          setupActionProvider.overrideWith(SetupAction.new),
+        ],
+      );
+      addTearDown(scoped.dispose);
+      final action = scoped.read(setupActionProvider.notifier);
+      expect(await action.applyProfile(force: true), isTrue);
+      const group = Group(type: GroupType.Selector, name: 'Fixture');
+      scoped.read(groupsProvider.notifier).value = ProfileGroups(
+        groupProfileKey(profile),
+        const [group],
+      );
+      final refreshed = profile.copyWith(lastUpdateDate: DateTime.utc(2026));
+      scoped.read(profilesProvider.notifier).put(refreshed);
+      expect(await action.applyProfile(), isTrue);
+      final groups = scoped.read(groupsProvider) as ProfileGroups;
+      expect(groups.profile, groupProfileKey(refreshed));
+      expect(groups.single, group);
+      verify(() => core.setupConfig(any())).called(1);
+    });
+
     test(
       'authorization uses current patch settings after the prompt',
       () async {
@@ -1433,6 +1579,9 @@ void main() {
           ],
         );
         addTearDown(scoped.dispose);
+        // The app watches the selection. Keep this auto-dispose override
+        // alive across the second apply's asynchronous profile build too.
+        scoped.listen(currentProfileIdProvider, (_, _) {});
         scoped
             .read(patchClashConfigProvider.notifier)
             .update((s) => s.copyWith.tun(enable: true));
@@ -1481,10 +1630,11 @@ void main() {
       },
     );
 
-    test(
-      'a refresh failure still runs core.setupConfig and preloadInvoke',
-      () async {
+    for (final cache in [null, '', 'proxies: []']) {
+      test('offline setup needs a nonempty subscription cache (size '
+          '${cache?.length})', () async {
         final profile = Profile.normal(label: 'p', url: 'http://127.0.0.1:9/');
+        if (cache != null) await (await profile.file).writeAsString(cache);
         final core = _MockCoreHandlerInterface();
         when(() => core.setupConfig(any())).thenAnswer((_) async {});
         var preloadRan = false;
@@ -1498,25 +1648,39 @@ void main() {
           ],
         );
         addTearDown(scoped.dispose);
-
-        await scoped
-            .read(setupActionProvider.notifier)
-            .applyProfile(
-              force: true,
-              preloadInvoke: () async {
-                preloadRan = true;
-              },
-            );
-
-        expect(preloadRan, isTrue);
+        final setup = scoped.read(setupActionProvider.notifier);
+        final applied = await setup.applyProfile(
+          force: true,
+          preloadInvoke: () async {
+            preloadRan = true;
+          },
+        );
+        if (cache == null || cache.isEmpty) {
+          expect(applied, isFalse);
+          expect(preloadRan, isFalse);
+          scoped.read(initProvider.notifier).value = true;
+          await expectLater(
+            setup.setRunning(true),
+            throwsA(isA<MessageException>()),
+          );
+          verifyNever(() => core.startListener());
+          verifyNever(() => core.setupConfig(any()));
+          expect(scoped.read(isStartProvider), isFalse);
+          await (await profile.file).writeAsString('proxies: []');
+          expect(await setup.applyProfile(force: true), isTrue);
+        } else {
+          expect(applied, isTrue);
+          expect(preloadRan, isTrue);
+        }
         verify(() => core.setupConfig(any())).called(1);
-      },
-    );
+      });
+    }
 
     test(
       'provider directories it cannot create leave the config applied',
       () async {
         final profile = Profile.normal(label: 'p', url: 'http://127.0.0.1:9/');
+        await (await profile.file).writeAsString('proxies: []');
         final providersRoot = File(await appPath.getProvidersRootPath());
         final earlierRoot = Directory(providersRoot.path);
         if (await earlierRoot.exists()) {
@@ -1548,21 +1712,25 @@ void main() {
     );
 
     test(
-      'a profile that fails to build leaves the running config alone',
+      'a failed build blocks manual connect until a retry succeeds',
       () async {
         // An empty config is valid to the core and has no rules, so with TUN
         // on it would send everything DIRECT. The last good config stays.
         final profile = Profile.normal(label: 'p');
         final core = _MockCoreHandlerInterface();
-        when(
-          () => core.getProfileBase(any()),
-        ).thenThrow(Exception('broken yaml'));
-        String? pushedConfig;
-        when(() => core.setupConfig(any())).thenAnswer((_) async {
-          pushedConfig = await File(
-            await appPath.configFilePath,
-          ).readAsString();
+        var broken = true;
+        when(() => core.getProfileBase(any())).thenAnswer((_) async {
+          if (broken) throw Exception('broken yaml');
+          return const ProfileBase(config: {}, digest: 'repaired');
         });
+        when(() => core.setupConfig(any())).thenAnswer((_) async {});
+        when(() => core.getExternalProviders()).thenAnswer((_) async => []);
+        when(
+          () => core.getProxies(),
+        ).thenAnswer((_) async => const ProxiesData(all: [], proxies: {}));
+        when(() => core.startListener()).thenAnswer((_) async {});
+        when(() => core.stopListener()).thenAnswer((_) async {});
+        when(() => core.resetTraffic()).thenAnswer((_) async {});
         final scoped = ProviderContainer(
           overrides: [
             profilesProvider.overrideWith(() => TestProfiles([profile])),
@@ -1572,19 +1740,32 @@ void main() {
                   nullProfileSetupState.copyWith(profileId: profileId),
             ),
             coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+            commonActionProvider.overrideWith(TestCommonAction.new),
             setupActionProvider.overrideWith(SetupAction.new),
           ],
         );
         addTearDown(scoped.dispose);
 
-        final succeeded = await scoped
-            .read(setupActionProvider.notifier)
-            .applyProfile(force: true);
-
-        expect(succeeded, isFalse);
-        expect(pushedConfig, isNull);
+        final setup = scoped.read(setupActionProvider.notifier);
+        expect(await setup.applyProfile(force: true), isFalse);
+        scoped.read(initProvider.notifier).value = true;
+        await expectLater(
+          setup.setRunning(true),
+          throwsA(isA<MessageException>()),
+        );
+        verify(() => core.getProfileBase(any())).called(2);
         verifyNever(() => core.setupConfig(any()));
+        verifyNever(() => core.startListener());
+        expect(scoped.read(isStartProvider), isFalse);
         expect(scoped.read(currentProfileIdProvider), profile.id);
+
+        broken = false;
+        expect(await setup.setRunning(true), isTrue);
+        verifyInOrder([
+          () => core.setupConfig(any()),
+          () => core.startListener(),
+        ]);
+        await setup.setRunning(false);
       },
     );
 
@@ -1791,6 +1972,22 @@ void main() {
         () => core.getProfileBase(any()),
       ).thenAnswer((_) async => const ProfileBase(config: {}, digest: 'd'));
       when(() => core.setupConfig(any())).thenAnswer((_) async {});
+      when(() => core.isInit).thenAnswer((_) async => true);
+      when(() => core.getExternalProviders()).thenAnswer((_) async => []);
+      when(() => core.getProxies()).thenAnswer(
+        (_) async => const ProxiesData(
+          all: ['Proxy'],
+          proxies: {
+            'Proxy': <String, dynamic>{
+              'name': 'Proxy',
+              'type': 'Selector',
+              'hidden': false,
+              'all': ['HK-01'],
+            },
+            'HK-01': <String, dynamic>{'name': 'HK-01', 'type': 'ss'},
+          },
+        ),
+      );
       final scoped = ProviderContainer(
         overrides: [
           profilesProvider.overrideWith(() => TestProfiles([profile])),
@@ -1809,6 +2006,13 @@ void main() {
       expect(counts, isNotNull);
       globalState.lastConfigCounts = null;
 
+      scoped.read(groupsProvider.notifier).value = const [];
+      verify(() => core.setupConfig(any())).called(1);
+      clearInteractions(core);
+      await scoped.read(coreActionProvider.notifier).initCore();
+      expect(scoped.read(groupsProvider), isEmpty);
+      verifyNever(() => core.getExternalProviders());
+
       var listenersOpened = false;
       final applied = await setupAction.applyProfile(
         preloadInvoke: () async {
@@ -1819,7 +2023,9 @@ void main() {
       expect(applied, isTrue);
       expect(listenersOpened, isTrue);
       expect(globalState.lastConfigCounts, counts);
-      verify(() => core.setupConfig(any())).called(1);
+      verifyNever(() => core.setupConfig(any()));
+      verify(() => core.getExternalProviders()).called(1);
+      expect(scoped.read(groupsProvider).single.name, 'Proxy');
     });
 
     test('a config the Core rejected is pushed again once reverted, and the '
@@ -1909,11 +2115,322 @@ void main() {
       expect(shownGroups(), ['Proxy']);
     });
 
+    for (final outcome in [
+      'accepted',
+      'rejected',
+      'refreshed',
+      'providers',
+      'retained',
+      'reattached',
+    ]) {
+      test(
+        'a late $outcome setup cannot publish groups for another profile version',
+        () async {
+          final a = Profile.normal(label: 'A').copyWith(id: 801);
+          final b = Profile.normal(label: 'B').copyWith(id: 802);
+          final core = _MockCoreHandlerInterface();
+          final started = Completer<void>();
+          final finish = Completer<void>();
+          final providers = Completer<List<ExternalProvider>>();
+          final fetching = Completer<void>();
+          when(
+            () => core.getProfileBase(any()),
+          ).thenAnswer((_) async => const ProfileBase(config: {}, digest: 'a'));
+          when(() => core.setupConfig(any())).thenAnswer((_) {
+            started.complete();
+            return finish.future;
+          });
+          when(() => core.getExternalProviders()).thenAnswer((_) async {
+            if (outcome != 'providers') return [];
+            fetching.complete();
+            return providers.future;
+          });
+          when(() => core.getProxies()).thenAnswer(
+            (_) async => const ProxiesData(
+              all: ['Old-A', 'GLOBAL'],
+              proxies: {
+                'Old-A': <String, dynamic>{
+                  'name': 'Old-A',
+                  'type': 'Selector',
+                  'hidden': false,
+                  'all': ['A-01'],
+                },
+                'A-01': <String, dynamic>{'name': 'A-01', 'type': 'ss'},
+                'DIRECT': <String, dynamic>{'name': 'DIRECT', 'type': 'Direct'},
+                'GLOBAL': <String, dynamic>{
+                  'name': 'GLOBAL',
+                  'type': 'Selector',
+                  'hidden': true,
+                  'all': ['DIRECT', 'Old-A'],
+                },
+              },
+            ),
+          );
+          final scoped = ProviderContainer(
+            overrides: [
+              profilesProvider.overrideWith(() => TestProfiles([a, b])),
+              currentProfileIdProvider.overrideWithBuild((_, _) => a.id),
+              profilesActionProvider.overrideWith(_PausedDownload.new),
+              setupStateProvider.overrideWith(
+                (_, id) => nullProfileSetupState.copyWith(profileId: id),
+              ),
+              coreHandlerProvider.overrideWithValue(
+                CoreController.scoped(core),
+              ),
+              setupActionProvider.overrideWith(SetupAction.new),
+            ],
+          );
+          addTearDown(scoped.dispose);
+          scoped.listen(currentProfileIdProvider, (_, _) {});
+          scoped.listen(patchClashConfigProvider, (_, _) {});
+          scoped.listen(profilesProvider, (_, _) {});
+          scoped.listen(groupsProvider, (_, _) {});
+          scoped.read(patchClashConfigProvider.notifier).value =
+              const PatchClashConfig(mode: Mode.global);
+          final action = scoped.read(setupActionProvider.notifier);
+          if (outcome == 'reattached') {
+            scoped.read(currentProfileIdProvider.notifier).value = b.id;
+            when(() => core.isInit).thenAnswer((_) async => true);
+            await scoped.read(coreActionProvider.notifier).initCore();
+            await scoped.read(proxiesActionProvider.notifier).updateGroups();
+            expect(scoped.read(currentProfileProvider)!.selectedMap, isEmpty);
+            expect(scoped.read(groupsProvider), isEmpty);
+            verifyNever(() => core.getExternalProviders());
+            verifyNever(() => core.getProxies());
+            return;
+          }
+          final applied = action.applyProfile(force: true);
+          await started.future;
+          if (outcome == 'providers') {
+            finish.complete();
+            await fetching.future;
+            scoped.read(currentProfileIdProvider.notifier).value = b.id;
+            providers.complete([
+              ExternalProvider(
+                name: 'Old-A',
+                type: 'Proxy',
+                count: 1,
+                vehicleType: 'HTTP',
+                updateAt: DateTime.utc(2026),
+              ),
+            ]);
+            expect(await applied, isFalse);
+            expect(scoped.read(providersProvider), isEmpty);
+            expect(scoped.read(currentProfileProvider)!.selectedMap, isEmpty);
+            return;
+          }
+          if (outcome == 'refreshed') {
+            scoped
+                .read(profilesProvider.notifier)
+                .put(a.copyWith(lastUpdateDate: DateTime.utc(2026)));
+          } else if (outcome != 'retained') {
+            scoped.read(currentProfileIdProvider.notifier).value = b.id;
+          }
+          // config_rejected also means the previous graph is still running
+          // when this was a replacement rather than the first Core setup.
+          if (outcome == 'rejected' || outcome == 'retained') {
+            finish.completeError(
+              const CoreMethodException(
+                code: 'config_rejected',
+                message: 'rejected A',
+              ),
+            );
+          } else {
+            finish.complete();
+          }
+          final result = await applied;
+          // A delayed health check or opening Nodes can ask for another
+          // snapshot even after the outdated setup callback was discarded.
+          await scoped.read(proxiesActionProvider.notifier).updateGroups();
+          expect(scoped.read(currentProfileProvider)!.selectedMap, isEmpty);
+          expect(scoped.read(groupsProvider), isEmpty);
+          expect(result, isFalse);
+          expect(globalState.lastConfigMd5, isNull);
+          if (outcome == 'retained') {
+            expect(globalState.lastConfigCounts, (
+              groups: 0,
+              proxies: 0,
+              rules: 0,
+            ));
+          } else {
+            expect(globalState.lastConfigCounts, isNull);
+          }
+          verifyNever(() => core.getProxies());
+          verifyNever(() => core.getExternalProviders());
+        },
+      );
+    }
+
+    test(
+      'a timestamp read back from storage does not cancel setup, but a new source or file must apply before connecting',
+      () async {
+        final time = DateTime.utc(2026, 1, 1, 0, 0, 0, 125);
+        final profile = Profile.normal(
+          label: 'A',
+          url: 'https://example.invalid/a',
+        ).copyWith(lastUpdateDate: time);
+        final persisted = profile.copyWith(lastUpdateDate: DateTime.utc(2026));
+        final core = _MockCoreHandlerInterface();
+        late final ProviderContainer scoped;
+        var pushes = 0;
+        when(
+          () => core.getProfileBase(any()),
+        ).thenAnswer((_) async => const ProfileBase(config: {}, digest: 'd'));
+        when(() => core.setupConfig(any())).thenAnswer((_) async {
+          if (++pushes == 1) {
+            scoped.read(profilesProvider.notifier).put(persisted);
+          }
+        });
+        when(() => core.getExternalProviders()).thenAnswer((_) async => []);
+        when(
+          () => core.getProxies(),
+        ).thenAnswer((_) async => const ProxiesData(all: [], proxies: {}));
+        when(() => core.startListener()).thenAnswer((_) async {});
+        when(() => core.stopListener()).thenAnswer((_) async {});
+        when(() => core.resetTraffic()).thenAnswer((_) async {});
+        scoped = ProviderContainer(
+          overrides: [
+            profilesProvider.overrideWith(() => TestProfiles([profile])),
+            currentProfileIdProvider.overrideWithBuild((_, _) => profile.id),
+            profilesActionProvider.overrideWith(_PausedDownload.new),
+            setupStateProvider.overrideWith(
+              (_, id) => nullProfileSetupState.copyWith(profileId: id),
+            ),
+            coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+            commonActionProvider.overrideWith(TestCommonAction.new),
+            setupActionProvider.overrideWith(SetupAction.new),
+          ],
+        );
+        addTearDown(scoped.dispose);
+        scoped.read(initProvider.notifier).value = true;
+        final action = scoped.read(setupActionProvider.notifier);
+        expect(await action.applyProfile(force: true), isTrue);
+        expect(await action.setRunning(true), isTrue);
+        expect(pushes, 1);
+        await action.setRunning(false);
+        final moved = persisted.copyWith(url: 'https://example.invalid/b');
+        for (final next in [moved, moved.copyWith(lastUpdateDate: time)]) {
+          clearInteractions(core);
+          scoped.read(profilesProvider.notifier).put(next);
+          expect(await action.setRunning(true), isTrue);
+          verifyInOrder([
+            () => core.setupConfig(any()),
+            () => core.startListener(),
+          ]);
+          await action.setRunning(false);
+        }
+      },
+    );
+
+    test('switching during profile compilation cancels the old push', () async {
+      final a = Profile.normal(label: 'A');
+      final b = Profile.normal(label: 'B');
+      final core = _MockCoreHandlerInterface();
+      final started = Completer<void>();
+      final read = Completer<ProfileBase>();
+      when(() => core.getProfileBase(any())).thenAnswer((_) {
+        started.complete();
+        return read.future;
+      });
+      final scoped = ProviderContainer(
+        overrides: [
+          profilesProvider.overrideWith(() => TestProfiles([a, b])),
+          currentProfileIdProvider.overrideWithBuild((_, _) => a.id),
+          profilesActionProvider.overrideWith(_PausedDownload.new),
+          setupStateProvider.overrideWith(
+            (_, id) => nullProfileSetupState.copyWith(profileId: id),
+          ),
+          coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+          setupActionProvider.overrideWith(SetupAction.new),
+        ],
+      );
+      addTearDown(scoped.dispose);
+      scoped.listen(currentProfileIdProvider, (_, _) {});
+      final action = scoped.read(setupActionProvider.notifier);
+      final applied = action.applyProfile(force: true);
+      await started.future;
+      scoped.read(currentProfileIdProvider.notifier).value = b.id;
+      read.complete(const ProfileBase(config: {}, digest: 'v1'));
+      expect(await applied, isFalse);
+      verifyNever(() => core.setupConfig(any()));
+    });
+
+    for (final scenario in ['once', 'repeatedly', 'after switching']) {
+      test(
+        'a profile replaced $scenario during apply rebuilds at most once',
+        () async {
+          final a = Profile.normal(label: 'A');
+          final b = Profile.normal(label: 'B');
+          final core = _MockCoreHandlerInterface();
+          var reads = 0;
+          final pushed = <String?>[];
+          var preloads = 0;
+          late final ProviderContainer scoped;
+          when(() => core.getProfileBase(any())).thenAnswer((_) async {
+            reads++;
+            return ProfileBase(
+              config: const {},
+              digest: 'v$reads',
+              proxies: reads,
+            );
+          });
+          when(() => core.setupConfig(any())).thenAnswer((call) async {
+            final params = call.positionalArguments.single as SetupParams;
+            pushed.add(params.base!.digest);
+            if (scenario == 'after switching') {
+              scoped.read(currentProfileIdProvider.notifier).value = b.id;
+            }
+            if (scenario != 'once' || pushed.length == 1) {
+              throw const CoreMethodException(
+                code: 'profile_changed',
+                message: 'profile changed while preparing configuration',
+              );
+            }
+          });
+          scoped = ProviderContainer(
+            overrides: [
+              profilesProvider.overrideWith(() => TestProfiles([a, b])),
+              currentProfileIdProvider.overrideWithBuild((_, _) => a.id),
+              profilesActionProvider.overrideWith(_PausedDownload.new),
+              setupStateProvider.overrideWith(
+                (_, id) => nullProfileSetupState.copyWith(profileId: id),
+              ),
+              coreHandlerProvider.overrideWithValue(
+                CoreController.scoped(core),
+              ),
+              setupActionProvider.overrideWith(SetupAction.new),
+            ],
+          );
+          addTearDown(scoped.dispose);
+          scoped.listen(currentProfileIdProvider, (_, _) {});
+          addTearDown(() => globalState.lastConfigCounts = null);
+          final action = scoped.read(setupActionProvider.notifier);
+          final applied = await action.applyProfile(
+            force: true,
+            preloadInvoke: scenario == 'repeatedly'
+                ? null
+                : () async {
+                    preloads++;
+                  },
+          );
+          expect(applied, scenario == 'once');
+          expect(pushed, scenario == 'after switching' ? ['v1'] : ['v1', 'v2']);
+          expect(preloads, scenario == 'repeatedly' ? 0 : 1);
+          expect(globalState.lastConfigCounts?.proxies, applied ? 2 : null);
+          if (applied) {
+            expect(await action.applyProfile(), isTrue);
+            expect(pushed.last, 'v3');
+          }
+        },
+      );
+    }
+
     test('custom exits of a merged profile read its outbounds once per '
         'profile file', () async {
       final profile = Profile.normal(label: 'p');
       final core = _MockCoreHandlerInterface();
       var digest = 'd1';
+      var namesDigest = 'd1';
       when(() => core.getProfileBase(any())).thenAnswer(
         (_) async => ProfileBase(
           config: const {},
@@ -1923,6 +2440,7 @@ void main() {
       );
       when(() => core.getProfileOutbounds(any())).thenAnswer(
         (_) async => {
+          'digest': namesDigest,
           'proxies': [
             {'name': 'HK', 'type': 'ss'},
           ],
@@ -1977,8 +2495,14 @@ void main() {
       verify(() => core.getProfileOutbounds(any())).called(1);
 
       digest = 'd2';
-      await setupAction.applyProfile(force: true);
+      namesDigest = 'd3';
+      expect(await setupAction.applyProfile(force: true), isFalse);
+      verify(() => core.getProfileOutbounds(any())).called(2);
+      expect(pushed, hasLength(2));
+      namesDigest = 'd2';
+      expect(await setupAction.applyProfile(force: true), isTrue);
       verify(() => core.getProfileOutbounds(any())).called(1);
+      expect(pushed.last.base!.digest, 'd2');
     });
 
     test('a profile file leaves its bulk sections in the Core and records '
@@ -2030,6 +2554,7 @@ void main() {
       expect(await setupAction.applyProfile(force: true), isTrue);
 
       final base = pushed.single.base!;
+      expect(base.digest, 'first');
       expect(base.path, await appPath.getProfilePath(profile.id.toString()));
       final overlay = loadYaml(base.overlay) as YamlMap;
       expect(overlay['rules'], ['DOMAIN,added.test,Proxy']);
@@ -2055,16 +2580,25 @@ void main() {
       expect(globalState.lastConfigCounts, (groups: 0, proxies: 0, rules: 0));
     });
 
-    test('the preview shows the config the Core merges', () async {
+    test('the preview rebuilds its overlay if the file changes', () async {
       final profile = Profile.normal(label: 'p');
       final core = _MockCoreHandlerInterface();
-      when(
-        () => core.getProfileBase(any()),
-      ).thenAnswer((_) async => const ProfileBase(config: {}, digest: 'd'));
+      var reads = 0;
+      when(() => core.getProfileBase(any())).thenAnswer(
+        (_) async => ProfileBase(config: const {}, digest: 'v${++reads}'),
+      );
       final built = File(
         join(await appPath.homeDirPath, coreSpillDirectoryName, 'p.yaml'),
       );
-      when(() => core.buildProfile(any())).thenAnswer((_) async {
+      final seen = <String?>[];
+      when(() => core.buildProfile(any())).thenAnswer((call) async {
+        seen.add((call.positionalArguments.single as SetupBase).digest);
+        if (seen.length == 1) {
+          throw const CoreMethodException(
+            code: 'profile_changed',
+            message: 'profile changed while preparing configuration',
+          );
+        }
         await built.create(recursive: true);
         await built.writeAsString('proxies: []\n');
         return built.path;
@@ -2087,6 +2621,7 @@ void main() {
           .getProfileWithId(profile.id);
 
       verifyNever(() => core.readConfig(any()));
+      expect(seen, ['v1', 'v2']);
       expect(yaml, 'proxies: []\n');
       expect(built.existsSync(), isFalse);
     });

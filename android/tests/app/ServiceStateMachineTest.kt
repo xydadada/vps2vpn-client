@@ -160,7 +160,10 @@ private class FakeHost(override val scope: CoroutineScope) : ServiceStateHost {
         if (!startSucceeds) {
             return false
         }
-        runtime = ServiceRuntime(vpn = runsAsVpn ?: options.enable, startedAtMillis = STARTED_AT)
+        runtime = ServiceRuntime(
+            options = options.copy(enable = runsAsVpn ?: options.enable),
+            startedAtMillis = STARTED_AT,
+        )
         return true
     }
 
@@ -295,6 +298,56 @@ class ServiceStateMachineTest {
         assertEquals(1, host.startCalls)
         assertEquals(0, host.stopCalls)
         assertEquals(RunState.STARTED, machine.runState.value)
+    }
+
+    @Test
+    fun `a fresh Flutter start with a settled VPN must adopt updated routes`() = runTest {
+        val host = FakeHost(backgroundScope)
+        val machine = ServiceStateMachine(host)
+        val original = configuredState()
+        machine.syncSharedState(original)
+        assertTrue(machine.requestStart().await())
+        val routes = listOf("192.0.2.0/24")
+        val edited = original.vpnOptions!!.copy(routeAddress = routes)
+        machine.syncSharedState(original.copy(vpnOptions = edited))
+        assertTrue(machine.requestStart().await())
+        assertEquals(routes, host.runtime?.options?.routeAddress)
+        assertEquals(1, host.stopCalls)
+        assertEquals(2, host.startCalls)
+    }
+
+    @Test
+    fun `reattaching to the same fallback tunnel does not prompt or notify again`() = runTest {
+        val host = FakeHost(backgroundScope)
+        host.localNetworkPermissionGranted = false
+        val machine = ServiceStateMachine(host)
+        machine.syncSharedState(configuredState(stack = "system"))
+        assertTrue(machine.requestStart().await())
+        assertEquals("gvisor", host.runtime?.options?.stack)
+        val token = machine.captureRequestToken()
+        host.app = FakeApp(notificationGranted = false)
+
+        assertTrue(machine.requestStart().await())
+        assertTrue(machine.captureRequestToken() === token)
+        assertEquals(1, host.toasts.count { it == configuredState().localNetworkTip })
+        assertEquals(1, host.startCalls)
+        assertEquals(0, host.stopCalls)
+    }
+
+    @Test
+    fun `reattaching after local network access is granted can restore the requested stack`() = runTest {
+        val host = FakeHost(backgroundScope)
+        host.localNetworkPermissionGranted = false
+        val machine = ServiceStateMachine(host)
+        machine.syncSharedState(configuredState(stack = "mixed"))
+        assertTrue(machine.requestStart().await())
+        assertEquals("gvisor", host.runtime?.options?.stack)
+
+        host.localNetworkPermissionGranted = true
+        assertTrue(machine.requestStart().await())
+        assertEquals("mixed", host.runtime?.options?.stack)
+        assertEquals(2, host.startCalls)
+        assertEquals(1, host.stopCalls)
     }
 
     @Test
@@ -733,6 +786,55 @@ class ServiceStateMachineTest {
     }
 
     @Test
+    fun `a revoke while the VPN binds cannot leave a stopped tunnel marked running`() = runTest {
+        val host = FakeHost(backgroundScope)
+        val machine = ServiceStateMachine(host)
+        machine.syncSharedState(configuredState())
+        val states = mutableListOf<RunState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            machine.runState.toList(states)
+        }
+        host.beforeStartService = {
+            machine.syncSharedState(configuredState(enable = false))
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                machine.handleVpnRevokeAction()
+            }
+        }
+
+        assertFalse(machine.requestStart().await())
+        testScheduler.runCurrent()
+
+        assertFalse(states.contains(RunState.STARTED))
+        assertFalse(machine.isRunRequested)
+        assertEquals(RunState.STOPPED, machine.runState.value)
+        assertEquals(0L, machine.awaitRunTime())
+        assertEquals(null, host.runtime)
+        assertEquals(1, host.stoppedNotifications)
+    }
+
+    @Test
+    fun `a revoke from the old VPN cannot cancel a switch to proxy mode`() = runTest {
+        val host = FakeHost(backgroundScope)
+        val machine = ServiceStateMachine(host)
+        machine.syncSharedState(configuredState())
+        assertTrue(machine.requestStart().await())
+        machine.syncSharedState(configuredState(enable = false))
+        host.beforeStartService = {
+            machine.syncSharedState(configuredState())
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                machine.handleVpnRevokeAction()
+            }
+        }
+
+        assertTrue(machine.requestStart().await())
+        testScheduler.runCurrent()
+
+        assertEquals(RunState.STARTED, machine.runState.value)
+        assertEquals(false, host.runtime?.vpn)
+        assertEquals(0, host.stoppedNotifications)
+    }
+
+    @Test
     fun `a revoke stops the vpn service even with Flutter attached`() = runTest {
         val host = FakeHost(backgroundScope)
         val machine = ServiceStateMachine(host)
@@ -832,6 +934,45 @@ class ServiceStateMachineTest {
             assertEquals(RunState.STARTED, machine.runState.value)
             assertTrue(machine.captureRequestToken().running)
         }
+
+    @Test
+    fun `a restart overtaking its stop must apply the new VPN routes`() = runTest {
+        val host = FakeHost(backgroundScope)
+        val machine = ServiceStateMachine(host)
+        val original = configuredState()
+        machine.syncSharedState(original)
+        assertTrue(machine.requestStart().await())
+
+        val routes = listOf("192.0.2.0/24")
+        val edited = original.vpnOptions!!.copy(routeAddress = routes)
+        machine.syncSharedState(original.copy(vpnOptions = edited))
+        val stop = machine.requestStop()
+        val start = machine.requestStart()
+
+        assertFalse(stop.await())
+        assertTrue(start.await())
+        assertEquals(1, host.stopCalls)
+        assertEquals(2, host.startCalls)
+        assertEquals(routes, host.lastStartOptions?.routeAddress)
+        assertEquals(RunState.STARTED, machine.runState.value)
+    }
+
+    @Test
+    fun `a restart overtaking its stop can reuse an unchanged VPN`() = runTest {
+        val host = FakeHost(backgroundScope)
+        val machine = ServiceStateMachine(host)
+        machine.syncSharedState(configuredState())
+        assertTrue(machine.requestStart().await())
+
+        val stop = machine.requestStop()
+        val start = machine.requestStart()
+
+        assertFalse(stop.await())
+        assertTrue(start.await())
+        assertEquals(0, host.stopCalls)
+        assertEquals(1, host.startCalls)
+        assertEquals(RunState.STARTED, machine.runState.value)
+    }
 
     @Test
     fun `a start rebinds when the running service is not the one the options ask for`() = runTest {

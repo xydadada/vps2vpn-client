@@ -439,17 +439,18 @@ func vpsWildcardMatchesAI(pattern string) bool {
 	if pattern == "" {
 		return false
 	}
-	if !strings.ContainsAny(pattern, "*+?") {
+	last := strings.LastIndexAny(pattern, "*+?")
+	if last < 0 {
 		return vpsDomainMatchesAINorm(pattern, false)
 	}
-	if strings.HasPrefix(pattern, "*.") && !strings.ContainsAny(pattern[2:], "*+?") {
-		if vpsDomainMatchesAINorm(pattern[2:], false) {
-			return true
-		}
+	if last == 0 && strings.HasPrefix(pattern, "*.") && vpsDomainMatchesAINorm(pattern[2:], false) {
+		return true
 	}
+	tail := pattern[last+1:]
 	for _, domain := range vpsAIDomains {
+		// A longer literal tail matching the subdomain probe already ends in "." + domain.
 		if hasDomainSuffix(pattern, domain) ||
-			vpsWildcardMatches(pattern, domain) || vpsWildcardMatches(pattern, "a."+domain) {
+			strings.HasSuffix(domain, tail) && (vpsWildcardMatches(pattern, domain) || vpsWildcardMatches(pattern, "a."+domain)) {
 			return true
 		}
 	}
@@ -666,6 +667,10 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 	if len(lines) < 2 {
 		return result
 	}
+	main, members, preserve := vpsMainRoute(raw.ProxyGroup, raw.Rule)
+	if preserve {
+		return result
+	}
 	taken := vpsTakenSet(raw)
 	if taken[vpsSmartGroup] {
 		return result
@@ -748,7 +753,6 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 		}
 		perServer[len(perServer)-1] = append(perServer[len(perServer)-1], l.name)
 	}
-	groupCount := len(raw.ProxyGroup)
 	if len(perServer) == 1 {
 		// One server: the exit IP never changes whichever line is used, so
 		// the fastest of its lines (protocols, IPv4 and IPv6) is used.
@@ -781,9 +785,9 @@ func vps2vpnEnhanceResult(raw *config.RawConfig, userRules int) vpsEnhanceResult
 	taken[vpsSmartGroup] = true
 	result.addedGroups++
 	// Offer it first in the main selector.
-	if i, members := vpsMainSelector(raw.ProxyGroup[:groupCount], raw.Rule); i >= 0 {
-		raw.ProxyGroup[i]["proxies"] = append([]any{vpsSmartGroup}, members...)
-		result.selectIndex = i
+	if main >= 0 {
+		raw.ProxyGroup[main]["proxies"] = append([]any{vpsSmartGroup}, members...)
+		result.selectIndex = main
 	}
 
 	if userRules < 0 {
@@ -1176,33 +1180,46 @@ func vpsBuiltinOutbound(name string) bool {
 // ahead of the main group may serve only some rules (#288). It returns -1
 // when there is none.
 func vpsMainSelector(groups []map[string]any, rules []string) (int, []any) {
-	selects := map[string]int{}
+	i, members, _ := vpsMainRoute(groups, rules)
+	return i, members
+}
+
+// mihomo expands providers after explicit members. Both generated groups
+// would bypass the subscription's filters by using all static lines.
+func vpsMainRoute(groups []map[string]any, rules []string) (int, []any, bool) {
+	byName := map[string]int{}
 	for i, g := range groups {
-		if strings.ToLower(fmt.Sprint(g["type"])) != "select" {
-			continue
-		}
 		if name, ok := g["name"].(string); ok {
-			if _, seen := selects[name]; !seen {
-				selects[name] = i
+			if _, seen := byName[name]; !seen {
+				byName[name] = i
 			}
 		}
 	}
 	main := -1
+	var choices []any
 	if target := vpsMatchTarget(rules); target != "" {
 		seen := map[int]bool{}
-		for i, ok := selects[target]; ok && !seen[i]; i, ok = selects[target] {
+		for i, ok := byName[target]; ok && !seen[i]; i, ok = byName[target] {
 			seen[i] = true
+			if !strings.EqualFold(fmt.Sprint(groups[i]["type"]), "select") {
+				if vpsPreserveRoute(groups, byName, i) {
+					return main, choices, true
+				}
+				break
+			}
 			members, valid := vpsSelectMembers(groups[i])
+			if valid && vpsPreserveGroup(groups[i]) {
+				return i, members, true
+			}
 			if !valid || len(members) == 0 || vpsBuiltinOutbound(fmt.Sprint(members[0])) {
 				break
 			}
-			main = i
+			main, choices = i, members
 			target = fmt.Sprint(members[0])
 		}
 	}
 	if main >= 0 {
-		members, _ := vpsSelectMembers(groups[main])
-		return main, members
+		return main, choices, false
 	}
 	for i, g := range groups {
 		if strings.ToLower(fmt.Sprint(g["type"])) != "select" {
@@ -1215,9 +1232,49 @@ func vpsMainSelector(groups []map[string]any, rules []string) (int, []any) {
 		if len(members) > 0 && vpsBuiltinOutbound(fmt.Sprint(members[0])) {
 			continue
 		}
-		return i, members
+		return i, members, vpsPreserveRoute(groups, byName, i)
 	}
-	return -1, nil
+	return -1, nil, false
+}
+
+// Automatic groups can switch to any member. A selector starts on its first choice.
+func vpsPreserveRoute(groups []map[string]any, byName map[string]int, start int) bool {
+	seen := map[int]bool{start: true}
+	pending := []int{start}
+	for len(pending) > 0 {
+		i := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		g := groups[i]
+		if vpsPreserveGroup(g) {
+			return true
+		}
+		members, _ := vpsSelectMembers(g)
+		if len(members) > 1 && strings.EqualFold(fmt.Sprint(g["type"]), "select") {
+			members = members[:1]
+		}
+		for _, member := range members {
+			if child, ok := byName[fmt.Sprint(member)]; ok && !seen[child] {
+				seen[child] = true
+				pending = append(pending, child)
+			}
+		}
+	}
+	return false
+}
+
+func vpsPreserveGroup(g proxyFields) bool {
+	if len(g.list("use")) != 0 || g.str("filter") != "" || g.str("exclude-filter") != "" ||
+		g.str("exclude-type") != "" || g.str("default-selected") != "" {
+		return true
+	}
+	for _, key := range []string{"include-all", "include-all-proxies", "include-all-providers"} {
+		switch g.str(key) {
+		case "", "0", "false":
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 func vpsSelectMembers(g map[string]any) ([]any, bool) {

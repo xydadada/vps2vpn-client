@@ -114,6 +114,7 @@ class VpsLineWatch {
   final _health = VpsLineHealth();
   Timer? _timer;
   Future<void>? _inFlight;
+  bool _freshRequested = false;
   bool _closed = false;
 
   Duration _now() => elapsed?.call() ?? _clock.elapsed;
@@ -131,31 +132,46 @@ class VpsLineWatch {
   /// a new network or a wake, where those checks describe the old path.
   Future<void> checkNow({bool fresh = false}) {
     if (_closed) return Future.value();
+    if (fresh) _freshRequested = true;
     if (_inFlight case final running?) return running;
     _timer?.cancel();
-    return _inFlight = _check(fresh).whenComplete(() {
+    return _inFlight = Future<void>.microtask(_run);
+  }
+
+  Future<void> _run() async {
+    try {
+      if (_closed) return;
+      if (active case final active? when !await active()) return;
+      // Reading the traffic counter again would make the retry look idle.
+      while (!_closed) {
+        final fresh = _freshRequested;
+        _freshRequested = false;
+        await _check(fresh);
+        if (!_freshRequested) break;
+      }
+    } catch (_) {
+      return;
+    } finally {
       _inFlight = null;
       _schedule();
-    });
+    }
   }
 
   Future<void> _check(bool fresh) async {
     try {
-      if (active case final active? when !await active()) return;
-      if (_closed) return;
       // A record younger than one round was made after the last round, so it
       // is never counted twice; the core's lazy groups refresh theirs every
       // two minutes while traffic flows, which leaves this watch nothing to dial.
       final maxAge = fresh ? Duration.zero : interval;
       final current = await lines();
-      if (_closed || current == null) return;
+      if (_closed || _freshRequested || current == null) return;
       _health.retain({for (final line in current) line.key});
       final endpoints = <String, List<VpsWatchedLine>>{};
       for (final line in current) {
         (endpoints[line.key] ??= []).add(line);
       }
       for (final alternatives in endpoints.values) {
-        if (_closed) return;
+        if (_closed || _freshRequested) return;
         var ok = false;
         var unknown = false;
         for (final line in alternatives) {
@@ -164,7 +180,7 @@ class VpsLineWatch {
           } catch (_) {
             unknown = true;
           }
-          if (_closed) return;
+          if (_closed || _freshRequested) return;
           if (ok) break;
         }
         // An unanswered probe is neither a failure nor a reason to skip the

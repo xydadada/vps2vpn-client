@@ -405,11 +405,12 @@ class ProfileItem extends ConsumerWidget {
   Future<void> _handleExportFile(BuildContext context) async {
     final appLocalizations = context.appLocalizations;
     final res = await globalState.safeRun<bool>(() async {
-      final mFile = await profile.file;
-      final value = await picker.saveFile(
-        profile.exportFileName,
-        mFile.readAsBytesSync(),
-      );
+      final mFile = await profile.fileForRead;
+      final bytes = await mFile.readAsBytes();
+      if (bytes.isEmpty && profile.type == ProfileType.url) {
+        throw MessageException(appLocalizations.subscriptionEmpty);
+      }
+      final value = await picker.saveFile(profile.exportFileName, bytes);
       if (value == null) return false;
       return true;
     }, title: appLocalizations.tip);
@@ -544,26 +545,38 @@ class ProfileItem extends ConsumerWidget {
         onPressed: () {
           onChanged(profile.id);
         },
-        child: ListItem(
-          key: Key(profile.id.toString()),
-          minTileHeight: _profileItemHeight,
-          minVerticalPadding: listRowVerticalPadding,
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 8,
-            children: [
-              if (profile.type == ProfileType.custom)
-                _GroupsCountChip(profileId: profile.id)
-              else
-                _buildTrailing(context, isUpdating: isUpdating),
-              if (isSelected) const SelectionBadge(size: 24),
-            ],
-          ),
-          title: _ProfileCardTitle(
-            profile: profile,
-            expire: subscriptionInfo?.expireDate,
-            subtitle: _subtitle(context),
-          ),
+        child: WidthBuilder(
+          builder: (context, width) {
+            final inlineTime =
+                width < 360.ap(context) &&
+                profile.type != ProfileType.custom &&
+                !isUpdating;
+            final trailing = profile.type == ProfileType.custom
+                ? _GroupsCountChip(profileId: profile.id)
+                : _buildTrailing(context, isUpdating: isUpdating);
+            return ListItem(
+              key: Key(profile.id.toString()),
+              minTileHeight: _profileItemHeight,
+              minVerticalPadding: listRowVerticalPadding,
+              trailing: inlineTime
+                  ? null
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 8,
+                      children: [
+                        Flexible(child: trailing),
+                        if (isSelected) const SelectionBadge(size: 24),
+                      ],
+                    ),
+              title: _ProfileCardTitle(
+                profile: profile,
+                expire: subscriptionInfo?.expireDate,
+                subtitle: _subtitle(context),
+                time: inlineTime ? trailing : null,
+                selected: inlineTime && isSelected,
+              ),
+            );
+          },
         ),
       ),
     );
@@ -575,11 +588,15 @@ class _ProfileCardTitle extends StatelessWidget {
     required this.profile,
     required this.expire,
     required this.subtitle,
+    required this.time,
+    required this.selected,
   });
 
   final Profile profile;
   final DateTime? expire;
   final String subtitle;
+  final Widget? time;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -587,17 +604,38 @@ class _ProfileCardTitle extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ChipTitle(
-          title: profile.realLabel,
-          expire: expire,
-          style: AppTextStyle.headline.of(context),
+        Row(
+          spacing: 8,
+          children: [
+            Expanded(
+              child: ChipTitle(
+                title: profile.realLabel,
+                expire: expire,
+                style: AppTextStyle.headline.of(context),
+              ),
+            ),
+            if (selected) const SelectionBadge(size: 24),
+          ],
         ),
         const SizedBox(height: _infoGap),
-        Text(
-          subtitle,
-          style: AppTextStyle.footnote.of(context).toLighter,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        Row(
+          spacing: 8,
+          children: [
+            Expanded(
+              child: Text(
+                subtitle,
+                style: AppTextStyle.footnote.of(context).toLighter,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (time != null)
+              DefaultTextStyle.merge(
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                child: time!,
+              ),
+          ],
         ),
       ],
     );

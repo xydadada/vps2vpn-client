@@ -6,8 +6,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/tunnel"
 )
 
 func holdProbe(t *testing.T) (url string, up, down func(constant.Proxy)) {
@@ -102,6 +104,82 @@ func TestServerHoldSurvivesAReload(t *testing.T) {
 	holds.apply([]heldGroup{rebuilt})
 	if now := rebuilt.group.Now(); now != "Osaka" {
 		t.Fatalf("now = %s, want the rebuilt group back on Osaka", now)
+	}
+}
+
+func TestServerHoldEndsWhenItsGroupDisappears(t *testing.T) {
+	url, _, down := holdProbe(t)
+	holds := newServerHolds()
+	servers := []constant.Proxy{namedProxy("Tokyo"), namedProxy("Osaka")}
+	groups := []heldGroup{
+		heldFallback(t, vpsFirstGroup, url, servers),
+		heldFallback(t, vpsBusyGroup, url, servers),
+	}
+	holds.apply(groups)
+	down(servers[0])
+	holds.apply(groups)
+	holds.apply(groups[1:])
+
+	for i, g := range groups {
+		groups[i] = heldFallback(t, g.name, url, []constant.Proxy{namedProxy("Tokyo"), namedProxy("Osaka")})
+	}
+	holds.apply(groups)
+	if got := groups[0].group.Now(); got != "Tokyo" {
+		t.Errorf("recreated group inherited %q, want its first server", got)
+	}
+	if got := groups[1].group.Now(); got != "Osaka" {
+		t.Errorf("surviving group lost its hold, got %q", got)
+	}
+}
+
+func TestServerHoldRespectsManualSelectionAndRelease(t *testing.T) {
+	url, up, down := holdProbe(t)
+	servers := []constant.Proxy{namedProxy("Tokyo"), namedProxy("Osaka"), namedProxy("Seoul")}
+	group := newLocalFallback(t, vpsSmartGroup, url, outboundgroup.FallbackOption{}, servers)
+	running, smart := isRunning.Swap(true), vpsSmartEnabled.Swap(true)
+	smartServerHolds.clear()
+	tunnel.UpdateProxies(map[string]constant.Proxy{vpsSmartGroup: adapter.NewProxy(group)}, nil)
+	t.Cleanup(func() {
+		isRunning.Store(running)
+		vpsSmartEnabled.Store(smart)
+		tunnel.UpdateProxies(nil, nil)
+		smartServerHolds.clear()
+	})
+	watch := func() { holdSmartServers(smartServerHolds) }
+	pick := func(name string) {
+		t.Helper()
+		if result := handleChangeProxy(&ChangeProxyParams{GroupName: vpsSmartGroup, ProxyName: name}); result.Message != "" {
+			t.Fatal(result.Message)
+		}
+	}
+	watch()
+	down(servers[0])
+	watch()
+	up(servers[0])
+	watch()
+	if got := fallbackFixed(group); got != "Osaka" {
+		t.Fatalf("expected an automatic hold after failover, got %q", got)
+	}
+	if result := handleChangeProxy(&ChangeProxyParams{GroupName: vpsSmartGroup, ProxyName: "missing"}); result.Message == "" {
+		t.Fatal("invalid selection succeeded")
+	}
+	group.ForceSet("") // A reload dropped the underlying fixed pick.
+	watch()
+	if got := fallbackFixed(group); got != "Osaka" {
+		t.Fatalf("rejected pick lost the automatic hold, got %q", got)
+	}
+	// Pin the very server that was held, then switch back to automatic.
+	for _, name := range []string{"Osaka", "Seoul"} {
+		pick(name)
+		watch()
+		if got := fallbackFixed(group); got != name {
+			t.Fatalf("manual pick %q became %q", name, got)
+		}
+		pick("")
+		watch()
+		if got, fixed := group.Now(), fallbackFixed(group); got != "Tokyo" || fixed != "" {
+			t.Fatalf("after releasing %q: now=%q fixed=%q, want automatic Tokyo", name, got, fixed)
+		}
 	}
 }
 

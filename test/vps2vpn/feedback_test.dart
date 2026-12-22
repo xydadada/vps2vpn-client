@@ -257,6 +257,18 @@ void main() {
     );
   });
 
+  test('peek flags distinguish read replies from older panel responses', () {
+    final items = VpsFeedbackItem.listFromJson({
+      'items': [
+        {'id': 1, 'unread': true},
+        {'id': 2, 'unread': false},
+        {'id': 3},
+        {'id': 4, 'unread': 'unknown'},
+      ],
+    })!;
+    expect(items.map((item) => item.unread), [true, false, null, null]);
+  });
+
   test('the member says whether feedback is on and what is unread', () {
     final on = VpsMember.fromJson({
       'features': {'feedback': true},

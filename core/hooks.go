@@ -13,10 +13,33 @@ import (
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
+// A bare development checkout can still have the name-only hook. Packaged
+// builds install the scoped hook after applying the pinned Core patches.
+type scopedURLTestHook interface {
+	SetScoped(func(*adapter.Proxy, string, uint16, bool))
+}
+
+func publishHealthDelay(proxy *adapter.Proxy, url string, delay uint16, timedOut bool) {
+	// A provider can replace a same-name node while the old check is dialing.
+	// Manual probes already have a scoped reply, so never emit a duplicate.
+	if proxy == nil || !hasEventListener() || manualProbeActive(delayProbeKey{proxy.Name(), url}) ||
+		lookupProxy(proxy.Name()) != proxy {
+		return
+	}
+	sendMessage(DelayMessage, &Delay{
+		Url: url, Name: proxy.Name(), Value: delayValue(delay, timedOut), EndpointTag: endpointTag(proxy),
+	})
+}
+
 func init() {
 	mihomoHttp.TLSConfigHook = relaxCertVerify
-	adapter.UrlTestHook = func(url string, name string, delay uint16, timedOut bool) {
-		sendMessage(DelayMessage, &Delay{Url: url, Name: name, Value: delayValue(delay, timedOut)})
+	if hook, ok := any(&adapter.UrlTestHook).(scopedURLTestHook); ok {
+		hook.SetScoped(publishHealthDelay)
+	} else {
+		adapter.UrlTestHook = func(url string, name string, delay uint16, timedOut bool) {
+			proxy, _ := lookupProxy(name).(*adapter.Proxy)
+			publishHealthDelay(proxy, url, delay, timedOut)
+		}
 	}
 	statistic.DefaultRequestNotify = func(c statistic.Tracker) {
 		notifyProbeRoute(c)

@@ -1,8 +1,12 @@
 part of '../action.dart';
 
+class _ProfileSuperseded implements Exception {}
+
 @Riverpod(keepAlive: true)
 class ProfilesAction extends _$ProfilesAction {
   final Map<int, Future<void>> _profileUpdates = {};
+  final _manualWrites = <int, Object>{};
+  final _sourceEdits = <int, Object>{};
 
   @visibleForTesting
   final autoUpdateBackoff = AutoUpdateBackoff();
@@ -137,6 +141,15 @@ class ProfilesAction extends _$ProfilesAction {
     ref.read(currentProfileIdProvider.notifier).value = profile.id;
   }
 
+  /// A file saved in the editor supersedes even same-URL downloads that
+  /// started or queued before it. A later explicit refresh is still allowed.
+  void putEditedFile(Profile profile) {
+    if (_profileUpdates.containsKey(profile.id)) {
+      _manualWrites[profile.id] = Object();
+    }
+    putProfile(profile);
+  }
+
   Future<List<Profile>> providerUsers(Profile profile) async {
     if (profile.type == ProfileType.custom) {
       return const [];
@@ -197,15 +210,20 @@ class ProfilesAction extends _$ProfilesAction {
     );
   }
 
-  Future<void> updateProfiles() async {
-    for (final id in [
-      for (final profile in ref.read(profilesProvider)) profile.id,
-    ]) {
-      final profile = ref.read(profilesProvider).getProfile(id);
-      if (profile == null || profile.type != ProfileType.url) continue;
-      await updateProfile(profile, showLoading: true);
-    }
-  }
+  Future<void> updateProfiles() => globalState.batchRun(
+    [
+      for (final profile in ref.read(profilesProvider))
+        if (profile.type == ProfileType.url) profile,
+    ],
+    (profile) async {
+      final current = ref.read(profilesProvider).getProfile(profile.id);
+      if (current == null || current.type != ProfileType.url) return;
+      await updateProfile(current, showLoading: true);
+    },
+    label: (profile) => profile.realLabel,
+    concurrency: 1,
+    tag: null,
+  );
 
   /// Fetches the subscription again from its source as stored now: a queued
   /// refresh that captured an older link never brings that link back (#79).
@@ -215,7 +233,8 @@ class ProfilesAction extends _$ProfilesAction {
   /// An explicit new link or key: the other edits are kept at once, while
   /// the new source is only saved together with content fetched from it, so
   /// a link that brings nothing usable leaves the old link and its YAML.
-  Future<void> changeProfileSource(
+  /// Returns false if the download was discarded.
+  Future<bool> changeProfileSource(
     Profile profile, {
     bool showLoading = false,
   }) => _updateProfile(profile, showLoading: showLoading, sourceEdit: true);
@@ -229,6 +248,28 @@ class ProfilesAction extends _$ProfilesAction {
   Future<void> refreshProfileSource(Profile profile) =>
       _updateProfile(profile, sourceOnly: true);
 
+  void Function() _commitGuard(Profile existing, {Object? edit}) {
+    final owner = ref.read(profilesProvider.notifier);
+    final id = existing.id;
+    final source = owner.sourceIdentity(id);
+    final manual = _manualWrites[id];
+    return () {
+      final latest = ref.mounted
+          ? ref.read(profilesProvider).getProfile(id)
+          : null;
+      if (latest == null ||
+          (edit != null && !identical(_sourceEdits[id], edit)) ||
+          !identical(manual, _manualWrites[id]) ||
+          source == null ||
+          !identical(source, owner.sourceIdentity(id)) ||
+          latest.type != existing.type ||
+          latest.url != existing.url ||
+          latest.ageSecretKey != existing.ageSecretKey) {
+        throw _ProfileSuperseded();
+      }
+    };
+  }
+
   Future<bool> _updateProfile(
     Profile profile, {
     bool showLoading = false,
@@ -237,16 +278,17 @@ class ProfilesAction extends _$ProfilesAction {
   }) {
     final owner = ref.read(profilesProvider.notifier);
     final source = owner.sourceIdentity(profile.id);
-    void checkSource() {
-      if (sourceOnly &&
-          (!ref.mounted ||
-              source == null ||
-              !identical(owner.sourceIdentity(profile.id), source) ||
-              ref.read(profilesProvider).getProfile(profile.id)?.url !=
-                  profile.url)) {
-        throw StateError('Subscription source changed');
-      }
-    }
+    final manual = _manualWrites[profile.id];
+    final beforeEdit = sourceEdit
+        ? ref.read(profilesProvider).getProfile(profile.id)
+        : null;
+    if (sourceEdit && beforeEdit == null) return Future.value(false);
+    final edit = sourceEdit ? Object() : null;
+    if (edit != null) _sourceEdits[profile.id] = edit;
+    bool sameSource() =>
+        ref.mounted &&
+        source != null &&
+        identical(owner.sourceIdentity(profile.id), source);
 
     final previous = _profileUpdates[profile.id];
     final completer = Completer<void>();
@@ -260,7 +302,20 @@ class ProfilesAction extends _$ProfilesAction {
         if (previous != null) {
           await previous.catchError((Object _) {});
         }
-        checkSource();
+        if (!identical(manual, _manualWrites[profile.id])) {
+          if (sourceOnly) throw StateError('Subscription file changed');
+          return false;
+        }
+        if (sourceOnly &&
+            (!sameSource() ||
+                ref.read(profilesProvider).getProfile(profile.id)?.url !=
+                    profile.url)) {
+          throw StateError('Subscription source changed');
+        }
+        if (edit != null &&
+            (!sameSource() || !identical(_sourceEdits[profile.id], edit))) {
+          return false;
+        }
         final existing = ref.read(profilesProvider).getProfile(profile.id);
         if (existing == null) {
           return false;
@@ -269,47 +324,64 @@ class ProfilesAction extends _$ProfilesAction {
             existing.url != profile.url ||
             existing.ageSecretKey != profile.ageSecretKey;
         final Profile target;
-        if (sourceChanged && sourceEdit) {
-          // Everything but the source now; the source with its content.
-          ref
-              .read(profilesProvider.notifier)
-              .put(
-                profile.copyWith(
-                  url: existing.url,
-                  ageSecretKey: existing.ageSecretKey,
-                ),
-              );
-          target = profile;
+        if (sourceChanged && beforeEdit != null) {
+          // Apply only editor fields that did not change while queued.
+          final keepInterval =
+              existing.autoUpdateDuration != beforeEdit.autoUpdateDuration ||
+              existing.userAutoUpdateDuration !=
+                  beforeEdit.userAutoUpdateDuration;
+          final edited = existing.copyWith(
+            label: existing.label == beforeEdit.label
+                ? profile.label
+                : existing.label,
+            autoUpdate: existing.autoUpdate == beforeEdit.autoUpdate
+                ? profile.autoUpdate
+                : existing.autoUpdate,
+            autoUpdateDuration: keepInterval
+                ? existing.autoUpdateDuration
+                : profile.autoUpdateDuration,
+            userAutoUpdateDuration: keepInterval
+                ? existing.userAutoUpdateDuration
+                : profile.userAutoUpdateDuration,
+          );
+          if (edited != existing) owner.put(edited);
+          target = edited.copyWith(
+            url: profile.url,
+            ageSecretKey: profile.ageSecretKey,
+          );
         } else {
           target = existing;
         }
-        final committedUrl = sourceEdit ? existing.url : target.url;
-        final committedKey = sourceEdit
-            ? existing.ageSecretKey
-            : target.ageSecretKey;
+        final checkCommit = _commitGuard(existing, edit: edit);
         // vps2vpn: the subscription card says what the update brought.
         final health = ref.read(vpsProfileHealthProvider.notifier);
         final before = await vpsReadSnapshot(target.id);
-        checkSource();
         final Profile updated;
         try {
+          checkCommit();
           updated = await target.update(
             validate: _validateProfile,
+            checkCommit: checkCommit,
           );
+          checkCommit();
+        } on _ProfileSuperseded {
+          if (sourceOnly) throw StateError('Subscription source changed');
+          return false;
         } catch (e) {
-          health.failed(target.id, e, vpsUpdateErrorText(e));
+          if (!identical(manual, _manualWrites[profile.id])) {
+            if (sourceOnly) throw StateError('Subscription file changed');
+            return false;
+          }
+          final saved = ref.read(profilesProvider).getProfile(target.id);
+          if (!(sourceEdit && sourceChanged) &&
+              saved != null &&
+              saved.url == target.url &&
+              saved.ageSecretKey == target.ageSecretKey) {
+            health.failed(target.id, e, vpsUpdateErrorText(e));
+          }
           rethrow;
         }
-        checkSource();
-        // The download can take minutes; edits and deletes made meanwhile win.
-        final latest = ref.read(profilesProvider).getProfile(target.id);
-        if (latest == null) {
-          await clearEffect(target.id);
-          return false;
-        }
-        if (latest.url != committedUrl || latest.ageSecretKey != committedKey) {
-          return false;
-        }
+        final latest = ref.read(profilesProvider).getProfile(target.id)!;
         final newProfile = latest
             .withUpdate(target: target, updated: updated)
             .copyWith(url: target.url, ageSecretKey: target.ageSecretKey);
@@ -336,8 +408,12 @@ class ProfilesAction extends _$ProfilesAction {
         }
         return applied;
       } finally {
+        if (edit != null && identical(_sourceEdits[profile.id], edit)) {
+          _sourceEdits.remove(profile.id);
+        }
         if (identical(_profileUpdates[profile.id], completer.future)) {
           unawaited(_profileUpdates.remove(profile.id));
+          _manualWrites.remove(profile.id);
         }
         if (!completer.isCompleted) {
           completer.complete();
@@ -364,24 +440,36 @@ class ProfilesAction extends _$ProfilesAction {
         await previous.catchError((Object _) {});
       }
       final target = ref.read(profilesProvider).getProfile(profile.id);
-      if (target == null || !await target.waitsForFirstDownload) {
-        return target;
+      if (target == null) return null;
+      final manual = _manualWrites[target.id];
+      final checkCommit = _commitGuard(target);
+      if (!await target.waitsForFirstDownload) return target;
+      final Profile updated;
+      try {
+        checkCommit();
+        updated = await target.update(
+          validate: _validateProfile,
+          checkCommit: checkCommit,
+        );
+        checkCommit();
+      } catch (error) {
+        // A failed old request must not reject a file saved while it ran.
+        if (error is! _ProfileSuperseded &&
+            identical(manual, _manualWrites[target.id])) {
+          rethrow;
+        }
+        return ref.mounted
+            ? ref.read(profilesProvider).getProfile(target.id)
+            : null;
       }
-      final updated = await target.update(
-        validate: _validateProfile,
-      );
-      final latest = ref.read(profilesProvider).getProfile(target.id);
-      if (latest == null ||
-          latest.url != target.url ||
-          latest.ageSecretKey != target.ageSecretKey) {
-        return latest;
-      }
+      final latest = ref.read(profilesProvider).getProfile(target.id)!;
       final newProfile = latest.withUpdate(target: target, updated: updated);
       ref.read(profilesProvider.notifier).put(newProfile);
       return newProfile;
     } finally {
       if (identical(_profileUpdates[profile.id], completer.future)) {
         unawaited(_profileUpdates.remove(profile.id));
+        _manualWrites.remove(profile.id);
       }
       completer.complete();
     }
@@ -397,10 +485,7 @@ class ProfilesAction extends _$ProfilesAction {
       tag: LoadingTag.profiles,
       () => _withAgeSecretKey(
         Profile.normal(label: platformFile.name),
-        (profile) => profile.saveFile(
-          bytes,
-          validate: _validateProfile,
-        ),
+        (profile) => profile.saveFile(bytes, validate: _validateProfile),
       ),
       title: currentAppLocalizations.addProfile,
     );
@@ -564,24 +649,32 @@ class ProfilesAction extends _$ProfilesAction {
     String? label,
     String ageSecretKey = '',
   }) async {
-    _showProfiles();
-    final profile = await globalState.loadingRun(
-      tag: LoadingTag.profiles,
-      () => link.isShareLink
-          ? _fromShareLinks(Profile.normal(label: label), [link])
-          : _withAgeSecretKey(
-              Profile.normal(
-                label: label,
-                url: link,
-              ).copyWith(ageSecretKey: ageSecretKey),
-              _download,
-            ),
-      title: currentAppLocalizations.addProfile,
-    );
-    if (profile != null) {
-      putProfile(profile, select: true);
+    var select = true;
+    final selection = ref.container.listen(currentProfileIdProvider, (_, _) {
+      select = false;
+    });
+    try {
+      _showProfiles();
+      final profile = await globalState.loadingRun(
+        tag: LoadingTag.profiles,
+        () => link.isShareLink
+            ? _fromShareLinks(Profile.normal(label: label), [link])
+            : _withAgeSecretKey(
+                Profile.normal(
+                  label: label,
+                  url: link,
+                ).copyWith(ageSecretKey: ageSecretKey),
+                _download,
+              ),
+        title: currentAppLocalizations.addProfile,
+      );
+      if (profile != null) {
+        putProfile(profile, select: select);
+      }
+      return profile;
+    } finally {
+      selection.close();
     }
-    return profile;
   }
 
   /// Ids are taken up front so the list keeps the order of [links]; the share
@@ -612,9 +705,7 @@ class ProfilesAction extends _$ProfilesAction {
   }
 
   Future<Profile> _download(Profile profile) {
-    return profile.update(
-      validate: _validateProfile,
-    );
+    return profile.update(validate: _validateProfile);
   }
 
   Future<Profile> _withAgeSecretKey(

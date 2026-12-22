@@ -145,7 +145,11 @@ void main() {
   testWidgets(
     'the profile file row shows its size and update time without chips',
     (tester) async {
-      await pumpEditProfile(tester);
+      final profile = _urlProfile();
+      await tester.runAsync(() async {
+        await (await profile.file).writeAsString('mode: rule');
+      });
+      await pumpEditProfile(tester, profile: profile);
       final row = find.widgetWithText(
         DecorationListItem,
         currentAppLocalizations.profile,
@@ -162,12 +166,49 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.descendant(of: row, matching: find.text(0.traffic.show)),
+        find.descendant(of: row, matching: find.text(10.traffic.show)),
         findsOneWidget,
       );
       expect(find.byType(MetaChip), findsNothing);
     },
   );
+
+  testWidgets('a large-text phone shows the interval above the entire value', (
+    tester,
+  ) async {
+    final profile = _urlProfile().copyWith(
+      autoUpdateDuration: const Duration(days: 1),
+    );
+    await pumpEditProfile(
+      tester,
+      profile: profile,
+      overrides: [
+        profilesProvider.overrideWith(() => TestProfiles([profile])),
+      ],
+    );
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    tester.view.physicalSize = const Size(320, 860);
+    await tester.pumpAndSettle();
+    final interval = find.byWidgetPredicate(
+      (widget) => widget is EditableText && widget.controller.text == '1440',
+    );
+    final l = currentAppLocalizations;
+    expect(
+      tester.getBottomLeft(find.text(l.autoUpdateInterval)).dy,
+      lessThanOrEqualTo(tester.getTopLeft(interval).dy),
+    );
+    final editable = tester.state<EditableTextState>(interval).renderEditable;
+    expect(editable.maxScrollExtent, 0);
+    expect(
+      tester.getTopRight(interval).dx,
+      lessThan(tester.getTopLeft(find.text(l.minutes)).dx),
+    );
+    await tester.tap(find.text(l.autoUpdate));
+    await tester.pumpAndSettle();
+    expect(interval, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('saving with auto update off ignores an emptied interval', (
     tester,

@@ -208,6 +208,7 @@ SharedState sharedState(Ref ref) {
   final currentProfileName = currentProfile.label;
   final selectedMap = currentProfile.selectedMap;
   final onlyStatisticsProxy = appSetting.onlyStatisticsProxy;
+  final vpn = ref.watch(vpnOptionsProvider);
   return SharedState(
     currentProfileName: currentProfileName,
     onlyStatisticsProxy: onlyStatisticsProxy,
@@ -220,7 +221,7 @@ SharedState sharedState(Ref ref) {
       selectedMap: selectedMap,
       options: ref.watch(coreOptionsProvider),
     ),
-    vpnOptions: ref.watch(vpnOptionsProvider).value,
+    vpnOptions: vpn.hasError ? null : vpn.value,
   );
 }
 
@@ -269,11 +270,25 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
   );
   final vpnSetting = ref.watch(vpnSettingProvider);
   final safeMode = ref.watch(safeModeProvider);
-  final routeAddress = ref.watch(vpnRouteAddressProvider.future);
   final modules = ref.watch(mitmModuleNetworkProvider.future);
   final tun = clashConfig.tun;
+  final enabled = vpnSetting.enable && !safeMode;
+  // ProxyService never installs routes. Revalidate them when VPN is enabled.
+  final routes = enabled
+      ? await ref.watch(vpnRouteAddressProvider.future)
+      : const <String>[];
+  if (enabled &&
+      !vpnSetting.ipv6 &&
+      routes.isNotEmpty &&
+      routes.every((route) => route.contains(':'))) {
+    throw InvalidVpnRoutes(
+      currentAppLocalizations.localeName.startsWith('zh')
+          ? '仅剩 IPv6 路由。请启用 IPv6 或调整包含或排除的 IP 段。'
+          : 'Only IPv6 routes remain. Enable IPv6 or adjust the included or excluded IP ranges.',
+    );
+  }
   return VpnOptions(
-    enable: vpnSetting.enable && !safeMode,
+    enable: enabled,
     stack: tun.stack.name,
     // VpnService.setHttpProxy cannot carry credentials, so an authenticated
     // mixed port is left to TUN instead of declared as the system proxy.
@@ -287,7 +302,7 @@ Future<VpnOptions> vpnOptions(Ref ref) async {
     bypassDomain:
         (await modules).bypassDomain?.applyTo(networkSetting.bypassDomain) ??
         networkSetting.bypassDomain,
-    routeAddress: await routeAddress,
+    routeAddress: routes,
     mtu: tun.mtu,
     congestionController: tun.congestionController,
   );

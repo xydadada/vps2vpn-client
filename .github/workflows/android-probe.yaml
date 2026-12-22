@@ -12,12 +12,25 @@ on:
       api:
         description: 'Emulator API level'
         default: '34'
+      handover:
+        description: 'Optional single AOSP emulator for the on-device fixture, mobile data and VPN revocation'
+        type: choice
+        options: [disabled, aosp, software]
+        default: disabled
+      development_run:
+        description: 'Optional android.yaml run ID. Replay its development APK instead of the release matrix.'
+        default: ''
+      apk_sha256:
+        description: 'Required for development_run. Copy the APK SHA-256 from Check the development APK.'
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   emulator:
+    if: inputs.development_run == '' && inputs.handover == 'disabled'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -78,5 +91,120 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: android-probe-${{ matrix.case }}-${{ matrix.target }}-${{ matrix.ram || 'default' }}-${{ matrix.cores }}
+          path: out
+          if-no-files-found: ignore
+
+  handover-driver:
+    if: inputs.handover != 'disabled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/android-probe
+            .github/testlab
+      - name: Require an existing development build
+        env:
+          RUN_ID: ${{ inputs.development_run }}
+          SHA: ${{ inputs.apk_sha256 }}
+        run: '[[ "$RUN_ID" =~ ^[0-9]+$ && "$SHA" =~ ^[a-f0-9]{64}$ ]]'
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.8.0'
+      - name: Build the emulator driver and the independent VPN probe
+        run: |
+          bash .github/android-probe/build.sh probe.apk
+          cd .github/testlab
+          javac -d "$RUNNER_TEMP/classes" driver/src/androidTest/java/com/vps2vpn/testlab/PreviewFixture.java tests/PreviewFixtureTest.java
+          java -cp "$RUNNER_TEMP/classes" com.vps2vpn.testlab.PreviewFixtureTest
+          gradle --no-daemon assembleDebug assembleDebugAndroidTest
+          cp driver/build/outputs/apk/debug/driver-debug.apk ../../
+          cp driver/build/outputs/apk/androidTest/debug/driver-debug-androidTest.apk ../../
+      - uses: actions/upload-artifact@v7
+        with:
+          name: handover-driver
+          path: |
+            probe.apk
+            driver-debug.apk
+            driver-debug-androidTest.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  replay:
+    needs: handover-driver
+    if: ${{ !cancelled() && inputs.development_run != '' && (inputs.handover == 'disabled' || needs.handover-driver.result == 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.graphics == 'software' && 45 || 25 }}
+    strategy:
+      fail-fast: false
+      matrix: >-
+        ${{ fromJSON(inputs.handover == 'software' && '{"api":[34],"graphics":["software"]}'
+          || inputs.handover == 'aosp' && '{"api":[34],"graphics":["aosp"]}'
+          || '{"api":[33,34,35],"graphics":["default","opengl"]}') }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v8
+        if: inputs.handover != 'disabled'
+        with:
+          name: handover-driver
+      - name: Verify the source run and the exact development APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.development_run }}
+          SHA: ${{ inputs.apk_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ && "$SHA" =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/run.json"
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .head_repository.full_name == $repo and .event == "workflow_dispatch" and
+            .path == ".github/workflows/android.yaml" and .status == "completed"
+          ' "$RUNNER_TEMP/run.json"
+          jq -r .head_sha "$RUNNER_TEMP/run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name == "build" and .conclusion == "success") | .id' | grep -Eq '^[0-9]+$'
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n vps2vpn-android -D apk
+          shopt -s nullglob
+          files=(apk/*-android-universal-dev.apk)
+          [[ ${#files[@]} == 1 ]]
+          mv -- "${files[0]}" check.apk
+          echo "$SHA  check.apk" | sha256sum -c -
+          sha256sum check.apk
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify check.apk
+          "$tools/aapt" dump badging check.apk > "$RUNNER_TEMP/dev.txt"
+          grep -F "package: name='com.vps2vpn.client.dev'" "$RUNNER_TEMP/dev.txt"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # Current emulator builds require an explicit opt-in alongside -accel off.
+          ANDROID_I_WANT_MY_TCG: ${{ matrix.graphics == 'software' && 'yes' || '' }}
+          REPLAY_SOFTWARE: ${{ matrix.graphics == 'software' && 'true' || 'false' }}
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: ${{ inputs.handover != 'disabled' && 'default' || 'google_apis' }}
+          disable-linux-hw-accel: ${{ matrix.graphics == 'software' && 'true' || 'auto' }}
+          emulator-boot-timeout: ${{ matrix.graphics == 'software' && 900 || 600 }}
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -show-kernel ${{ matrix.graphics == 'opengl' && '-feature -Vulkan' || '' }}
+          script: ${{ inputs.handover != 'disabled' && 'timeout -k 15s 25m bash .github/scripts/android-handover.sh' || 'timeout -k 15s 10m bash .github/scripts/android-e2e.sh check.apk out com.vps2vpn.client.dev' }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: replay-${{ matrix.api }}-${{ matrix.graphics }}
           path: out
           if-no-files-found: ignore

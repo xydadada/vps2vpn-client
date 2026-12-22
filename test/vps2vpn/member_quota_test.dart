@@ -108,6 +108,22 @@ Future<void> _pump(
 }
 
 void main() {
+  testWidgets('desktop and phone show only plan data before connecting', (
+    tester,
+  ) async {
+    await _pump(tester, const VpsHomePage(), _member('10'));
+    expect(find.text('Data left'), findsOneWidget);
+    expect(find.text('This session'), findsNothing);
+    expect(find.text('Speed'), findsNothing);
+    tester.view.physicalSize = const Size(320, 640);
+    await tester.pump();
+    expect(find.text('Data left'), findsOneWidget);
+    expect(find.text('This session'), findsNothing);
+    expect(find.text('Speed'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test('finite JSON quotas cannot overflow the byte conversion', () {
     for (final value in ['1e100', '1e308', '1.7976931348623157e308']) {
       final member = _member(value);
@@ -160,7 +176,8 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('Data left'), findsOneWidget);
     expect(find.text('Quota unknown'), findsOneWidget);
-    expect(find.text('This session'), findsOneWidget);
+    expect(find.text('This session'), findsNothing);
+    expect(find.text('Speed'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

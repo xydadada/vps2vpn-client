@@ -18,14 +18,10 @@ class CoreAction extends _$CoreAction {
   void build() {}
 
   Future<void> initCore() async {
-    final isInit = await _core.isInit;
-
-    final version = ref.read(versionProvider);
-    if (!isInit) {
-      await _core.init(version);
-    } else {
-      await ref.read(proxiesActionProvider.notifier).updateGroups();
-      await ref.read(providersProvider.notifier).syncProviders();
+    // A surviving Android service may still be running another profile.
+    ref.read(setupActionProvider.notifier)._groupsPending = true;
+    if (!await _core.isInit) {
+      await _core.init(ref.read(versionProvider));
     }
   }
 

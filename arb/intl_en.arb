@@ -381,6 +381,8 @@
   "dialog": "Dialog",
   "cancel": "Cancel",
   "fileIsUpdate": "The file has been modified. Save the changes?",
+  "profileNotDownloaded": "Not downloaded yet",
+  "profileEditConflict": "This profile changed or was deleted. Reopen the profile before saving.",
   "profileHasUpdate": "The profile has been modified. Turn off auto update?",
   "hasCacheChange": "Cache the changes?",
   "copySuccess": "Copied successfully",

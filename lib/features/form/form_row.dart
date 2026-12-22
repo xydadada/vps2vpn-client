@@ -150,6 +150,8 @@ class FormRowTextField extends StatelessWidget {
   final String? hintText;
   final TextInputType? keyboardType;
   final TextInputAction? textInputAction;
+  final TextAlign textAlign;
+  final int maxLines;
   final List<TextInputFormatter>? inputFormatters;
   final bool obscureText;
   final bool autofocus;
@@ -166,6 +168,8 @@ class FormRowTextField extends StatelessWidget {
     this.hintText,
     this.keyboardType,
     this.textInputAction,
+    this.textAlign = TextAlign.end,
+    this.maxLines = 1,
     this.inputFormatters,
     this.obscureText = false,
     this.autofocus = false,
@@ -181,6 +185,7 @@ class FormRowTextField extends StatelessWidget {
       TextDirection.ltr => 1.0,
       TextDirection.rtl => -1.0,
     };
+    if (textAlign != TextAlign.end) return _buildField(context);
     return Transform.translate(
       offset: Offset(_caretMargin * towardEnd, 0),
       child: _buildField(context),
@@ -202,8 +207,10 @@ class FormRowTextField extends StatelessWidget {
       enableSuggestions: enableSuggestions,
       onChanged: onChanged,
       onFieldSubmitted: onFieldSubmitted,
-      textAlign: TextAlign.end,
+      textAlign: textAlign,
       cursorWidth: _cursorWidth,
+      minLines: maxLines > 1 ? 1 : null,
+      maxLines: maxLines,
       decoration: InputDecoration.collapsed(
         border: const NoInputBorder(),
         hintText: null,
@@ -215,7 +222,7 @@ class FormRowTextField extends StatelessWidget {
                   hintText,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.end,
+                  textAlign: textAlign,
                   style: AppTextStyle.body
                       .of(context)
                       .copyWith(color: context.colorScheme.onSurfaceVariant),
@@ -232,6 +239,7 @@ class FormRowSecretTextField extends StatefulWidget {
   final FocusNode? focusNode;
   final String? hintText;
   final TextInputAction? textInputAction;
+  final TextAlign textAlign;
   final List<TextInputFormatter>? inputFormatters;
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onFieldSubmitted;
@@ -242,6 +250,7 @@ class FormRowSecretTextField extends StatefulWidget {
     this.focusNode,
     this.hintText,
     this.textInputAction,
+    this.textAlign = TextAlign.end,
     this.inputFormatters,
     this.onChanged,
     this.onFieldSubmitted,
@@ -267,6 +276,7 @@ class _FormRowSecretTextFieldState extends State<FormRowSecretTextField> {
             hintText: widget.hintText,
             obscureText: _obscure,
             textInputAction: widget.textInputAction,
+            textAlign: widget.textAlign,
             autocorrect: false,
             enableSuggestions: false,
             inputFormatters: widget.inputFormatters,

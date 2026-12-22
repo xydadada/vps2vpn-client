@@ -225,6 +225,11 @@ func applyConfig(params *SetupParams) error {
 		vpsSmartEnabled.Store(previousSmart)
 		vpsSmartHighRate.Store(previousHighRate)
 		vpsLineStatus.Store(previousStatus)
+		if errors.Is(err, errProfileChanged) {
+			// No config was rejected. Let the host retry against the new file
+			// without starting a default graph, even during first setup.
+			return err
+		}
 		if currentConfig != nil {
 			// An invalid replacement must not discard the last working route
 			// graph or change the active TLS verification and probe options.
@@ -248,7 +253,7 @@ func applyConfig(params *SetupParams) error {
 	loaded := beginLineGraphLoad(cfg.Proxies)
 	hub.ApplyConfig(cfg)
 	loaded()
-	patchSelectGroup(params.SelectedMap)
+	patchSelectGroup(params.SelectedMap, raw)
 	holdSmartServers(smartServerHolds)
 	startLineWatch()
 	startUDPCheck()
@@ -340,7 +345,7 @@ func applyOptions(options CoreOptions) {
 	skipCertVerify.Store(options.SkipCertVerify)
 	vpsSmartEnabled.Store(options.SmartLines)
 	if !options.SmartLines {
-		udpStallState.releaseHolds()
+		stopUDPChecks()
 	}
 	vpsSmartHighRate.Store(options.SmartHighRate)
 	vpsStoreLineStatus(options.DownLines, options.BusyLines)

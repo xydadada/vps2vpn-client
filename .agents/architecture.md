@@ -18,7 +18,12 @@ Android lib mode:
   a `MethodChannel.Result` may be answered from any thread. `${packageName}/core` is handled on a serial background
   task queue and answered from the Core's goroutine, an event batch is encoded on the Core's thread and only sent on
   the main one, `ForceGC` (called from `onLowMemory`/`onTrimMemory`) collects on its own goroutine, and
-  `NetworkObserver` refreshes DNS on its own looper.
+  `NetworkObserver` refreshes DNS on its own looper. `NetworkSelection` keeps usable DNS while a new link is
+  waiting for validation or portal sign-in. With equally usable DNS, an active link wins. If a link is alone, a
+  temporary pause keeps its existing sockets. On the same link, a staged change of source addresses within one
+  family resets connections once the original sources are gone. IPv6 privacy rotation on a /64 and overlapping
+  dual-stack links keep their connections. The Android bridge publishes a complete resolver list before a network
+  reset can start fresh probes. Losing every link defers that reset until connectivity returns.
 - `lib/core/lib.dart` (`CoreLib`) implements the shared Core interface, gates method calls on its connection completer,
   initializes and synchronizes Android shared state, and closes the native service path exactly once.
 - Because Core is in the application process on Android, application RSS already includes Core memory.
@@ -357,8 +362,9 @@ Quick Settings, notification, revoke, and Always-on VPN paths converge on the sa
   sends the explicit, permission-protected `VPN_START_REQUESTED` broadcast to `ServiceBroadcastReceiver`, which routes it to
   `ServiceState.handleStartAction()` so Core/configuration and the normal binding are restored before TUN is treated as
   ready.
-- `VpnService.onRevoke()` stops TUN/modules first, then sends `VPN_REVOKED`; the receiver only requests a stop while
-  `ServiceController.runtime` is a VPN run.
+- `VpnService.onRevoke()` stops TUN/modules first, then sends `VPN_REVOKED`. During binding the state machine uses
+  the kind of service being started, since `ServiceController.runtime` still describes the previous service or is
+  empty. Outside a transition, only a running VPN is stopped.
 - `ServiceBroadcastReceiver` uses `goAsync()` and an atomic one-shot completion. Normal completion or a nine-second
   watchdog calls `PendingResult.finish()` exactly once; the watchdog releases Android's broadcast lease and does not
   cancel or redefine the underlying lifecycle intent.
@@ -377,8 +383,8 @@ travels only in `error`, never as a message in `result`, and a list validation a
 the entries it refuses. `CoreHandlerInterface` returns the decoded result or throws: a `CoreMethodException` for what
 the Core reports, for a Core out of reach (`core_unavailable`, `transport_*`, `no_response`) or for a query that
 answered nothing (`empty_result`), and a `TimeoutException` for no answer in time; `isUnansweredCoreError` tells a Core
-that never answered from one that refused. `config.setup` on a profile the Core cannot load applies the default config
-and answers `config_rejected`, which `SetupAction` reports as that profile's error.
+that never answered from one that refused. `config.setup` on an invalid profile keeps the current config, using the
+default only on first startup. It answers `config_rejected`, which `SetupAction` reports as that profile's error.
 
 A response over 1 MiB goes to a file under `<home>/responses/`, and the envelope carries only its `file`
 (`core/spill.go`). Sent inline, Android copies it into the Java heap three times (the gomobile `byte[]`, the codec and a
@@ -394,7 +400,10 @@ receive.
 
 A profile file's proxies, groups and rules never cross the bridge. `profile.base` returns the config without
 `proxies`, `proxy-groups`, `sub-rules` and `rules`, with their counts, the profile's MATCH rules and a sha256 digest.
-`SetupAction.getProfile` patches it as before and sends the result as `SetupParams.base.overlay`. `core/profile_base.go`
+`SetupAction.getProfile` sends its patch as `SetupParams.base.overlay` and the original file digest as
+`SetupParams.base.digest`. Both the outbound-name cache and the Core check the digest before mixing reads.
+An atomic refresh between reads returns `profile_changed` and leaves the running config alone. Setup and preview
+each retry once from a fresh base. Older hosts without a digest keep their previous behavior. `core/profile_base.go`
 puts the profile's bulk sections into the overlay, appends the profile's rules after the overlay's, writes `config.yaml`
 for the Android service and the controller's reload, and parses it. `config.yaml` is encoded a slice at a time, because on a
 profile of 100k proxies and 2M rules one `Encode` call doubles the peak heap. The preview reads the YAML `profile.build`
@@ -499,6 +508,10 @@ force or is being asked again. The mechanism has three parts.
   finished. Outbound IP lookups are cancelled by the first lookup
   under a newer epoch, which frees their probe slots; lookups under one epoch are left alone, since the routed
   target while stopped and a pinned `DIRECT` send the same request.
+- On a network change, `core/network_health.go` visits providers reachable from the smart and AI groups.
+  Each layer finishes its checks and invalidates cached automatic URLTest picks before its parents run. A changed
+  route epoch stops pending layers. A provider advances its health-check version to request a fresh round even
+  when an older check is running or cached. Explicit picks survive cache invalidation.
 - `routeTrackerProvider` in `lib/providers/route_state.dart` merges that with the host's side: a host epoch that
   a connectivity event moves, and `synced`, which is false until `watchRoute` has returned a snapshot and again
   after a Core disconnect. `proxied`, which decides whether the routed target is asked through the rules or pinned

@@ -1221,6 +1221,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get fileIsUpdate => 'The file has been modified. Save the changes?';
 
   @override
+  String get profileNotDownloaded => 'Not downloaded yet';
+
+  @override
+  String get profileEditConflict =>
+      'This profile changed or was deleted. Reopen the profile before saving.';
+
+  @override
   String get profileHasUpdate =>
       'The profile has been modified. Turn off auto update?';
 

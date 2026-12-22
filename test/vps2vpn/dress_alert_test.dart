@@ -38,15 +38,20 @@ Future<(ColorScheme, VpsPalette)> _dressed(WidgetTester tester) async {
 }
 
 void main() {
-  tearDown(() {
-    vps2vpnUpstreamUi = true;
+  setUp(() {
+    final upstream = vps2vpnUpstreamUi;
+    final advanced = vps2vpnAdvancedMode;
+    addTearDown(() {
+      vps2vpnUpstreamUi = upstream;
+      vps2vpnAdvancedMode = advanced;
+    });
+    vps2vpnUpstreamUi = false;
     vps2vpnAdvancedMode = false;
   });
 
   testWidgets("simple mode's alert button is its accent with white text", (
     tester,
   ) async {
-    vps2vpnUpstreamUi = false;
     final (scheme, p) = await _dressed(tester);
     expect(scheme.primary, p.accent);
     expect(scheme.onPrimary, p.accentInk);
@@ -55,7 +60,6 @@ void main() {
   testWidgets("advanced mode keeps FlClash's own alert colours", (
     tester,
   ) async {
-    vps2vpnUpstreamUi = false;
     vps2vpnAdvancedMode = true;
     final (scheme, _) = await _dressed(tester);
     final own = ColorScheme.fromSeed(

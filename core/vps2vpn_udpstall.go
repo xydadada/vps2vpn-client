@@ -48,8 +48,21 @@ type stallConnSeen struct {
 }
 
 type stallLine struct {
-	waiting time.Time // first send since the line last received; zero when answered
-	probed  time.Time // last confirming probe
+	waiting time.Time          // first send since the line last received; zero when answered
+	probed  time.Time          // last confirming probe
+	cancel  context.CancelFunc // a real reply also invalidates a queued probe
+}
+
+func (l *stallLine) stopProbe() {
+	if l.cancel != nil {
+		l.cancel()
+		l.cancel = nil
+	}
+}
+
+type stallSuspect struct {
+	line string
+	ctx  context.Context
 }
 
 type stallHold struct {
@@ -81,9 +94,12 @@ func newUDPStall(clock func() time.Time) *udpStall {
 	}
 }
 
-func (s *udpStall) observe(conns []stallConn, wait func(line string) time.Duration) []string {
+func (s *udpStall) observe(ctx context.Context, conns []stallConn, wait func(line string) time.Duration) []stallSuspect {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if ctx.Err() != nil {
+		return nil
+	}
 	now := s.clock()
 	type delta struct{ up, down int64 }
 	deltas := map[string]delta{}
@@ -102,7 +118,7 @@ func (s *udpStall) observe(conns []stallConn, wait func(line string) time.Durati
 			delete(s.conns, id)
 		}
 	}
-	var suspect []string
+	var suspect []stallSuspect
 	for line, d := range deltas {
 		st := s.lines[line]
 		if st == nil {
@@ -111,25 +127,32 @@ func (s *udpStall) observe(conns []stallConn, wait func(line string) time.Durati
 		}
 		switch {
 		case d.down > 0:
+			st.stopProbe()
 			st.waiting = time.Time{}
 		case d.up > 0 && st.waiting.IsZero():
 			st.waiting = now
 		}
-		if st.waiting.IsZero() || now.Sub(st.waiting) < wait(line) {
+		if s.probing.Load() || st.waiting.IsZero() || now.Sub(st.waiting) < wait(line) {
 			continue
 		}
 		if !st.probed.IsZero() && now.Sub(st.probed) < udpStallProbeEvery {
 			continue
 		}
+		// Watch this observation through the whole batch. Diagnostic replies and
+		// holds can differ by group, but real traffic invalidates every group on the line.
+		st.stopProbe()
+		probe, cancel := context.WithCancel(ctx)
+		st.cancel = cancel
 		st.probed = now
-		suspect = append(suspect, line)
+		suspect = append(suspect, stallSuspect{line: line, ctx: probe})
 	}
-	for line := range s.lines {
+	for line, st := range s.lines {
 		if _, ok := deltas[line]; !ok {
+			st.stopProbe()
 			delete(s.lines, line)
 		}
 	}
-	sort.Strings(suspect)
+	sort.Slice(suspect, func(i, j int) bool { return suspect[i].line < suspect[j].line })
 	return suspect
 }
 
@@ -141,9 +164,13 @@ func (s *udpStall) answered(ctx context.Context, line string) {
 	}
 }
 
-func (s *udpStall) hold(group string, id any, from, on string) time.Duration {
+func (s *udpStall) hold(ctx context.Context, group string, id any, from, on string) time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Recheck under observe's lock, after the group and its members were validated.
+	if ctx.Err() != nil {
+		return 0
+	}
 	now := s.clock()
 	h := s.holds[group]
 	if h == nil {
@@ -314,7 +341,7 @@ func runUDPStall(s *udpStall) {
 	if len(conns) == 0 && !s.active() {
 		return
 	}
-	suspect := s.observe(conns, func(line string) time.Duration {
+	suspect := s.observe(ctx, conns, func(line string) time.Duration {
 		return udpStallWaitFor(proxies, line)
 	})
 	if len(suspect) == 0 || !s.probing.CompareAndSwap(false, true) {
@@ -322,11 +349,10 @@ func runUDPStall(s *udpStall) {
 	}
 	safeGo("udp stall check", func() {
 		defer s.probing.Store(false)
-		for _, line := range suspect {
-			if ctx.Err() != nil {
-				return
+		for _, candidate := range suspect {
+			if candidate.ctx.Err() == nil {
+				confirmUDPStall(candidate.ctx, s, candidate.line)
 			}
-			confirmUDPStall(ctx, s, line)
 		}
 	})
 }
@@ -445,7 +471,10 @@ func (s *udpStall) applyStall(ctx context.Context, v udpGroupView, quic, tcp con
 		lineIn(group, v.now) != quic || lineIn(group, v.bestTCP) != tcp || !tcp.AliveForTestUrl(groupTestURL(group)) {
 		return nil, false
 	}
-	length := s.hold(v.name, group, v.now, v.bestTCP)
+	length := s.hold(ctx, v.name, group, v.now, v.bestTCP)
+	if length == 0 {
+		return nil, false
+	}
 	group.ForceSet(v.bestTCP)
 	refreshRouteLocked(routeUnchanged)
 	log.Infoln("[vps2vpn] %s: %s went silent while %s answers (UDP cut off), holding %s for %s", v.name, v.now, v.bestTCP, v.bestTCP, length)

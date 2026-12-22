@@ -46,6 +46,8 @@ class Service {
 
   int _commandRevision = 0;
   bool _startRequested = false;
+  final _stateTasks = SerialTaskScheduler();
+  bool _stateRejected = false;
 
   factory Service() {
     _instance ??= Service._internal();
@@ -122,13 +124,17 @@ class Service {
     }
   }
 
-  Future<bool> start() async {
+  Future<bool> start() {
     _startRequested = true;
-    return await methodChannel.invokeMethod<bool>(
-          'start',
-          ++_commandRevision,
-        ) ??
-        false;
+    final revision = ++_commandRevision;
+    return _stateTasks.run(() async {
+      if (revision != _commandRevision) return false;
+      if (_stateRejected) {
+        await stop();
+        return false;
+      }
+      return await methodChannel.invokeMethod<bool>('start', revision) ?? false;
+    });
   }
 
   Future<bool> stop() async {
@@ -141,15 +147,24 @@ class Service {
     return await methodChannel.invokeMethod<String>('init') ?? '';
   }
 
-  Future<String> syncState(SharedState state) async {
-    return await methodChannel.invokeMethod<String>(
-          'syncState',
-          json.encode(state),
-        ) ??
-        '';
+  Future<String> syncState(SharedState state) {
+    // Android decodes on a worker. Only stop can overtake a pending sync.
+    return _stateTasks.run(() async {
+      _stateRejected = true;
+      final error =
+          await methodChannel.invokeMethod<String>(
+            'syncState',
+            json.encode(state),
+          ) ??
+          '';
+      _stateRejected = error.isNotEmpty;
+      return error;
+    });
   }
 
   Future<bool> shutdown() async {
+    _commandRevision++;
+    _startRequested = false;
     return await methodChannel.invokeMethod<bool>('shutdown') ?? true;
   }
 

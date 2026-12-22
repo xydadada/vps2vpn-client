@@ -2390,6 +2390,18 @@ abstract class AppLocalizations {
   /// **'The file has been modified. Save the changes?'**
   String get fileIsUpdate;
 
+  /// No description provided for @profileNotDownloaded.
+  ///
+  /// In en, this message translates to:
+  /// **'Not downloaded yet'**
+  String get profileNotDownloaded;
+
+  /// No description provided for @profileEditConflict.
+  ///
+  /// In en, this message translates to:
+  /// **'This profile changed or was deleted. Reopen the profile before saving.'**
+  String get profileEditConflict;
+
   /// No description provided for @profileHasUpdate.
   ///
   /// In en, this message translates to:

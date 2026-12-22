@@ -64,6 +64,8 @@ class _Actions extends ProxiesAction {
   @override
   void build() {}
   @override
+  Future<void> delayTestVisibleGroup(Group group) async {}
+  @override
   Future<void> delayTest(
     List<Proxy> proxies, [
     String? testUrl,
@@ -197,6 +199,20 @@ void main() {
       await tester.pump();
     },
   );
+
+  testWidgets('third-party rules make no geographic routing promises', (
+    tester,
+  ) async {
+    final (c, _) = await pump(tester, const VpsHomePage());
+    c
+        .read(patchClashConfigProvider.notifier)
+        .update((s) => s.copyWith(mode: Mode.rule));
+    await tester.pump();
+    expect(find.text('Traffic follows your routing rules.'), findsOneWidget);
+    expect(find.textContaining('Traffic abroad'), findsNothing);
+    expect(find.textContaining('Global mode is using'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('Nodes exposes built-in GLOBAL and dispatches to that selector', (
     tester,

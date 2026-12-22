@@ -49,6 +49,49 @@ Future<List<String>> _pumpSheet(
 }
 
 void main() {
+  testWidgets('the selected row and the last row clear the search dock', (
+    tester,
+  ) async {
+    const size = Size(360, 540);
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final picked = <int>[];
+    await tester.pumpWidget(
+      TestApp(
+        overrides: [viewSizeProvider.overrideWithBuild((_, _) => size)],
+        child: SheetProvider(
+          type: SheetType.bottomSheet,
+          child: SelectionSheet<int>(
+            title: 'Group',
+            sections: [SelectionSection(items: List.generate(50, (i) => i))],
+            labelBuilder: (i) => 'Line $i',
+            selectedOf: (_) => 7,
+            onSelected: picked.add,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final field = find.byType(SearchField);
+    final list = find.byType(CustomScrollView);
+    final controller = tester.widget<CustomScrollView>(list).controller!;
+    for (final index in [7, 49]) {
+      if (index == 49) {
+        controller.jumpTo(controller.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+      }
+      final label = find.text('Line $index');
+      expect(
+        tester.getBottomLeft(label).dy,
+        lessThan(tester.getTopLeft(field).dy),
+      );
+      await tester.tap(label);
+      await tester.pumpAndSettle();
+    }
+    expect(picked, [7, 49]);
+  });
+
   testWidgets('a short list has no search field', (tester) async {
     await _pumpSheet(tester, proxies: ['Node 1']);
 

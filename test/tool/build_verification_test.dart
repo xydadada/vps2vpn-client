@@ -49,7 +49,24 @@ void main() {
       final publish = steps.singleWhere(
         (step) => step['name'] == 'Sign and upload the pre-release',
       );
-      expect(publish['if'], r'${{ inputs.publish }}');
+      if (workflowName == 'android') {
+        expect(publish['if'], r'${{ inputs.publish && !inputs.development }}');
+        final signing = steps.singleWhere(
+          (step) => step['name'] == 'Release signing key',
+        );
+        expect(signing['if'], r'${{ !inputs.development }}');
+        final development = steps.singleWhere(
+          (step) => step['name'] == 'Check the development APK',
+        );
+        expect(development['if'], 'inputs.development');
+        expect(development['run'], contains('com.vps2vpn.client.dev'));
+        expect(development['run'], contains('apksigner'));
+        final inputs = workflow['on']['workflow_dispatch']['inputs'] as YamlMap;
+        expect(inputs['development']['default'], isFalse);
+        expect(inputs['publish']['default'], isFalse);
+      } else {
+        expect(publish['if'], r'${{ inputs.publish }}');
+      }
     });
   }
 }

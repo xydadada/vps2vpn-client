@@ -159,6 +159,36 @@ Run-Test 'timing rows become a Markdown table in the job summary' {
     $env:GITHUB_STEP_SUMMARY = $saved
   }
 }
+Run-Test 'filtered DNS capture counts packets, never filter or interface metadata' {
+  . ([scriptblock]::Create((Get-Definition 'Get-DnsPacketCount')))
+  $header = @(0x0a0d0d0a, 28, 0x1a2b3c4d, 1, -1, -1, 28, 1, 20, 1, 65535, 20)
+  $stats = @(5, 24, 0, 0, 0, 24)
+  $packet = @(6, 36, 0, 0, 0, 4, 4, 0, 36)
+  function Measure-Fixture([int[]]$Words) {
+    $memory = [IO.MemoryStream]::new()
+    $writer = [IO.BinaryWriter]::new($memory)
+    try {
+      foreach ($word in $Words) { $writer.Write($word) }
+      $memory.Position = 0
+      Get-DnsPacketCount $memory
+    } finally { $writer.Dispose() }
+  }
+  Assert-That ((Measure-Fixture ($header + $stats)) -eq 0) 'metadata counted as a packet'
+  Assert-That ((Measure-Fixture ($header + $packet + $stats)) -eq 1) 'a single packet was overlooked'
+  Assert-That ((Measure-Fixture ($header + $packet + $packet + $stats)) -eq 2) 'packet count is wrong'
+  foreach ($bad in @(@(), @(1, 20, 1, 65535, 20), $header[0..6], ($header + @(6, 0, 0)), ($header + @(6, 36, 36)), ($header + @(5, 24, 0, 0, 0, 28)))) {
+    $accepted = $true
+    try { Measure-Fixture $bad | Out-Null } catch { $accepted = $false }
+    Assert-That (-not $accepted) 'invalid capture accepted as a clean result'
+  }
+}
+Run-Test 'packet monitor failures stop DNS verification' {
+  . ([scriptblock]::Create((Get-Definition 'Invoke-PacketMonitor')))
+  function pktmon { $script:LASTEXITCODE = 1 }
+  $accepted = $true
+  try { Invoke-PacketMonitor @('etl2pcap', 'unused.etl') } catch { $accepted = $false }
+  Assert-That (-not $accepted) 'the converter failed but the script kept going'
+}
 Run-Test 'all harness files parse' {
   foreach ($file in Get-ChildItem $SourceRoot -Filter '*.ps1') {
     Read-Script $file.FullName | Out-Null

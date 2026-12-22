@@ -52,10 +52,15 @@ Map<String, dynamic> _$CoreOptionsToJson(_CoreOptions instance) =>
 _SetupBase _$SetupBaseFromJson(Map<String, dynamic> json) => _SetupBase(
   path: json['path'] as String,
   overlay: json['overlay'] as String,
+  digest: json['digest'] as String?,
 );
 
 Map<String, dynamic> _$SetupBaseToJson(_SetupBase instance) =>
-    <String, dynamic>{'path': instance.path, 'overlay': instance.overlay};
+    <String, dynamic>{
+      'path': instance.path,
+      'overlay': instance.overlay,
+      'digest': ?instance.digest,
+    };
 
 _ProfileBase _$ProfileBaseFromJson(Map<String, dynamic> json) => _ProfileBase(
   config: json['config'] as Map<String, dynamic>,
@@ -680,6 +685,7 @@ _Delay _$DelayFromJson(Map<String, dynamic> json) => _Delay(
   name: json['name'] as String,
   url: json['url'] as String,
   value: (json['value'] as num?)?.toInt(),
+  endpointTag: json['endpoint-tag'] as String?,
   status: (json['status'] as num?)?.toInt(),
   kind: json['kind'] as String?,
 );
@@ -688,6 +694,7 @@ Map<String, dynamic> _$DelayToJson(_Delay instance) => <String, dynamic>{
   'name': instance.name,
   'url': instance.url,
   'value': instance.value,
+  'endpoint-tag': ?instance.endpointTag,
   'status': instance.status,
   'kind': instance.kind,
 };

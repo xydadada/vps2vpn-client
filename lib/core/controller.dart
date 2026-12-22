@@ -12,6 +12,8 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart';
 
+typedef ProxyGroupSnapshot = ({List<Group> groups, ProxiesData data});
+
 /// Every [CoreHandlerInterface] method passes through unless redeclared here.
 extension type CoreController._(CoreHandlerInterface _interface)
     implements CoreHandlerInterface {
@@ -175,14 +177,14 @@ extension type CoreController._(CoreHandlerInterface _interface)
     }
   }
 
-  Future<List<Group>> getProxiesGroups({
+  Future<ProxyGroupSnapshot> getProxiesGroups({
     required ProxiesSortType sortType,
     required DelayMap delayMap,
     required Map<String, String> selectedMap,
     required String defaultTestUrl,
   }) async {
     final proxiesData = await _interface.getProxies();
-    return toGroupsTask(
+    final groups = await toGroupsTask(
       ComputeGroupsState(
         proxiesData: proxiesData,
         sortType: sortType,
@@ -191,6 +193,7 @@ extension type CoreController._(CoreHandlerInterface _interface)
         defaultTestUrl: defaultTestUrl,
       ),
     );
+    return (groups: groups, data: proxiesData);
   }
 
   Future<Map<String, dynamic>> readConfig(int id) async {

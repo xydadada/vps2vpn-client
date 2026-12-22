@@ -1,8 +1,8 @@
 diff --git a/adapter/outboundgroup/fallback.go b/adapter/outboundgroup/fallback.go
-index d6f61348844c..c712aee4c8ee 100644
+index d6f61348844c..5472c92ffe8a 100644
 --- a/adapter/outboundgroup/fallback.go
 +++ b/adapter/outboundgroup/fallback.go
-@@ -4,6 +4,7 @@
+@@ -4,6 +4,7 @@ import (
  	"context"
  	"encoding/json"
  	"errors"
@@ -10,7 +10,7 @@ index d6f61348844c..c712aee4c8ee 100644
  	"time"
  
  	"github.com/metacubex/mihomo/common/callback"
-@@ -19,6 +20,7 @@
+@@ -19,6 +20,7 @@ type Fallback struct {
  	*GroupBase
  	disableUDP     bool
  	testUrl        string
@@ -18,16 +18,16 @@ index d6f61348844c..c712aee4c8ee 100644
  	selected       string
  	expectedStatus string
  }
-@@ -89,7 +91,7 @@
+@@ -89,7 +91,7 @@ func (f *Fallback) MarshalJSON() ([]byte, error) {
  		"all":            all,
  		"testUrl":        f.testUrl,
  		"expectedStatus": f.expectedStatus,
-+		"fixed":          f.selectedName(),
 -		"fixed":          f.selected,
++		"fixed":          f.selectedName(),
  		"hidden":         f.Hidden(),
  		"icon":           f.Icon(),
  		"emptyFallback":  f.EmptyFallback().Name(),
-@@ -102,24 +104,45 @@
+@@ -102,24 +104,50 @@ func (f *Fallback) Unwrap(metadata *C.Metadata, touch bool) C.Proxy {
  	return proxy
  }
  
@@ -55,16 +55,16 @@ index d6f61348844c..c712aee4c8ee 100644
 +
  func (f *Fallback) findAliveProxy(touch bool) C.Proxy {
  	proxies := f.GetProxies(touch)
-+	selected := f.selectedName()
- 	for _, proxy := range proxies {
-+		if selected == "" {
+-	for _, proxy := range proxies {
 -		if len(f.selected) == 0 {
++	if selected := f.selectedName(); selected != "" {
++		for _, proxy := range proxies {
++			if proxy.Name() != selected {
++				continue
++			}
  			if proxy.AliveForTestUrl(f.testUrl) {
  				return proxy
  			}
-+		} else if proxy.Name() == selected {
-+			if proxy.AliveForTestUrl(f.testUrl) {
-+				return proxy
 -		} else {
 -			if proxy.Name() == f.selected {
 -				if proxy.AliveForTestUrl(f.testUrl) {
@@ -72,31 +72,38 @@ index d6f61348844c..c712aee4c8ee 100644
 -				} else {
 -					f.selected = ""
 -				}
- 			}
+-			}
 +			// A late failed probe may not erase a newer explicit selection.
 +			f.clearSelectedIf(selected)
-+			selected = ""
++			break
++		}
++	}
++	// A fixed member can fail or be temporarily absent during a provider
++	// refresh. Start the first dial at the front of the whole live list.
++	for _, proxy := range proxies {
++		if proxy.AliveForTestUrl(f.testUrl) {
++			return proxy
  		}
  	}
 -
  	return proxies[0]
  }
  
-@@ -136,7 +159,7 @@
+@@ -136,7 +164,7 @@ func (f *Fallback) Set(name string) error {
  		return errors.New("proxy not exist")
  	}
  
-+	f.setSelected(name)
 -	f.selected = name
++	f.setSelected(name)
  	if !p.AliveForTestUrl(f.testUrl) {
  		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*time.Duration(5000))
  		defer cancel()
-@@ -148,7 +171,7 @@
+@@ -148,7 +176,7 @@ func (f *Fallback) Set(name string) error {
  }
  
  func (f *Fallback) ForceSet(name string) {
-+	f.setSelected(name)
 -	f.selected = name
++	f.setSelected(name)
  }
  
  func (f *Fallback) Providers() []P.ProxyProvider {

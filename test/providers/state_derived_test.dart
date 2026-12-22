@@ -2,6 +2,7 @@ import 'package:fl_clash/common/app_localizations.dart';
 import 'package:fl_clash/common/app_ports.dart';
 import 'package:fl_clash/common/cidr.dart';
 import 'package:fl_clash/common/constant.dart';
+import 'package:fl_clash/common/exception.dart';
 import 'package:fl_clash/common/mitm_network.dart';
 import 'package:fl_clash/common/system.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -821,6 +822,83 @@ void main() {
       container.read(sharedStateProvider).vpnOptions?.routeAddress,
       subtractCidrs(const [], privateRouteAddress, wholeWhenEmpty: true),
     );
+  });
+
+  test(
+    'an explicit empty plan never reaches Android as default routes',
+    () async {
+      loadAppLocalizations(const Locale('en'));
+      container.listen(sharedStateProvider, (_, _) {});
+      container
+          .read(networkSettingProvider.notifier)
+          .update((state) => state.copyWith(bypassPrivateRoute: false));
+      await container.read(vpnOptionsProvider.future);
+      expect(
+        container.read(sharedStateProvider).vpnOptions?.routeAddress,
+        isEmpty,
+      );
+
+      const included = ['198.51.100.0/24', '2001:db8::/32'];
+      for (final tun in [
+        const Tun(routeAddress: included, routeExcludeAddress: included),
+        const Tun(routeExcludeAddress: ['0.0.0.0/0', '::/0']),
+        const Tun(routeAddress: ['not-a-cidr']),
+        const Tun(routeExcludeAddress: ['198.51.100.0/33']),
+      ]) {
+        container
+            .read(patchClashConfigProvider.notifier)
+            .update((state) => state.copyWith(tun: tun));
+        await expectLater(
+          container.read(vpnOptionsProvider.future),
+          throwsA(isA<InvalidVpnRoutes>()),
+        );
+        expect(container.read(sharedStateProvider).vpnOptions, isNull);
+      }
+      container
+          .read(patchClashConfigProvider.notifier)
+          .update(
+            (state) => state.copyWith(tun: const Tun(routeAddress: included)),
+          );
+      await container.read(vpnOptionsProvider.future);
+      expect(
+        container.read(sharedStateProvider).vpnOptions?.routeAddress,
+        included,
+      );
+    },
+  );
+
+  test('VPN routes must cover a family the tunnel can use', () async {
+    loadAppLocalizations(const Locale('en'));
+    container.listen(sharedStateProvider, (_, _) {});
+    container
+        .read(networkSettingProvider.notifier)
+        .update((state) => state.copyWith(bypassPrivateRoute: false));
+    const ipv4 = ['198.51.100.0/24'];
+    container
+        .read(patchClashConfigProvider.notifier)
+        .update(
+          (state) => state.copyWith(
+            tun: const Tun(routeAddress: ipv4, routeExcludeAddress: ipv4),
+          ),
+        );
+
+    await expectLater(
+      container.read(vpnOptionsProvider.future),
+      throwsA(isA<InvalidVpnRoutes>()),
+    );
+    expect(container.read(sharedStateProvider).vpnOptions, isNull);
+
+    container
+        .read(vpnSettingProvider.notifier)
+        .update((state) => state.copyWith(ipv6: true));
+    final ipv6Only = await container.read(vpnOptionsProvider.future);
+    expect(ipv6Only.routeAddress, ['::/0']);
+    expect(container.read(sharedStateProvider).vpnOptions, ipv6Only);
+
+    container
+        .read(vpnSettingProvider.notifier)
+        .update((state) => state.copyWith(enable: false, ipv6: false));
+    expect((await container.read(vpnOptionsProvider.future)).enable, isFalse);
   });
 
   test('modules add their routes and bypass domains to the VPN', () async {

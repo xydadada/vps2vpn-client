@@ -94,14 +94,111 @@ func TestPatchSelectGroupRestoresASelectionWithoutValidatingIt(t *testing.T) {
 	tunnel.UpdateProxies(map[string]constant.Proxy{"group": group}, nil)
 	t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
 
-	patchSelectGroup(map[string]string{"group": "node-b"})
+	patchSelectGroup(map[string]string{"group": "node-b"}, nil)
 	if got := groupNow(t, group); got != "node-b" {
 		t.Fatalf("group resolved to %q, want the selection that was restored", got)
 	}
 
-	patchSelectGroup(map[string]string{"group": "a name the provider dropped"})
+	patchSelectGroup(map[string]string{"group": "a name the provider dropped"}, nil)
 	if got := groupNow(t, group); got != "node-a" {
 		t.Errorf("group resolved to %q after a stale selection, want it to fall through to the first member", got)
+	}
+}
+
+func TestPatchSelectGroupRecoversRemovedGlobalPick(t *testing.T) {
+	for _, tc := range []struct {
+		name, saved, want string
+		custom, hidden    bool
+	}{
+		{"removed node", "Old node", "Proxy", false, false},
+		{"explicit direct", "DIRECT", "DIRECT", false, false},
+		{"existing node", "SG-HY2", "SG-HY2", false, false},
+		{"existing group", "Media", "Media", false, false},
+		{"custom global", "Old node", "REJECT", true, false},
+		{"hidden main group", "Old node", "DIRECT", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := vpsTestRaw("MATCH,Proxy")
+			raw.ProxyGroup[0]["hidden"] = tc.hidden
+			raw.ProxyGroup = append([]map[string]any{
+				{"name": "Media", "type": "select", "proxies": []any{"US-HY2"}},
+			}, raw.ProxyGroup...)
+			if tc.custom {
+				raw.ProxyGroup = append(raw.ProxyGroup, map[string]any{
+					"name": "GLOBAL", "type": "select", "proxies": []any{"REJECT", "Proxy"},
+				})
+			}
+			cfg, err := vpsParse(t, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tunnel.UpdateProxies(cfg.Proxies, nil)
+			t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+
+			patchSelectGroup(map[string]string{"GLOBAL": tc.saved, "Proxy": "US-HY2"}, raw)
+			if got := groupNow(t, cfg.Proxies["GLOBAL"]); got != tc.want {
+				t.Fatalf("GLOBAL resolved to %q, want %q", got, tc.want)
+			}
+			if got := groupNow(t, cfg.Proxies["Proxy"]); got != "US-HY2" {
+				t.Fatalf("main selector lost its manual choice: %q", got)
+			}
+		})
+	}
+}
+
+func TestPatchSelectGroupRespectsGlobalMatchTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name, match, want string
+		dynamic, hidden   bool
+	}{
+		{"static automatic group", "Auto", "Auto", false, false},
+		{"filtered automatic group", "Auto", "Auto", true, false},
+		{"hidden automatic group", "Auto", "DIRECT", true, true},
+		{"manual wrapper", "Final", "Final", false, false},
+		{"node", "B", "B", false, false},
+		{"direct", "DIRECT", "DIRECT", false, false},
+		{"reject", "REJECT", "REJECT", false, false},
+		{"no final rule", "", "Corp", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := config.DefaultRawConfig()
+			raw.Rule = []string{"DOMAIN,corp.invalid,Corp"}
+			if tc.match != "" {
+				raw.Rule = append(raw.Rule, "MATCH,"+tc.match)
+			}
+			raw.Proxy = []map[string]any{
+				{"name": "A", "type": "socks5", "server": "192.0.2.1", "port": 1080},
+				{"name": "B", "type": "socks5", "server": "192.0.2.2", "port": 1080},
+			}
+			auto := map[string]any{"name": "Auto", "type": "url-test", "hidden": tc.hidden}
+			if tc.dynamic {
+				auto["include-all-proxies"] = true
+				auto["filter"] = "^B$"
+			} else {
+				auto["proxies"] = []any{"B"}
+			}
+			raw.ProxyGroup = []map[string]any{
+				{"name": "Corp", "type": "select", "proxies": []any{"A"}},
+				{"name": "Final", "type": "select", "proxies": []any{"Corp", "Auto"}},
+				auto,
+			}
+			cfg, err := vpsParse(t, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tunnel.UpdateProxies(cfg.Proxies, nil)
+			t.Cleanup(func() { tunnel.UpdateProxies(nil, nil) })
+			patchSelectGroup(map[string]string{"GLOBAL": "Gone", "Final": "Auto"}, raw)
+			if got := groupNow(t, cfg.Proxies["GLOBAL"]); got != tc.want {
+				t.Errorf("GLOBAL = %q, want %q", got, tc.want)
+			}
+			if got := groupNow(t, cfg.Proxies["Final"]); got != "Auto" {
+				t.Errorf("restored Final = %q, want Auto", got)
+			}
+			if got := groupNow(t, cfg.Proxies["Auto"]); got != "B" {
+				t.Errorf("Auto = %q, want B", got)
+			}
+		})
 	}
 }
 
@@ -556,7 +653,7 @@ func TestPatchSelectGroupSerialisesWithProxyChanges(t *testing.T) {
 
 	patched := make(chan struct{})
 	go func() {
-		patchSelectGroup(map[string]string{"group": "node"})
+		patchSelectGroup(map[string]string{"group": "node"}, nil)
 		close(patched)
 	}()
 
@@ -1029,6 +1126,38 @@ func TestHandleGetProxiesSeesAProviderUpdate(t *testing.T) {
 	}
 	if _, exist := data.Proxies["node-a"]; exist {
 		t.Error("a proxy the refresh removed is still reported")
+	}
+}
+
+func TestProxyViewTracksEndpointWithoutPublishingIt(t *testing.T) {
+	view := func(server string, port int) string {
+		t.Helper()
+		node, err := outbound.NewSocks5(outbound.Socks5Option{
+			Name: "edge", Server: server, Port: port,
+			BasicOption: outbound.BasicOption{ProviderName: "subscription"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(proxyView(adapter.NewProxy(node)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), server) {
+			t.Fatal("node view includes server address")
+		}
+		var raw map[string]string
+		if err := json.Unmarshal(data, &raw); err != nil {
+			t.Fatal(err)
+		}
+		return raw["endpoint-tag"]
+	}
+	original := view("192.0.2.1", 443)
+	if original == "" || original != view("192.0.2.1", 443) {
+		t.Fatal("an unchanged endpoint needs a stable tag across reloads")
+	}
+	if original == view("192.0.2.2", 443) || original == view("192.0.2.1", 8443) {
+		t.Fatal("a replacement endpoint kept the previous tag")
 	}
 }
 

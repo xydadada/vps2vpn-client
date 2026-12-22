@@ -31,6 +31,12 @@ internal const val INVALID_CONFIG_MESSAGE = "Invalid configuration."
 internal const val VPN_PERMISSION_MESSAGE = "VPN permission required."
 internal const val START_FAILED_MESSAGE = "Failed to start service."
 
+private enum class Transition(val state: RunState) {
+    START_VPN(RunState.STARTING),
+    START_PROXY(RunState.STARTING),
+    STOP(RunState.STOPPING),
+}
+
 private enum class StartOutcome {
     STARTED,
     FAILED,
@@ -60,7 +66,7 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
     private var pendingVpnPreparation: (() -> Unit)? = null
 
     @Volatile
-    private var transition: RunState? = null
+    private var transition: Transition? = null
 
     val runState = mutableRunState.asStateFlow()
 
@@ -119,10 +125,14 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
     }
 
     suspend fun handleVpnRevokeAction() {
-        if (host.runtime?.vpn != true) {
-            return
+        val revokeApplies = when (transition) {
+            Transition.START_VPN -> true
+            Transition.START_PROXY, Transition.STOP -> false
+            null -> host.runtime?.vpn == true
         }
-        handleStopAction()
+        if (revokeApplies) {
+            handleStopAction()
+        }
     }
 
     fun requestStart(): Deferred<Boolean> {
@@ -143,9 +153,14 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
         applySharedState()
     }
 
-    // No new request for a settled run: one refused at a prompt would take the service down.
-    private fun isStartedAs(options: VpnOptions?): Boolean =
-        runState.value == RunState.STARTED && host.runtime?.vpn == options?.enable
+    // Flutter can attach to a surviving VPN and start again without a stop. Only skip
+    // the prompts if the existing tunnel already implements the requested settings.
+    private fun isStartedAs(options: VpnOptions?): Boolean {
+        if (runState.value != RunState.STARTED || options == null) return false
+        val runtime = host.runtime ?: return false
+        if (!options.enable) return !runtime.vpn
+        return runtime.vpn && runtime.options == withLocalNetworkFallback(options, notify = false)
+    }
 
     // The intent is claimed before the Core is set up, so a second action that lands meanwhile
     // toggles this start off instead of racing a second setup against it.
@@ -253,26 +268,32 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
             return StartFailure.VPN_PERMISSION
         }
         return transitionLock.withLock {
-            when {
-                !isCurrent(request) -> StartFailure.SERVICE
-                host.runtime?.vpn == options.enable -> null
-                else -> transitioning(RunState.STARTING) {
-                    StartFailure.SERVICE.takeUnless {
-                        host.startService(withLocalNetworkFallback(options)) && isCurrent(request)
-                    }
+            if (!isCurrent(request)) return@withLock StartFailure.SERVICE
+            val effective = withLocalNetworkFallback(options)
+            val runtime = host.runtime
+            if (runtime?.vpn == effective.enable) {
+                if (!runtime.vpn || runtime.options == effective) return@withLock null
+                // A restart can overtake its queued stop. The old TUN still has its original
+                // routes and app filter, so tear it down before binding a replacement.
+                stopLocked()
+                if (!isCurrent(request) || host.runtime != null) return@withLock StartFailure.SERVICE
+            }
+            transitioning(if (effective.enable) Transition.START_VPN else Transition.START_PROXY) {
+                StartFailure.SERVICE.takeUnless {
+                    host.startService(effective) && isCurrent(request)
                 }
             }
         }
     }
 
     // system/mixed hand TCP to the kernel via the tun subnet, which Android 17 gates as local network.
-    private fun withLocalNetworkFallback(options: VpnOptions): VpnOptions {
+    private fun withLocalNetworkFallback(options: VpnOptions, notify: Boolean = true): VpnOptions {
         if (!options.enable || options.stack !in KERNEL_TCP_STACKS ||
             host.isLocalNetworkPermissionGranted()
         ) {
             return options
         }
-        host.showToast(sharedState.localNetworkTip)
+        if (notify) host.showToast(sharedState.localNetworkTip)
         return options.copy(stack = FALLBACK_STACK)
     }
 
@@ -300,7 +321,7 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
         isCurrent(request)
     }
 
-    private suspend fun stopLocked() = transitioning(RunState.STOPPING) { stopService() }
+    private suspend fun stopLocked() = transitioning(Transition.STOP) { stopService() }
 
     private suspend fun stopService() {
         try {
@@ -312,7 +333,7 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
         }
     }
 
-    private inline fun <T> transitioning(state: RunState, block: () -> T): T {
+    private inline fun <T> transitioning(state: Transition, block: () -> T): T {
         transition = state
         publish()
         try {
@@ -325,7 +346,7 @@ internal class ServiceStateMachine(private val host: ServiceStateHost) {
 
     @Synchronized
     private fun publish() {
-        mutableRunState.value = transition ?: when {
+        mutableRunState.value = transition?.state ?: when {
             host.runtime == null -> RunState.STOPPED
             isRunRequested -> RunState.STARTED
             else -> RunState.STOPPING

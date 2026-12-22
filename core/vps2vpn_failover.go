@@ -81,7 +81,7 @@ type lineWatch struct {
 	// Moves off a line the cooldown held back. Connections opened on that line
 	// since it was last closed would otherwise stay on it once the group has
 	// moved on; they are closed when the cooldown ends if it is still down.
-	deferred map[[2]string]bool
+	deferred map[[2]string]leftLine
 	// Lines each group left while they still worked, and when; only for the
 	// group instance that left them.
 	left map[string]map[string]leftLine
@@ -93,9 +93,16 @@ func newLineWatch(cooldown time.Duration, clock func() time.Time) *lineWatch {
 		clock:    clock,
 		seen:     map[string]lineSeen{},
 		closed:   map[[2]string]time.Time{},
-		deferred: map[[2]string]bool{},
+		deferred: map[[2]string]leftLine{},
 		left:     map[string]map[string]leftLine{},
 	}
+}
+
+func (w *lineWatch) watchLeft(group, line string, left leftLine) {
+	if w.left[group] == nil {
+		w.left[group] = map[string]leftLine{}
+	}
+	w.left[group][line] = left
 }
 
 // observe records where each group points now and answers the moves whose
@@ -151,7 +158,7 @@ func (w *lineWatch) observe(groups []lineGroup) []lineMove {
 			delete(w.left, group.name)
 			continue
 		}
-		var downs map[string]time.Time
+		var downs map[string]leftLine
 		if last.id != group.id {
 			moves = append(moves, w.reloaded(group, last, at, clearCooldown)...)
 		} else {
@@ -163,9 +170,9 @@ func (w *lineWatch) observe(groups []lineGroup) []lineMove {
 					case group.alive != nil && !group.alive(line):
 						delete(leftMap, line)
 						if downs == nil {
-							downs = map[string]time.Time{}
+							downs = map[string]leftLine{}
 						}
-						downs[line] = left.before
+						downs[line] = left
 					}
 				}
 				if len(leftMap) == 0 {
@@ -174,19 +181,17 @@ func (w *lineWatch) observe(groups []lineGroup) []lineMove {
 			}
 			if last.now != "" && last.now != group.now {
 				if group.alive != nil && group.alive(last.now) {
-					if w.left[group.name] == nil {
-						w.left[group.name] = map[string]leftLine{}
-					}
-					w.left[group.name][last.now] = leftLine{at: at}
+					delete(w.deferred, [2]string{group.name, last.now})
+					w.watchLeft(group.name, last.now, leftLine{at: at})
 				} else {
 					delete(w.left[group.name], last.now)
 					if len(w.left[group.name]) == 0 {
 						delete(w.left, group.name)
 					}
 					if downs == nil {
-						downs = map[string]time.Time{}
+						downs = map[string]leftLine{}
 					}
-					downs[last.now] = time.Time{}
+					downs[last.now] = leftLine{at: at}
 				}
 			}
 		}
@@ -199,18 +204,18 @@ func (w *lineWatch) observe(groups []lineGroup) []lineMove {
 			for _, line := range lines {
 				key := [2]string{group.name, line}
 				if closedAt, ok := w.closed[key]; ok && at.Sub(closedAt) < w.cooldown {
-					w.deferred[key] = true
+					w.deferred[key] = downs[line]
 					continue
 				}
 				w.closed[key] = at
 				delete(w.deferred, key)
-				moves = append(moves, lineMove{group: group.name, from: line, to: group.now, before: downs[line]})
+				moves = append(moves, lineMove{group: group.name, from: line, to: group.now, before: downs[line].before})
 			}
 		}
 	}
 	if len(w.deferred) > 0 {
 		for _, group := range groups {
-			for key := range w.deferred {
+			for key, left := range w.deferred {
 				if key[0] != group.name {
 					continue
 				}
@@ -218,11 +223,17 @@ func (w *lineWatch) observe(groups []lineGroup) []lineMove {
 					continue
 				}
 				delete(w.deferred, key)
-				if group.now == key[1] || group.alive == nil || group.alive(key[1]) {
+				if group.now == key[1] || group.alive == nil {
+					continue
+				}
+				if group.alive(key[1]) {
+					if at.Sub(left.at) < lineWatchLeft {
+						w.watchLeft(group.name, key[1], left)
+					}
 					continue
 				}
 				w.closed[key] = at
-				moves = append(moves, lineMove{group: group.name, from: key[1], to: group.now})
+				moves = append(moves, lineMove{group: group.name, from: key[1], to: group.now, before: left.before})
 			}
 		}
 	}
@@ -254,9 +265,9 @@ func (w *lineWatch) reloaded(group lineGroup, last lineSeen, at time.Time, clear
 			candidates[line] = left
 		}
 	}
-	for key := range w.deferred {
+	for key, left := range w.deferred {
 		if key[0] == group.name {
-			candidates[key[1]] = leftLine{at: at}
+			candidates[key[1]] = left
 		}
 	}
 	if last.now != "" {
@@ -286,10 +297,7 @@ func (w *lineWatch) reloaded(group lineGroup, last lineSeen, at time.Time, clear
 		if line == group.now {
 			continue
 		}
-		if w.left[group.name] == nil {
-			w.left[group.name] = map[string]leftLine{}
-		}
-		w.left[group.name][line] = leftLine{at: left.at, before: before}
+		w.watchLeft(group.name, line, leftLine{at: left.at, before: before})
 	}
 	return moves
 }
@@ -312,24 +320,47 @@ type lineConn interface {
 }
 
 func closeOnMovedLines(conns []lineConn, moves []lineMove) int {
-	if len(moves) == 0 {
+	if len(moves) == 0 || len(conns) == 0 {
 		return 0
 	}
-	closed := 0
-	for _, conn := range conns {
-		chain := conn.chain()
+	// Small batches scan directly. For duplicate edges the latest cutoff wins, with zero covering all ages.
+	var cutoffs map[[2]string]time.Time
+	if len(moves) > 4 && len(conns) > 4 {
+		cutoffs = make(map[[2]string]time.Time, len(moves))
 		for _, move := range moves {
-			if !move.before.IsZero() && !conn.start().Before(move.before) {
-				continue
-			}
-			if chainLeaves(chain, move.group, move.from) {
-				_ = conn.Close()
-				closed++
-				break
+			key := [2]string{move.group, move.from}
+			prior, ok := cutoffs[key]
+			if !ok || (!prior.IsZero() && (move.before.IsZero() || move.before.After(prior))) {
+				cutoffs[key] = move.before
 			}
 		}
 	}
+	closed := 0
+	for _, conn := range conns {
+		if leavesMovedLine(conn, moves, cutoffs) {
+			_ = conn.Close()
+			closed++
+		}
+	}
 	return closed
+}
+
+func leavesMovedLine(conn lineConn, moves []lineMove, cutoffs map[[2]string]time.Time) bool {
+	chain := conn.chain()
+	if cutoffs == nil {
+		for _, move := range moves {
+			if chainLeaves(chain, move.group, move.from) && (move.before.IsZero() || conn.start().Before(move.before)) {
+				return true
+			}
+		}
+		return false
+	}
+	for i := 1; i < len(chain); i++ {
+		if before, ok := cutoffs[[2]string{chain[i], chain[i-1]}]; ok && (before.IsZero() || conn.start().Before(before)) {
+			return true
+		}
+	}
+	return false
 }
 
 type trackerConn struct{ statistic.Tracker }

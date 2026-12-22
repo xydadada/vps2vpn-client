@@ -113,10 +113,20 @@ func (h *serverHolds) apply(groups []heldGroup) bool {
 		for name := range h.now {
 			if !present[name] {
 				delete(h.now, name)
+				delete(h.held, name)
 			}
 		}
 	}
 	return moved
+}
+
+// A manual pick or release takes ownership even if the selected server is
+// unchanged. The next observation must not count that choice as a failover.
+func (h *serverHolds) forget(name string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.held, name)
+	delete(h.now, name)
 }
 
 func (h *serverHolds) clear() {

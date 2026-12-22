@@ -192,15 +192,14 @@ class _SelectionSheetState<T> extends ConsumerState<SelectionSheet<T>>
     final position = _controller.position;
     final viewport = RenderAbstractViewport.of(box);
     final atTop = viewport.getOffsetToReveal(box, 0).offset;
-    final atBottom = viewport.getOffsetToReveal(box, 1).offset;
+    final inset = itemContext.bottomInset;
+    final atBottom = viewport.getOffsetToReveal(box, 1).offset + inset;
     if (position.pixels >= atBottom && position.pixels <= atTop) {
       return;
     }
+    final center = viewport.getOffsetToReveal(box, 0.5).offset + inset / 2;
     _controller.jumpTo(
-      viewport
-          .getOffsetToReveal(box, 0.5)
-          .offset
-          .clamp(position.minScrollExtent, position.maxScrollExtent),
+      center.clamp(position.minScrollExtent, position.maxScrollExtent),
     );
   }
 

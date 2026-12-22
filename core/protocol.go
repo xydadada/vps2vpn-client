@@ -143,6 +143,7 @@ type CoreOptions struct {
 type SetupBase struct {
 	Path    string `json:"path"`
 	Overlay string `json:"overlay"`
+	Digest  string `json:"digest,omitempty"`
 }
 
 type ProfileBase struct {
@@ -157,6 +158,7 @@ type ProfileBase struct {
 }
 
 type ProfileOutbounds struct {
+	Digest      string            `json:"digest"`
 	Proxies     []ProfileOutbound `json:"proxies"`
 	ProxyGroups []ProfileOutbound `json:"proxy-groups"`
 }
@@ -296,11 +298,12 @@ type TestDelayParams struct {
 }
 
 type Delay struct {
-	Url    string    `json:"url"`
-	Name   string    `json:"name"`
-	Value  int32     `json:"value"`
-	Status int       `json:"status,omitempty"`
-	Kind   delayKind `json:"kind,omitempty"`
+	EndpointTag string    `json:"endpoint-tag,omitempty"`
+	Url         string    `json:"url"`
+	Name        string    `json:"name"`
+	Value       int32     `json:"value"`
+	Status      int       `json:"status,omitempty"`
+	Kind        delayKind `json:"kind,omitempty"`
 }
 
 type Traffic struct {
@@ -340,6 +343,7 @@ type nodeView struct {
 	Name         string `json:"name"`
 	Type         string `json:"type"`
 	ProviderName string `json:"provider-name,omitempty"`
+	EndpointTag  string `json:"endpoint-tag,omitempty"`
 }
 
 type GeoUpdateStatus struct {

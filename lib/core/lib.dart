@@ -81,7 +81,12 @@ class CoreLib extends CoreHandlerInterface {
       if (initializationError.isNotEmpty) {
         throw StateError(initializationError);
       }
-      await globalState.container.read(vpnOptionsProvider.future);
+      try {
+        await globalState.container.read(vpnOptionsProvider.future);
+      } on InvalidVpnRoutes {
+        // The editor still needs the Core. sharedState omits the invalid VPN
+        // options, so neither a quick start nor a new listener can use them.
+      }
       if (!_isCurrent(revision)) return _superseded(revision);
       final syncError =
           await _service?.syncState(

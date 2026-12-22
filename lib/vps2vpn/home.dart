@@ -530,23 +530,38 @@ class VpsHomePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final firstUse =
+        ref.watch(profilesProvider.select((s) => s.isEmpty)) &&
+        !ref.watch(isStartProvider);
+    final title = firstUse
+        ? tr(context, '导入订阅', 'Add subscription')
+        : tr(context, '概览', 'Overview');
+    final header = <Widget>[
+      const VpsTakeoverNotice(),
+      const VpsUpdateNotice(),
+      const VpsDeviceRemovedNotice(),
+      const VpsFeedbackNotice(),
+      const VpsSubscriptionNotice(),
+      const VpsServerSwitchNotice(),
+      // Android would announce every read of the clipboard.
+      if (!Platform.isAndroid) const VpsClipboardOffer(),
+      _Hero(firstUse: firstUse),
+    ];
+    if (firstUse && VpsImportField.compactLayout(context)) {
+      return VpsPage(
+        title: title,
+        action: const VpsLogo(size: 32),
+        children: header,
+      );
+    }
     final p = VpsPalette.of(context);
     final mode = ref.watch(patchClashConfigProvider.select((s) => s.mode));
     final tun = ref.watch(patchClashConfigProvider.select((s) => s.tun.enable));
     return VpsPage(
-      title: tr(context, '概览', 'Overview'),
+      title: title,
       children: [
-        const VpsTakeoverNotice(),
-        const VpsUpdateNotice(),
-        const VpsDeviceRemovedNotice(),
-        const VpsFeedbackNotice(),
-        const VpsSubscriptionNotice(),
-        const VpsServerSwitchNotice(),
-        // Android would announce every read of the clipboard.
-        if (!Platform.isAndroid) const VpsClipboardOffer(),
-        const _Hero(),
-        const SizedBox(height: 16),
-        const _Stats(),
+        ...header,
+        if (!firstUse) const _Stats(),
         const SizedBox(height: 16),
         LayoutBuilder(
           builder: (context, c) {
@@ -559,16 +574,22 @@ class VpsHomePage extends ConsumerWidget {
                     children: [
                       VpsIconView(VpsIcon.globe, size: 17, color: p.soft),
                       const SizedBox(width: 10),
-                      Text(
-                        tr(context, '代理模式', 'Proxy mode'),
-                        style: vpsText(p, size: 14.5, weight: FontWeight.w600),
+                      Flexible(
+                        child: Text(
+                          tr(context, '代理模式', 'Proxy mode'),
+                          style: vpsText(
+                            p,
+                            size: 14.5,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
                       ),
                       const SizedBox(width: 8),
                       VpsInfoTip(
                         tr(
                           context,
-                          '规则模式：按分流规则决定去向，国内站点直连，境外流量走代理，兼顾速度与可达性。\n全局模式：所有流量一律经代理转发，适合规则未覆盖、需要完整出海的场景。',
-                          'Rule: traffic follows the routing rules; domestic sites go direct, the rest via proxy.\nGlobal: everything goes through the proxy.',
+                          '规则模式：每个请求按当前配置的规则分流。\n全局模式：统一使用「节点」中的全局出口，可以走代理、直连或拦截。',
+                          'Rule mode applies your routing rules to each request.\nGlobal mode uses the outbound selected in Nodes. It can proxy, allow direct connections or block traffic.',
                         ),
                       ),
                     ],
@@ -596,9 +617,15 @@ class VpsHomePage extends ConsumerWidget {
                     children: [
                       VpsIconView(VpsIcon.shield, size: 17, color: p.soft),
                       const SizedBox(width: 10),
-                      Text(
-                        tr(context, '接管方式', 'Takeover method'),
-                        style: vpsText(p, size: 14.5, weight: FontWeight.w600),
+                      Flexible(
+                        child: Text(
+                          tr(context, '接管方式', 'Takeover method'),
+                          style: vpsText(
+                            p,
+                            size: 14.5,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
                       ),
                       const SizedBox(width: 8),
                       VpsInfoTip(
@@ -640,15 +667,16 @@ class VpsHomePage extends ConsumerWidget {
             );
           },
         ),
-        const SizedBox(height: 16),
-        const _AiStrip(),
+        if (!firstUse) ...[const SizedBox(height: 16), const _AiStrip()],
       ],
     );
   }
 }
 
 class _Hero extends ConsumerStatefulWidget {
-  const _Hero();
+  const _Hero({required this.firstUse});
+
+  final bool firstUse;
 
   @override
   ConsumerState<_Hero> createState() => _HeroState();
@@ -656,7 +684,6 @@ class _Hero extends ConsumerStatefulWidget {
 
 class _HeroState extends ConsumerState<_Hero> {
   late final OutboundIpProbe _probe;
-  final _importField = GlobalKey<VpsImportFieldState>();
 
   static const _connectWindow = Duration(seconds: 15);
   DateTime? _onSince;
@@ -781,7 +808,37 @@ class _HeroState extends ConsumerState<_Hero> {
     final isStart = ref.watch(isStartProvider);
     final suspended = isStart && ref.watch(suspendProvider);
     final on = isStart && !suspended;
-    final hasProfile = ref.watch(profilesProvider.select((s) => s.isNotEmpty));
+    if (widget.firstUse) {
+      _exit.steady(null, on: false);
+      if (vpsAmbient.value != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.firstUse) vpsAmbient.value = null;
+        });
+      }
+      final short =
+          VpsImportField.compactLayout(context) &&
+          MediaQuery.sizeOf(context).height < 480;
+      return VpsCard(
+        padding: EdgeInsets.all(short ? 12 : 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!short) ...[
+              Text(
+                tr(
+                  context,
+                  '粘贴服务商提供的链接，或选择文件。',
+                  'Paste the link from your provider or open a file.',
+                ),
+                style: vpsText(p, size: 14, color: p.soft, height: 1.45),
+              ),
+              const SizedBox(height: 20),
+            ],
+            const VpsImportField(withFile: true),
+          ],
+        ),
+      );
+    }
     final info = _exit.steady(
       ref
           .watch(
@@ -801,11 +858,17 @@ class _HeroState extends ConsumerState<_Hero> {
     final picked = candidate == null || candidate.isEmpty ? null : candidate;
     final pickedGroup = groups.where((g) => g.name == picked).firstOrNull;
     final server = vpsServerNow(groups, pickedGroup);
-    final line = picked == null
+    // A long provider name can hide a trailing billing rate behind an ellipsis.
+    final selected = picked == null ? null : friendlyLineName(context, picked);
+    final node = on ? server ?? selected : selected;
+    final shown = node == null ? null : vpsNodeTitle(context, node);
+    final rate = shown?.rate;
+    final prefix = rate == null ? '' : '${vpsRateText(rate)} · ';
+    final line = shown == null
         ? null
         : server != null && on
-        ? '${friendlyLineName(context, picked)} · ${vpsNodeLabel(context, server)}'
-        : vpsNodeLabel(context, friendlyLineName(context, picked));
+        ? '$prefix$selected · ${shown.name}'
+        : '$prefix${shown.name}';
     final dearRate =
         on &&
             picked == vpsSmartGroupName &&
@@ -857,15 +920,13 @@ class _HeroState extends ConsumerState<_Hero> {
         !connecting &&
         lineUp &&
         (tunWaiting || tunReady == VpsTunReadiness.unknown);
-    final failure = isStart || !hasProfile ? null : _failure;
+    final failure = isStart ? null : _failure;
     final profileId = ref.watch(currentProfileProvider.select((p) => p?.id));
     final removed =
         !isStart &&
         profileId != null &&
         ref.watch(vpsRemovedProvider).contains(profileId);
-    final (status, statusColor) = !hasProfile
-        ? (tr(context, '未导入订阅', 'No subscription'), p.muted)
-        : block != null
+    final (status, statusColor) = block != null
         ? (vpsAccountBlockReason(context, block), p.bad)
         : removed
         ? (tr(context, '此设备已被移除', 'Device removed'), p.bad)
@@ -889,12 +950,10 @@ class _HeroState extends ConsumerState<_Hero> {
         ? (tr(context, '已连接 · 网络尚未确认', 'Connected · not confirmed yet'), p.warn)
         : on
         ? (tr(context, '已连接', 'Connected'), p.good)
-        : (tr(context, '未连接', 'Not connected'), p.muted);
+        : (tr(context, '未连接', 'Not connected'), p.soft);
     // Connected, the headline is where you are (the capsule above it says
     // how well); otherwise what to do next.
-    final title = !hasProfile
-        ? tr(context, '导入订阅以开始', 'Import a subscription')
-        : !isStart && (block != null || removed)
+    final title = !isStart && (block != null || removed)
         ? tr(context, '暂时不能连接', "Can't connect for now")
         : failure != null
         ? tr(context, '这次没能连接', 'That did not connect')
@@ -902,16 +961,15 @@ class _HeroState extends ConsumerState<_Hero> {
         ? tr(context, '正在接入你的线路', 'Reaching your line')
         : on && info != null
         ? countryName(context, info.countryCode)
-        : isStart
-        ? (picked == null
-              ? tr(context, '已连接', 'Connected')
-              : friendlyLineName(context, picked))
-        : tr(context, '准备就绪', 'Ready');
+        : line ??
+              (suspended
+                  ? tr(context, '等待恢复', 'Waiting to resume')
+                  : on
+                  ? tr(context, '已连接', 'Connected')
+                  : tr(context, '准备就绪', 'Ready'));
     // One colour for the whole state: capsule, button, ring and the light
     // behind the window. Null is "not connected": the brand's own colour.
-    final tone = !hasProfile
-        ? null
-        : block != null || removed || failure != null
+    final tone = block != null || removed || failure != null
         ? p.bad
         : connecting
         ? null
@@ -942,14 +1000,7 @@ class _HeroState extends ConsumerState<_Hero> {
               color: d < 200 ? p.good : (d < 500 ? p.warn : p.soft),
             ),
           };
-    final sub = !hasProfile
-        ? tr(
-            context,
-            '把订阅链接粘贴到下面的框里，再点击「导入」',
-            'Paste your subscription link into the box below, then '
-                '${vpsClick()} "Import"',
-          )
-        : block != null
+    final sub = block != null
         ? vpsAccountBlockHint(context, block, member: memberNow?.member)
         : removed
         ? tr(context, '处理方法见上方提示。', 'The note above says what to do.')
@@ -1040,48 +1091,78 @@ class _HeroState extends ConsumerState<_Hero> {
                     )
                   : on && mode == Mode.global
                   ? vpsGlobalRouteText(context, vpsServerNow(groups, liveGroup))
-                  : on
-                  ? tr(
-                      context,
-                      '境外流量正经由你的服务器加密传输，国内网站直连',
-                      'Traffic abroad goes encrypted through your server; local sites go direct',
-                    )
-                  : tr(
-                      context,
-                      '点击「连接」接入你的私有网络',
-                      '${vpsClick(start: true)} "Connect" to use your private network',
-                    ));
+                  : switch (mode) {
+                      Mode.rule =>
+                        on
+                            ? tr(
+                                context,
+                                '按当前配置的规则分流',
+                                'Traffic follows your routing rules.',
+                              )
+                            : tr(
+                                context,
+                                '连接后按当前配置的规则分流',
+                                'Your routing rules apply once connected.',
+                              ),
+                      Mode.global => tr(
+                        context,
+                        '连接后使用「节点」中的全局出口',
+                        'Global mode uses the outbound selected in Nodes.',
+                      ),
+                      Mode.direct => tr(context, '直连模式', 'Direct mode'),
+                    });
 
     return LayoutBuilder(
       builder: (context, c) {
-        final wide = c.maxWidth >= 640;
+        final wide = c.maxWidth >= 500;
+        final roomy = c.maxWidth >= 640;
+        // In the shortest window a vertical stack puts the heading behind
+        // the tabs. Leave the explanation full width, including error text.
+        final short =
+            !wide &&
+            c.maxWidth >= 288 &&
+            MediaQuery.sizeOf(context).height < 480;
+        final sideBySide = wide || short;
         // Breathing and spinning repaint the ring alone.
         final button = RepaintBoundary(
           child: _PowerRing(
             on: on,
             busy: connecting,
             tone: tone ?? p.good,
-            add: !hasProfile,
-            size: wide ? 148 : 132,
+            size: short
+                ? 112
+                : roomy
+                ? 148
+                : 132,
             off: removed,
-            label: !hasProfile
-                ? tr(context, '导入', 'Import')
-                : connecting && !tunWaiting
+            label: connecting && !tunWaiting
                 ? tr(context, '连接中…', 'Connecting…')
                 : isStart
                 ? tr(context, '断开', 'Disconnect')
                 : failure != null
                 ? tr(context, '重试', 'Retry')
                 : tr(context, '连接', 'Connect'),
-            onTap: !hasProfile
-                ? () => _importField.currentState?.submitOrFill()
-                : connecting && !tunWaiting
-                ? null
-                : _toggle,
+            onTap: connecting && !tunWaiting ? null : _toggle,
           ),
         );
+        final details = <Widget>[
+          const SizedBox(height: 8),
+          Text(
+            sub,
+            textAlign: sideBySide ? TextAlign.start : TextAlign.center,
+            style: vpsText(p, size: 13.5, color: p.soft, height: 1.5),
+          ),
+          if (portal) ...[
+            const SizedBox(height: 12),
+            VpsButton(
+              label: tr(context, '断开并打开登录页', 'Disconnect and sign in'),
+              filled: true,
+              onTap: _openLogin,
+            ),
+          ],
+        ];
         final head = Column(
-          crossAxisAlignment: wide
+          crossAxisAlignment: sideBySide
               ? CrossAxisAlignment.start
               : CrossAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
@@ -1092,7 +1173,7 @@ class _HeroState extends ConsumerState<_Hero> {
               tinted: true,
               beat: on && (delay ?? 0) > 0 ? delay : null,
             ),
-            const SizedBox(height: 14),
+            SizedBox(height: short ? 8 : 12),
             AnimatedSwitcher(
               duration: vpsTime(context, VpsMotion.medium),
               switchInCurve: VpsMotion.settle,
@@ -1101,7 +1182,9 @@ class _HeroState extends ConsumerState<_Hero> {
                 opacity: a,
                 child: ScaleTransition(
                   scale: Tween(begin: 0.96, end: 1.0).animate(a),
-                  alignment: wide ? Alignment.centerLeft : Alignment.center,
+                  alignment: sideBySide
+                      ? Alignment.centerLeft
+                      : Alignment.center,
                   child: child,
                 ),
               ),
@@ -1109,18 +1192,30 @@ class _HeroState extends ConsumerState<_Hero> {
                 key: ValueKey(title),
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (on && info != null) ...[
-                    VpsFlag(info.countryCode, size: 30),
-                    const SizedBox(width: 12),
+                  if (on &&
+                      info != null &&
+                      (!short ||
+                          c.maxWidth >= 340 ||
+                          MediaQuery.textScalerOf(context).scale(21) <=
+                              24)) ...[
+                    VpsFlag(info.countryCode, size: short ? 21 : 30),
+                    SizedBox(width: short ? 6 : 12),
                   ],
                   Flexible(
                     child: Text(
                       title,
-                      maxLines: 1,
+                      maxLines: short ? 3 : 2,
+                      textAlign: sideBySide
+                          ? TextAlign.start
+                          : TextAlign.center,
                       overflow: TextOverflow.ellipsis,
                       style: vpsText(
                         p,
-                        size: wide ? 36 : 28,
+                        size: short
+                            ? 20
+                            : roomy
+                            ? 36
+                            : 28,
                         weight: FontWeight.w600,
                         spacing: -1.1,
                         height: 1.15,
@@ -1130,32 +1225,21 @@ class _HeroState extends ConsumerState<_Hero> {
                 ],
               ),
             ),
-            const SizedBox(height: 8),
-            Text(
-              sub,
-              textAlign: wide ? TextAlign.start : TextAlign.center,
-              style: vpsText(p, size: 13.5, color: p.muted, height: 1.5),
-            ),
-            if (portal) ...[
-              const SizedBox(height: 12),
-              VpsButton(
-                label: tr(context, '断开并打开登录页', 'Disconnect and sign in'),
-                filled: true,
-                onTap: _openLogin,
-              ),
-            ],
+            if (!short) ...details,
           ],
         );
         // The details as quiet capsules: latency coloured by how fast it is,
         // the rest neutral, so the eye lands on the one that matters.
         final meta = Padding(
-          padding: const EdgeInsets.only(top: 22),
+          padding: const EdgeInsets.only(top: 14),
           child: Align(
-            alignment: wide ? Alignment.centerLeft : Alignment.center,
+            alignment: sideBySide ? Alignment.centerLeft : Alignment.center,
             child: Wrap(
               spacing: 8,
               runSpacing: 8,
-              alignment: wide ? WrapAlignment.start : WrapAlignment.center,
+              alignment: sideBySide
+                  ? WrapAlignment.start
+                  : WrapAlignment.center,
               children: [
                 ?latencyChip,
                 if (on && info != null && line != null)
@@ -1176,12 +1260,12 @@ class _HeroState extends ConsumerState<_Hero> {
             shadows: p.raise,
           ),
           child: Stack(
+            alignment: Alignment.topCenter,
             children: [
               // The state's light pooled behind the button.
               Positioned(
-                right: wide ? -110 : null,
+                right: sideBySide ? -110 : null,
                 top: -130,
-                left: wide ? null : 0,
                 child: TweenAnimationBuilder<Color?>(
                   tween: ColorTween(end: tone ?? p.accent),
                   duration: vpsTime(context, const Duration(milliseconds: 700)),
@@ -1193,9 +1277,7 @@ class _HeroState extends ConsumerState<_Hero> {
                       shape: BoxShape.circle,
                       gradient: RadialGradient(
                         colors: [
-                          (c ?? p.accent).withValues(
-                            alpha: p.dark ? (on ? 0.20 : 0.10) : 0.10,
-                          ),
+                          (c ?? p.accent).withValues(alpha: on ? 0.10 : 0.07),
                           (c ?? p.accent).withValues(alpha: 0),
                         ],
                       ),
@@ -1204,36 +1286,41 @@ class _HeroState extends ConsumerState<_Hero> {
                 ),
               ),
               Padding(
-                padding: EdgeInsets.fromLTRB(
-                  wide ? 32 : 22,
-                  wide ? 28 : 22,
-                  wide ? 32 : 22,
-                  wide ? 24 : 20,
-                ),
+                padding: short
+                    ? const EdgeInsets.all(14)
+                    : EdgeInsets.fromLTRB(
+                        roomy ? 32 : 22,
+                        roomy ? 28 : 22,
+                        roomy ? 32 : 22,
+                        roomy ? 24 : 20,
+                      ),
                 child: Column(
+                  crossAxisAlignment: short
+                      ? CrossAxisAlignment.stretch
+                      : CrossAxisAlignment.center,
                   children: [
-                    wide
+                    sideBySide
                         ? Row(
                             children: [
-                              Expanded(child: head),
-                              const SizedBox(width: 24),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [head, if (wide && on) meta],
+                                ),
+                              ),
+                              SizedBox(width: short ? 10 : 24),
                               button,
                             ],
                           )
                         : Column(
                             children: [
                               button,
-                              const SizedBox(height: 18),
+                              SizedBox(height: on ? 18 : 10),
                               head,
                             ],
                           ),
-                    if (hasProfile)
-                      meta
-                    else
-                      Padding(
-                        padding: const EdgeInsets.only(top: 20),
-                        child: VpsImportField(key: _importField),
-                      ),
+                    if (short) ...details,
+                    if (on && !wide) meta,
                   ],
                 ),
               ),
@@ -1268,7 +1355,6 @@ class _PowerRing extends StatefulWidget {
   const _PowerRing({
     required this.on,
     required this.tone,
-    this.add = false,
     required this.size,
     required this.label,
     required this.onTap,
@@ -1280,7 +1366,6 @@ class _PowerRing extends StatefulWidget {
 
   /// The state's colour once connected (green, amber or red).
   final Color tone;
-  final bool add;
   final double size;
   final String label;
   final VoidCallback? onTap;
@@ -1412,16 +1497,16 @@ class _PowerRingState extends State<_PowerRing> with TickerProviderStateMixin {
                 child: AnimatedContainer(
                   duration: vpsTime(context, const Duration(milliseconds: 600)),
                   curve: VpsMotion.settle,
-                  width: s,
-                  height: s,
+                  width: s * 0.78,
+                  height: s * 0.78,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     boxShadow: [
                       BoxShadow(
                         color: (widget.on ? tone : p.seed).withValues(
-                          alpha: widget.on ? 0.32 : 0.22,
+                          alpha: widget.on ? 0.18 : 0.12,
                         ),
-                        blurRadius: widget.on ? 56 : 36,
+                        blurRadius: widget.on ? 34 : 24,
                       ),
                     ],
                   ),
@@ -1469,8 +1554,8 @@ class _PowerRingState extends State<_PowerRing> with TickerProviderStateMixin {
             AnimatedContainer(
               duration: vpsTime(context, VpsMotion.slow),
               curve: VpsMotion.settle,
-              width: s * 0.7,
-              height: s * 0.7,
+              width: s * 0.80,
+              height: s * 0.80,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 gradient: widget.on || off ? null : p.accentGradient,
@@ -1479,12 +1564,6 @@ class _PowerRingState extends State<_PowerRing> with TickerProviderStateMixin {
                     : off
                     ? p.track
                     : null,
-                border: Border.all(
-                  color: widget.on
-                      ? tone.withValues(alpha: 0.45)
-                      : const Color(0x00000000),
-                  width: 1.5,
-                ),
               ),
               foregroundDecoration: BoxDecoration(
                 shape: BoxShape.circle,
@@ -1508,35 +1587,34 @@ class _PowerRingState extends State<_PowerRing> with TickerProviderStateMixin {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  if (widget.add)
-                    VpsIconView(
-                      VpsIcon.plus,
-                      size: s * 0.24,
-                      color: p.accentInk,
-                    )
-                  else
-                    CustomPaint(
-                      size: Size.square(s * 0.2),
-                      painter: _PowerGlyph(
-                        widget.on
-                            ? tone
-                            : off
-                            ? p.muted
-                            : p.accentInk,
-                      ),
-                    ),
-                  SizedBox(height: s * 0.03),
-                  Text(
-                    widget.label,
-                    style: vpsText(
-                      p,
-                      size: 13,
-                      weight: FontWeight.w600,
-                      color: widget.on
-                          ? p.text
+                  CustomPaint(
+                    size: Size.square(s * 0.2),
+                    painter: _PowerGlyph(
+                      widget.on
+                          ? tone
                           : off
                           ? p.muted
                           : p.accentInk,
+                    ),
+                  ),
+                  SizedBox(height: s * 0.03),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        widget.label,
+                        style: vpsText(
+                          p,
+                          size: 13,
+                          weight: FontWeight.w600,
+                          color: widget.on
+                              ? p.text
+                              : off
+                              ? p.muted
+                              : p.accentInk,
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -1698,36 +1776,29 @@ class _Stats extends ConsumerWidget {
           ? (1 - member.used / plan).clamp(0.0, 1.0)
           : 0.0;
     }
-    // Separate tiles with air between them (like iOS widgets), not one
-    // table with rules: each number reads as its own thing.
     return LayoutBuilder(
       builder: (context, c) {
-        final count =
-            2 +
-            (left != null || unknownQuota ? 1 : 0) +
-            (expire == null ? 0 : 1);
-        final cols = c.maxWidth >= 680 ? count : 2;
         const gap = 12.0;
         final tiles = <Widget>[
-          // Down and up in one tile: one number big, the other its footnote.
-          _Stat(
-            icon: VpsIcon.arrowDown,
-            label: tr(context, '实时速度', 'Speed'),
-            value: on ? now.down.traffic.value : '—',
-            unit: on ? '${now.down.traffic.unit}/s' : null,
-            foot: on
-                ? '↑ ${now.up.traffic.value} ${now.up.traffic.unit}/s'
-                : tr(context, '连接后显示', 'Shown once connected'),
-            spark: on ? [for (final t in recent) t.down + t.up] : null,
-            sparkColor: p.good,
-            curveStrip: true,
-          ),
-          _Stat(
-            icon: VpsIcon.sparkle,
-            label: tr(context, '本次流量', 'This session'),
-            value: on ? (total.up + total.down).traffic.value : '—',
-            unit: on ? (total.up + total.down).traffic.unit : null,
-          ),
+          if (on) ...[
+            // Down and up in one tile: one number big, the other its footnote.
+            _Stat(
+              icon: VpsIcon.arrowDown,
+              label: tr(context, '实时速度', 'Speed'),
+              value: now.down.traffic.value,
+              unit: '${now.down.traffic.unit}/s',
+              foot: '↑ ${now.up.traffic.value} ${now.up.traffic.unit}/s',
+              spark: [for (final t in recent) t.down + t.up],
+              sparkColor: p.good,
+              curveStrip: true,
+            ),
+            _Stat(
+              icon: VpsIcon.sparkle,
+              label: tr(context, '本次流量', 'This session'),
+              value: (total.up + total.down).traffic.value,
+              unit: (total.up + total.down).traffic.unit,
+            ),
+          ],
           if (left != null || unknownQuota)
             _Stat(
               icon: VpsIcon.shield,
@@ -1767,7 +1838,18 @@ class _Stats extends ConsumerWidget {
             ),
           // Latency is not repeated here: the hero's capsule already shows it.
         ];
-        final rows = <Widget>[];
+        if (tiles.isEmpty) return const SizedBox.shrink();
+        // Leave room for the heading and units as text grows, plus the
+        // fixed horizontal padding and the quota gauge when present.
+        final minTileWidth =
+            36 +
+            9 * MediaQuery.textScalerOf(context).scale(12) +
+            (leftShare == null ? 0 : 56);
+        final capacity = (c.maxWidth + gap) ~/ (minTileWidth + gap);
+        final cols = c.maxWidth >= 680 && capacity >= tiles.length
+            ? tiles.length
+            : math.min(capacity >= 2 ? 2 : 1, tiles.length);
+        final rows = <Widget>[const SizedBox(height: 16)];
         for (var i = 0; i < tiles.length; i += cols) {
           final slice = tiles.sublist(i, math.min(i + cols, tiles.length));
           if (i > 0) rows.add(const SizedBox(height: gap));
@@ -1973,7 +2055,7 @@ class _Stat extends StatelessWidget {
             padding: const EdgeInsets.only(top: 2),
             child: Text(
               foot!,
-              maxLines: 1,
+              maxLines: curveStrip && spark == null ? 2 : 1,
               overflow: TextOverflow.ellipsis,
               style: vpsText(p, size: 11.5, color: p.muted, tabular: true),
             ),
