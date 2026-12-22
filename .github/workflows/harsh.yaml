@@ -118,17 +118,11 @@ jobs:
           SCENARIO: ${{ matrix.scenario }}
           SOAK_MINUTES: ${{ inputs.soak_minutes }}
 
-      # The runner cancels the step above while the card is off; the test goes on.
+      # The job still ends as cancelled when that happens; this step has the result.
       - name: Result of ${{ matrix.scenario }}
         if: ${{ always() && contains(fromJSON('["recovery", "recovery-tun"]'), matrix.scenario) }}
         shell: pwsh
-        run: |
-          try { ./.github/scripts/harsh/detached.ps1 -Action follow -Minutes 4 }
-          finally {
-            Get-ChildItem -Path "$(Split-Path (Split-Path $env:RUNNER_TEMP))", 'C:\actions*', 'C:\runner*', 'D:\a' -Directory -Filter _diag -Recurse -Depth 4 -ErrorAction SilentlyContinue |
-              ForEach-Object { Get-ChildItem $_.FullName -File -Filter '*.log' } |
-              ForEach-Object { "== $($_.FullName)"; Select-String -Path $_.FullName -Pattern 'cancel|lost|expired|NotFound|renew|shutdown' | Where-Object Line -NotMatch 'token|authorization|sig=' | Select-Object -Last 40 | ForEach-Object { $_.Line } }
-          }
+        run: ./.github/scripts/harsh/detached.ps1 -Action follow -Minutes 4
 
       - name: Upload results
         if: always()

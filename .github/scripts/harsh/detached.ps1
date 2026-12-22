@@ -1,7 +1,6 @@
 # Runs recovery.ps1 outside the runner's own job (#523). With the network card
-# off for 60 s under TUN, the runner cancels the running step before the result
-# is in. The test must outlive that: "start" launches it on its own console with
-# no RUNNER_TRACKING_ID, and "follow" (also run with always()) prints its log.
+# off under TUN the runner's lease renewals are refused at once, so it gives up
+# after about 57 s and cancels the running step; the test must outlive that.
 param(
   [Parameter(Mandatory)][ValidateSet('start', 'run', 'follow')][string]$Action,
   [string]$Setup,
@@ -40,7 +39,7 @@ switch ($Action) {
     } while (-not $done -and $clock.Elapsed.TotalMinutes -lt $Minutes)
     if (-not $done) { throw "no result after $Minutes minutes" }
     $result = [int](Get-Content $code)
-    "recovery ($Scenario) exit code $result"
+    "recovery exit code $result"
     exit $result
   }
 }
