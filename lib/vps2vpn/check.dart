@@ -186,23 +186,36 @@ class _VpsCheckPageState extends ConsumerState<VpsCheckPage> {
                   ),
                   const SizedBox(height: 8),
                   if (info == null)
-                    Text(
-                      ipEntry.phase == ProbePhase.failed
-                          ? tr(context, '未能确认', 'Could not confirm')
-                          : tr(context, '检测中…', 'Checking…'),
-                      style: vpsText(p, size: 16, color: p.soft),
+                    VpsBreathe(
+                      active: ipEntry.phase != ProbePhase.failed,
+                      child: Text(
+                        ipEntry.phase == ProbePhase.failed
+                            ? tr(context, '未能确认', 'Could not confirm')
+                            : tr(context, '检测中…', 'Checking…'),
+                        style: vpsText(p, size: 16, color: p.soft),
+                      ),
                     )
                   else ...[
-                    Text(
-                      info.countryCode.isEmpty
-                          ? tr(context, '地区未知', 'Unknown region')
-                          : countryName(context, info.countryCode),
-                      style: vpsText(
-                        p,
-                        size: 24,
-                        weight: FontWeight.w600,
-                        spacing: -0.5,
-                      ),
+                    Row(
+                      children: [
+                        if (info.countryCode.isNotEmpty) ...[
+                          VpsFlag(info.countryCode, size: 24),
+                          const SizedBox(width: 10),
+                        ],
+                        Flexible(
+                          child: Text(
+                            info.countryCode.isEmpty
+                                ? tr(context, '地区未知', 'Unknown region')
+                                : countryName(context, info.countryCode),
+                            style: vpsText(
+                              p,
+                              size: 24,
+                              weight: FontWeight.w600,
+                              spacing: -0.5,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 6),
                     _ExitAddress(
@@ -255,22 +268,10 @@ class _VpsCheckPageState extends ConsumerState<VpsCheckPage> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  ClipRSuperellipse(
-                    borderRadius: BorderRadius.circular(VpsRadius.pill),
-                    child: SizedBox(
-                      height: 8,
-                      child: Stack(
-                        children: [
-                          Container(color: p.line),
-                          FractionallySizedBox(
-                            widthFactor: _all.isEmpty
-                                ? 0
-                                : working / _all.length,
-                            child: Container(color: p.good),
-                          ),
-                        ],
-                      ),
-                    ),
+                  VpsBar(
+                    value: _all.isEmpty ? 0 : working / _all.length,
+                    color: p.good,
+                    height: 8,
                   ),
                 ],
               ),
