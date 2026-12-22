@@ -25,6 +25,7 @@ class _RecordingProfilesAction extends ProfilesAction {
     String link, {
     String? label,
     String ageSecretKey = '',
+    bool use = false,
   }) async {
     singles.add(link);
     ageSecretKeys.add(ageSecretKey);

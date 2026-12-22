@@ -83,7 +83,7 @@ void main() {
   testWidgets('hidden for subscriptions that are not vps2vpn links', (
     tester,
   ) async {
-    await _pump(tester, const VpsAccountCard(), null);
+    await _pump(tester, const VpsAccountInfo(), null);
     expect(_texts(), findsNothing);
     await _pump(tester, const VpsServerAiCard(), null);
     expect(_texts(), findsNothing);
@@ -92,7 +92,7 @@ void main() {
   testWidgets('shows usage against the quota and the expiry', (tester) async {
     await _pump(
       tester,
-      const VpsAccountCard(),
+      const VpsAccountInfo(),
       VpsMemberResult(
         member: VpsMember(
           name: 'Ann',
@@ -103,7 +103,7 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Ann'), findsOneWidget);
+    expect(find.text('Account: Ann'), findsOneWidget);
     expect(find.text('Normal'), findsOneWidget);
     expect(find.textContaining('Used 2'), findsOneWidget);
     expect(find.text('12 days left'), findsOneWidget);
@@ -116,7 +116,7 @@ void main() {
     final day = DateTime(now.year, now.month, now.day + 12);
     await _pump(
       tester,
-      const VpsAccountCard(),
+      const VpsAccountInfo(),
       VpsMemberResult(
         member: VpsMember(
           name: 'Ann',
@@ -147,7 +147,7 @@ void main() {
   ) async {
     await _pump(
       tester,
-      const VpsAccountCard(),
+      const VpsAccountInfo(),
       const VpsMemberResult(
         member: VpsMember(
           name: 'Ann',
@@ -164,7 +164,7 @@ void main() {
   testWidgets('says why the account is off', (tester) async {
     await _pump(
       tester,
-      const VpsAccountCard(),
+      const VpsAccountInfo(),
       const VpsMemberResult(
         member: VpsMember(
           name: 'Ann',
@@ -191,17 +191,17 @@ void main() {
     final button = find.byKey(const ValueKey('vps-member-centre'));
     await _pump(
       tester,
-      const VpsAccountCard(),
+      const VpsMemberCentreButton(
+        url: 'https://panel.example:8443/s/abcdefghijklmnop',
+      ),
       member,
-      subscription: 'https://panel.example:8443/s/abcdefghijklmnop',
     );
     expect(button, findsOneWidget);
     expect(find.text('Open member center'), findsOneWidget);
     await _pump(
       tester,
-      const VpsAccountCard(),
+      const VpsMemberCentreButton(url: 'https://example.com/other/sub'),
       member,
-      subscription: 'https://example.com/other/sub',
     );
     expect(button, findsNothing);
   });
@@ -271,11 +271,7 @@ void main() {
     );
     final lateEvening = DateTime(2026, 11, 22, 23);
     expect(
-      vpsExpiryText(
-        context,
-        DateTime(2026, 11, 23, 1),
-        now: lateEvening,
-      ),
+      vpsExpiryText(context, DateTime(2026, 11, 23, 1), now: lateEvening),
       'Expires tomorrow',
     );
   });
@@ -283,7 +279,7 @@ void main() {
   testWidgets('a replaced link asks for the new one', (tester) async {
     await _pump(
       tester,
-      const VpsAccountCard(),
+      const VpsAccountInfo(),
       const VpsMemberResult(linkChanged: true),
     );
     expect(find.text('Your link was replaced'), findsOneWidget);

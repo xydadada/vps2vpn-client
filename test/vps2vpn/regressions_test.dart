@@ -9,7 +9,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/vps2vpn/clipboard_import.dart';
 import 'package:fl_clash/vps2vpn/kit.dart';
-import 'package:fl_clash/vps2vpn/mine.dart';
+import 'package:fl_clash/vps2vpn/subscriptions.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
 import 'package:fl_clash/vps2vpn/profile_health.dart';
 import 'package:flutter/services.dart';
@@ -240,7 +240,10 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: const TestApp(locale: Locale('en'), child: VpsMePage()),
+          child: const TestApp(
+            locale: Locale('en'),
+            child: VpsSubscriptionsPage(),
+          ),
         ),
       );
       await tester.pump();
@@ -283,7 +286,10 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: const TestApp(locale: Locale('en'), child: VpsMePage()),
+          child: const TestApp(
+            locale: Locale('en'),
+            child: VpsSubscriptionsPage(),
+          ),
         ),
       );
       await tester.pump();
@@ -320,7 +326,10 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: const TestApp(locale: Locale('en'), child: VpsMePage()),
+          child: const TestApp(
+            locale: Locale('en'),
+            child: VpsSubscriptionsPage(),
+          ),
         ),
       );
       await tester.pump();
@@ -360,7 +369,10 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const TestApp(locale: Locale('en'), child: VpsMePage()),
+        child: const TestApp(
+          locale: Locale('en'),
+          child: VpsSubscriptionsPage(),
+        ),
       ),
     );
     await tester.pump();
@@ -444,7 +456,10 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const TestApp(locale: Locale('en'), child: VpsMePage()),
+        child: const TestApp(
+          locale: Locale('en'),
+          child: VpsSubscriptionsPage(),
+        ),
       ),
     );
     await tester.pump();

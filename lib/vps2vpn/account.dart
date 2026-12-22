@@ -170,11 +170,7 @@ String _whenDataReturns(BuildContext context, VpsMember? m) {
           '这个账号不按月重置，请联系管理员加流量。',
           'This account does not reset monthly: ask the admin for more data.',
         )
-      : tr(
-          context,
-          '请联系管理员加流量。',
-          'Ask the admin for more data.',
-        );
+      : tr(context, '请联系管理员加流量。', 'Ask the admin for more data.');
 }
 
 String _slowedHint(BuildContext context, VpsMember m) {
@@ -186,11 +182,7 @@ String _slowedHint(BuildContext context, VpsMember m) {
               '流量已用完，当前限速 $speed Mbps。',
               'Data used up: held to $speed Mbps. ',
             )
-          : tr(
-              context,
-              '流量已用完，网速受限。',
-              'Data used up: speed is limited. ',
-            )) +
+          : tr(context, '流量已用完，网速受限。', 'Data used up: speed is limited. ')) +
       _whenDataReturns(context, m);
 }
 
@@ -221,26 +213,25 @@ String vpsAccountBlockHint(
   BuildContext context,
   VpsAccountBlock block, {
   VpsMember? member,
-}) =>
-    switch (block) {
-      VpsAccountBlock.quota => _whenDataReturns(context, member),
-      VpsAccountBlock.linkChanged => tr(
-        context,
-        '请向管理员获取新链接，复制后在「设置」的订阅卡片上点击「替换链接」。',
-        'Ask the admin for the new link, copy it and ${vpsClick()} '
-            '"Replace link" on the subscription in Settings.',
-      ),
-      VpsAccountBlock.devices => tr(
-        context,
-        '先断开其他设备上的连接，稍后会自动恢复。',
-        'Disconnect your other devices; it resumes by itself shortly.',
-      ),
-      _ => tr(
-        context,
-        '现在连接也上不了网，请联系管理员处理。',
-        "Connecting won't get you online now. Ask the owner to sort it out.",
-      ),
-    };
+}) => switch (block) {
+  VpsAccountBlock.quota => _whenDataReturns(context, member),
+  VpsAccountBlock.linkChanged => tr(
+    context,
+    '请向管理员获取新链接，复制后到「设置」里的「订阅」点击「替换链接」。',
+    'Ask the admin for the new link, copy it and ${vpsClick()} '
+        '"Replace link" under Subscriptions in Settings.',
+  ),
+  VpsAccountBlock.devices => tr(
+    context,
+    '先断开其他设备上的连接，稍后会自动恢复。',
+    'Disconnect your other devices; it resumes by itself shortly.',
+  ),
+  _ => tr(
+    context,
+    '现在连接也上不了网，请联系管理员处理。',
+    "Connecting won't get you online now. Ask the owner to sort it out.",
+  ),
+};
 
 /// "Expired", "Expires today", "Expires tomorrow" or the calendar days left.
 String vpsExpiryText(BuildContext context, DateTime expire, {DateTime? now}) {
@@ -361,8 +352,56 @@ String? vpsMemberExpiryText(
 
 DateTime? vpsMemberExpiryDate(VpsMember m) => m.expireDay?.date ?? m.expireAt;
 
-class VpsAccountCard extends ConsumerWidget {
-  const VpsAccountCard({super.key});
+/// "已用 15.3 GB / 200 GB": the account's traffic, whatever its quota.
+String vpsMemberUsageText(BuildContext context, VpsMember m) {
+  final quota = m.quotaBytes;
+  return m.unlimited
+      ? tr(
+          context,
+          '已用 ${m.used.traffic.spaced} · 不限量',
+          'Used ${m.used.traffic.spaced} · unlimited',
+        )
+      : quota == null
+      ? tr(
+          context,
+          '已用 ${m.used.traffic.spaced} · 配额未知',
+          'Used ${m.used.traffic.spaced} · quota unknown',
+        )
+      : tr(
+          context,
+          '已用 ${m.used.traffic.spaced} / ${quota.traffic.spaced}',
+          'Used ${m.used.traffic.spaced} of ${quota.traffic.spaced}',
+        );
+}
+
+/// Asking for more data and inviting a friend live on the panel's member
+/// centre; it opens in the browser.
+class VpsMemberCentreButton extends StatelessWidget {
+  const VpsMemberCentreButton({super.key, required this.url, this.block});
+
+  final String url;
+  final VpsAccountBlock? block;
+
+  @override
+  Widget build(BuildContext context) {
+    final page = vpsMemberPage(url);
+    if (page == null) return const SizedBox.shrink();
+    return VpsButton(
+      key: const ValueKey('vps-member-centre'),
+      label: tr(context, '打开会员中心', 'Open member center'),
+      icon: VpsIcon.me,
+      filled:
+          block == VpsAccountBlock.quota || block == VpsAccountBlock.expired,
+      onTap: () =>
+          unawaited(launchUrl(page, mode: LaunchMode.externalApplication)),
+    );
+  }
+}
+
+/// The account behind the subscription in use. It sits inside that
+/// subscription's card, whose own update refreshes this too.
+class VpsAccountInfo extends ConsumerWidget {
+  const VpsAccountInfo({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -384,8 +423,8 @@ class VpsAccountCard extends ConsumerWidget {
         status: l10n.serviceUnavailable,
         lines: switch (problem) {
           VpsPanelProblem.unavailable => const [],
-          VpsPanelProblem.httpsRequired => [l10n.networkTlsError],
-          VpsPanelProblem.unreachable => [l10n.networkConnectionError],
+          VpsPanelProblem.httpsRequired => [(null, l10n.networkTlsError)],
+          VpsPanelProblem.unreachable => [(null, l10n.networkConnectionError)],
         },
         action: refresh,
       );
@@ -396,12 +435,14 @@ class VpsAccountCard extends ConsumerWidget {
         color: p.warn,
         title: tr(context, '订阅链接已更换', 'Your link was replaced'),
         lines: [
-          tr(
-            context,
-            '服务器已不再接受这个链接。请向管理员获取新链接，复制后点击下方订阅上的「替换链接」。',
-            'The server no longer accepts this link. Ask the admin for the '
-                'new one, copy it and ${vpsClick()} "Replace link" on the '
-                'subscription below.',
+          (
+            null,
+            tr(
+              context,
+              '服务器已不再接受这个链接。请向管理员获取新链接，复制后点击下面的「替换链接」。',
+              'The server no longer accepts this link. Ask the admin for the '
+                  'new one, copy it and ${vpsClick()} "Replace link" below.',
+            ),
           ),
         ],
         action: refresh,
@@ -410,32 +451,13 @@ class VpsAccountCard extends ConsumerWidget {
     final m = result.member;
     if (m == null) return const SizedBox.shrink();
     final quota = m.quotaBytes;
-    final usage = m.unlimited
-        ? tr(
-            context,
-            '已用 ${m.used.traffic.spaced} · 不限量',
-            'Used ${m.used.traffic.spaced} · unlimited',
-          )
-        : quota == null
-        ? tr(
-            context,
-            '已用 ${m.used.traffic.spaced} · 配额未知',
-            'Used ${m.used.traffic.spaced} · quota unknown',
-          )
-        : tr(
-            context,
-            '已用 ${m.used.traffic.spaced} / ${quota.traffic.spaced}',
-            'Used ${m.used.traffic.spaced} of ${quota.traffic.spaced}',
-          );
+    final usage = vpsMemberUsageText(context, m);
     final expiry = vpsMemberExpiryText(context, m, withDate: true);
     final reset = m.nextResetDay == null
         ? null
         : vpsResetText(context, m.nextResetDay!);
     final block = vpsAccountBlock(result);
     final slowed = block == null && m.throttled;
-    final page = vpsMemberPage(
-      ref.watch(currentProfileProvider.select((p) => p?.url ?? '')),
-    );
     return _frame(
       p,
       color: block != null
@@ -443,49 +465,25 @@ class VpsAccountCard extends ConsumerWidget {
           : slowed
           ? p.warn
           : p.good,
-      title: m.name.isEmpty ? tr(context, '我的账号', 'My account') : m.name,
+      title: m.name.isNotEmpty
+          ? tr(context, '账号：${m.name}', 'Account: ${m.name}')
+          : tr(context, '我的账号', 'My account'),
       status: block != null
           ? vpsAccountBlockReason(context, block)
           : slowed
           ? tr(context, '已降速', 'Slowed down')
           : tr(context, '正常', 'Normal'),
       lines: [
-        usage,
-        ?expiry,
-        ?reset,
-        if (block != null) vpsAccountBlockHint(context, block, member: m),
-        if (slowed) _slowedHint(context, m),
+        (VpsIcon.data, usage),
+        if (expiry != null) (VpsIcon.calendar, expiry),
+        if (reset != null) (VpsIcon.refresh, reset),
+        if (block != null)
+          (null, vpsAccountBlockHint(context, block, member: m)),
+        if (slowed) (null, _slowedHint(context, m)),
       ],
       progress: m.unlimited || quota == null
           ? null
           : (quota > 0 ? (m.used / quota).clamp(0.0, 1.0) : 1.0),
-      action: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          VpsButton(
-            label: state.isLoading ? l10n.loading : l10n.update,
-            icon: VpsIcon.refresh,
-            onTap: state.isLoading
-                ? null
-                : () => ref.invalidate(vpsMemberProvider),
-          ),
-          // Asking for more data and inviting a friend live on the panel's
-          // member centre; open it in the browser.
-          if (page != null)
-            VpsButton(
-              key: const ValueKey('vps-member-centre'),
-              label: tr(context, '打开会员中心', 'Open member center'),
-              icon: VpsIcon.me,
-              filled:
-                  block == VpsAccountBlock.quota ||
-                  block == VpsAccountBlock.expired,
-              onTap: () => unawaited(
-                launchUrl(page, mode: LaunchMode.externalApplication),
-              ),
-            ),
-        ],
-      ),
     );
   }
 
@@ -494,50 +492,44 @@ class VpsAccountCard extends ConsumerWidget {
     required Color color,
     required String title,
     String? status,
-    List<String> lines = const [],
+    List<(VpsIcon?, String)> lines = const [],
     double? progress,
     Widget? action,
   }) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: VpsCard(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    final bar = progress == null
+        ? null
+        : Padding(
+            padding: const EdgeInsets.only(top: 10, bottom: 4),
+            child: VpsBar(value: progress),
+          );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
           children: [
-            Row(
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: color,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    title,
-                    overflow: TextOverflow.ellipsis,
-                    style: vpsText(p, size: 14.5, weight: FontWeight.w600),
-                  ),
-                ),
-                if (status != null) VpsChip(label: status, color: color),
-              ],
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(shape: BoxShape.circle, color: color),
             ),
-            for (final line in lines) ...[
-              const SizedBox(height: 6),
-              Text(line, style: vpsText(p, size: 13, color: p.soft)),
-            ],
-            if (action != null) ...[const SizedBox(height: 10), action],
-            if (progress != null) ...[
-              const SizedBox(height: 10),
-              VpsBar(value: progress),
-            ],
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                title,
+                overflow: TextOverflow.ellipsis,
+                style: vpsText(p, size: 14.5, weight: FontWeight.w600),
+              ),
+            ),
+            if (status != null) VpsChip(label: status, color: color),
           ],
         ),
-      ),
+        for (final (i, (icon, line)) in lines.indexed) ...[
+          const SizedBox(height: 6),
+          VpsFact(icon: icon, text: line),
+          if (i == 0) ?bar,
+        ],
+        if (action != null) ...[const SizedBox(height: 10), action],
+      ],
     );
   }
 }

@@ -475,9 +475,11 @@ class ProfilesAction extends _$ProfilesAction {
     }
   }
 
-  Future<void> addProfileFormFile() async {
+  /// [use] switches to the new subscription; without it the one in use stays,
+  /// and only a first subscription is used at once.
+  Future<Profile?> addProfileFormFile({bool use = false}) async {
     final platformFile = await globalState.safeRun(picker.pickerFile);
-    if (platformFile == null) return;
+    if (platformFile == null) return null;
     final bytes = await platformFile.readBytes();
     globalState.navigatorKey.currentState?.popUntil((route) => route.isFirst);
     ref.read(currentPageLabelProvider.notifier).toProfiles();
@@ -490,8 +492,9 @@ class ProfilesAction extends _$ProfilesAction {
       title: currentAppLocalizations.addProfile,
     );
     if (profile != null) {
-      putProfile(profile);
+      putProfile(profile, select: use);
     }
+    return profile;
   }
 
   int addCustomProfile(String label) {
@@ -640,16 +643,25 @@ class ProfilesAction extends _$ProfilesAction {
     String link, {
     String? label,
     String ageSecretKey = '',
+    bool use = false,
   }) async {
-    await importProfileFromLink(link, label: label, ageSecretKey: ageSecretKey);
+    await importProfileFromLink(
+      link,
+      label: label,
+      ageSecretKey: ageSecretKey,
+      use: use,
+    );
   }
 
+  /// [use] as in [addProfileFormFile], unless another subscription is picked
+  /// while this one downloads.
   Future<Profile?> importProfileFromLink(
     String link, {
     String? label,
     String ageSecretKey = '',
+    bool use = false,
   }) async {
-    var select = true;
+    var select = use;
     final selection = ref.container.listen(currentProfileIdProvider, (_, _) {
       select = false;
     });

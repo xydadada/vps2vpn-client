@@ -2287,6 +2287,33 @@ class VpsSectionTitle extends StatelessWidget {
   }
 }
 
+/// One line of a card's facts (traffic, expiry), told apart by its icon.
+class VpsFact extends StatelessWidget {
+  const VpsFact({super.key, this.icon, required this.text});
+
+  final VpsIcon? icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = VpsPalette.of(context);
+    final style = vpsText(p, size: 13, color: p.soft);
+    final icon = this.icon;
+    if (icon == null) return Text(text, style: style);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: VpsIconView(icon, size: 14, color: p.muted),
+        ),
+        const SizedBox(width: 8),
+        Expanded(child: Text(text, style: style)),
+      ],
+    );
+  }
+}
+
 /// A settings-style row inside a card.
 class VpsRow extends StatelessWidget {
   const VpsRow({

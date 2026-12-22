@@ -10,7 +10,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-enum VpsImportResult { added, failed }
+/// [added] is in use; [kept] was imported while another one stays in use.
+enum VpsImportResult { added, kept, failed }
 
 /// The subscription link on the clipboard. A plain URL, a share link, or a
 /// clash://install-config?url=… wrapper all come down to one link; [strict]
@@ -72,15 +73,42 @@ Profile? vpsProfileWithLink(Iterable<Profile> profiles, String link) {
   return null;
 }
 
-Future<VpsImportResult> vpsImportLink(WidgetRef ref, String link) async {
-  final action = ref.read(profilesActionProvider.notifier);
+Future<VpsImportResult> vpsImportLink(
+  WidgetRef ref,
+  String link, {
+  bool use = false,
+}) => _imported(
+  ref,
+  () => ref
+      .read(profilesActionProvider.notifier)
+      .importProfileFromLink(link, use: use),
+);
+
+Future<VpsImportResult> _imported(
+  WidgetRef ref,
+  Future<Profile?> Function() add,
+) async {
+  final container = ProviderScope.containerOf(ref.context, listen: false);
   try {
-    final profile = await action.importProfileFromLink(link);
-    return profile == null ? VpsImportResult.failed : VpsImportResult.added;
+    final profile = await add();
+    if (profile == null) return VpsImportResult.failed;
+    final current = container.read(currentProfileProvider);
+    if (current == null || current.id == profile.id) {
+      return VpsImportResult.added;
+    }
+    dialogs.showBanner(vpsKeptText(profile.realLabel, current.realLabel));
+    return VpsImportResult.kept;
   } catch (_) {
     return VpsImportResult.failed;
   }
 }
+
+/// Said once [label] is imported and [current] stays in use.
+String vpsKeptText(String label, String current) =>
+    currentAppLocalizations.localeName.startsWith('zh')
+    ? '已导入「$label」，仍在使用「$current」。要改用它，请到「设置」里的「订阅」'
+    : 'Imported "$label"; "$current" is still in use. '
+          'To switch, open Subscriptions in Settings';
 
 /// Points [profile] at [link] and downloads it; the old link stays when the
 /// new one fails. Answers why it failed, or null.
@@ -124,7 +152,7 @@ String? vpsImportNote(
   BuildContext context,
   VpsImportResult result,
 ) => switch (result) {
-  VpsImportResult.added => null,
+  VpsImportResult.added || VpsImportResult.kept => null,
   VpsImportResult.failed => tr(
     context,
     '导入失败：请确认链接完整、服务器在线，然后重试。',
@@ -186,7 +214,7 @@ class _VpsClipboardOfferState extends ConsumerState<VpsClipboardOffer> {
     setState(() => _link = null);
   }
 
-  Future<void> _import() async {
+  Future<void> _import({bool use = false}) async {
     final link = _link;
     if (link == null || _busy) return;
     _lookGeneration++;
@@ -210,7 +238,7 @@ class _VpsClipboardOfferState extends ConsumerState<VpsClipboardOffer> {
         link,
       );
     } else {
-      final result = await vpsImportLink(ref, link);
+      final result = await vpsImportLink(ref, link, use: use);
       failure = mounted ? vpsImportNote(context, result) : null;
     }
     if (!mounted) return;
@@ -293,6 +321,11 @@ class _VpsClipboardOfferState extends ConsumerState<VpsClipboardOffer> {
                   label: tr(context, '忽略', 'Ignore'),
                   onTap: _busy ? null : _dismiss,
                 ),
+                if (!first && !replaces)
+                  VpsButton(
+                    label: tr(context, '导入并使用', 'Import and use'),
+                    onTap: _busy ? null : () => _import(use: true),
+                  ),
                 VpsButton(
                   label: _busy
                       ? tr(context, '导入中…', 'Importing…')
@@ -300,7 +333,7 @@ class _VpsClipboardOfferState extends ConsumerState<VpsClipboardOffer> {
                       ? tr(context, '替换', 'Replace')
                       : first
                       ? tr(context, '导入剪贴板中的订阅', 'Import from clipboard')
-                      : tr(context, '导入', 'Import'),
+                      : tr(context, '只导入', 'Import only'),
                   filled: !first,
                   onTap: _busy ? null : _import,
                 ),
@@ -361,6 +394,8 @@ class VpsImportField extends ConsumerStatefulWidget {
     this.replace,
   });
 
+  /// The import is in use, or the link replaced. One that is only kept says
+  /// so in a banner instead.
   final VoidCallback? onAdded;
   final VoidCallback? onCancel;
   final bool withFile;
@@ -376,6 +411,7 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
   final _controller = TextEditingController();
   final _focus = FocusNode();
   bool _busy = false;
+  bool _use = false;
   String? _error;
 
   @override
@@ -418,10 +454,12 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
     });
     try {
       final String? error;
+      var kept = false;
       if (widget.replace case final replace?) {
         error = await replace(link);
       } else {
-        final result = await vpsImportLink(ref, link);
+        final result = await vpsImportLink(ref, link, use: _use);
+        kept = result == VpsImportResult.kept;
         error = mounted ? vpsImportNote(context, result) : null;
       }
       if (!mounted) return;
@@ -429,7 +467,7 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
         _error = error;
         if (error == null && _controller.text == text) _controller.clear();
       });
-      if (error == null) widget.onAdded?.call();
+      if (error == null && !kept) widget.onAdded?.call();
     } catch (_) {
       if (!mounted) return;
       setState(() => _error = vpsImportNote(context, VpsImportResult.failed));
@@ -439,19 +477,22 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
   }
 
   Future<void> _importFile() async {
-    final before = ref.read(profilesProvider).length;
+    var result = VpsImportResult.failed;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await ref.read(profilesActionProvider.notifier).addProfileFormFile();
+      result = await _imported(
+        ref,
+        () => ref
+            .read(profilesActionProvider.notifier)
+            .addProfileFormFile(use: _use),
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    if (mounted && ref.read(profilesProvider).length > before) {
-      widget.onAdded?.call();
-    }
+    if (mounted && result == VpsImportResult.added) widget.onAdded?.call();
   }
 
   Widget _actions({required bool compact, required List<Widget> children}) {
@@ -479,6 +520,9 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
         widget.withFile &&
         widget.replace == null &&
         VpsImportField.compactLayout(context);
+    final current = widget.replace != null
+        ? null
+        : ref.watch(currentProfileProvider.select((s) => s?.realLabel));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -505,6 +549,26 @@ class VpsImportFieldState extends ConsumerState<VpsImportField> {
           error: _error,
           errorMaxLines: 3,
         ),
+        if (current != null)
+          VpsRow(
+            icon: VpsIcon.transfer,
+            title: tr(context, '导入后立即使用', 'Use it right away'),
+            subtitle: _use
+                ? tr(
+                    context,
+                    '导入后改用新订阅，不再使用「$current」',
+                    'Switches to the new one and leaves "$current"',
+                  )
+                : tr(
+                    context,
+                    '只导入，继续使用「$current」',
+                    'Imports only; "$current" stays in use',
+                  ),
+            trailing: VpsSwitch(
+              value: _use,
+              onChanged: (v) => setState(() => _use = v),
+            ),
+          ),
         const SizedBox(height: 12),
         _actions(
           compact: compact,

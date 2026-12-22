@@ -11,7 +11,7 @@ import 'package:fl_clash/vps2vpn/account.dart';
 import 'package:fl_clash/vps2vpn/devices.dart';
 import 'package:fl_clash/vps2vpn/home.dart';
 import 'package:fl_clash/vps2vpn/kit.dart';
-import 'package:fl_clash/vps2vpn/mine.dart';
+import 'package:fl_clash/vps2vpn/subscriptions.dart';
 import 'package:fl_clash/vps2vpn/panel.dart';
 import 'package:fl_clash/vps2vpn/tun_ready.dart';
 import 'package:flutter/widgets.dart';
@@ -158,11 +158,11 @@ void main() {
   ) async {
     await _pump(
       tester,
-      const SingleChildScrollView(child: VpsAccountCard()),
+      const SingleChildScrollView(child: VpsAccountInfo()),
       _member('1e308'),
     );
     expect(tester.takeException(), isNull);
-    expect(find.text('Example account'), findsOneWidget);
+    expect(find.text('Account: Example account'), findsOneWidget);
     expect(find.text('Used 1 KB · quota unknown'), findsOneWidget);
     expect(find.textContaining('unlimited'), findsNothing);
     expect(find.byType(FractionallySizedBox), findsNothing);
@@ -217,7 +217,7 @@ void main() {
     ) async {
       await _pump(
         tester,
-        const VpsMePage(),
+        const VpsSubscriptionsPage(),
         null,
         profile: _profile.copyWith(
           subscriptionInfo: SubscriptionInfo(

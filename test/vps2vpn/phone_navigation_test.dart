@@ -11,7 +11,11 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/test_app.dart';
 import '../helpers/test_profiles.dart';
 
-Future<void> _openSettings(WidgetTester tester, Size size) async {
+Future<void> _openSettings(
+  WidgetTester tester,
+  Size size, {
+  int tab = vpsTabMe,
+}) async {
   final container = ProviderContainer(
     overrides: [
       profilesProvider.overrideWith(() => TestProfiles([])),
@@ -26,7 +30,7 @@ Future<void> _openSettings(WidgetTester tester, Size size) async {
   addTearDown(tester.view.reset);
   tester.platformDispatcher.textScaleFactorTestValue = 1.5;
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-  vpsTab.value = vpsTabMe;
+  vpsTab.value = tab;
   addTearDown(() => vpsTab.value = vpsTabHome);
   await tester.pumpWidget(
     UncontrolledProviderScope(
@@ -135,7 +139,7 @@ void main() {
   testWidgets('the keyboard leaves the import editor visible and focused', (
     tester,
   ) async {
-    await _openSettings(tester, const Size(320, 780));
+    await _openSettings(tester, const Size(320, 780), tab: vpsTabSubs);
     final field = find.byType(EditableText).first;
     await tester.enterText(field, 'example');
     final page = tester.state(field);

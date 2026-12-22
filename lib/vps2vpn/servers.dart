@@ -593,9 +593,10 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
             text: hasProfile
                 ? tr(
                     context,
-                    '订阅里暂时没有可选的节点。可以到「设置」更新订阅；仍然没有时，请向管理员确认。',
+                    '订阅里暂时没有可选的节点。可以到「设置」里的「订阅」更新；仍然没有时，请向管理员确认。',
                     'The subscription has no nodes to choose yet. Update '
-                        'it in Settings; if none appear, check with the admin.',
+                        'it under Subscriptions in Settings; if none appear, '
+                        'check with the admin.',
                   )
                 : tr(
                     context,
@@ -608,7 +609,7 @@ class _VpsServersPageState extends ConsumerState<VpsServersPage> {
                     label: tr(context, '导入订阅', 'Import'),
                     icon: VpsIcon.plus,
                     filled: true,
-                    onTap: () => vpsTab.value = vpsTabMe,
+                    onTap: () => vpsTab.value = vpsTabSubs,
                   ),
           ),
         ],
