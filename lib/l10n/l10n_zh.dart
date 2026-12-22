@@ -3746,6 +3746,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get vProxyAll => '全局模式';
 
   @override
+  String get vToolsLook => '界面';
+
+  @override
+  String get vToolsActivity => '记录与资源';
+
+  @override
+  String get vToolsRunning => '运行与代理';
+
+  @override
+  String get vToolsData => '数据';
+
+  @override
   String get vAdvancedMode => '高级模式';
 
   @override

@@ -877,6 +877,90 @@ void main() {
       expect(vpsFoldedLines([single, sg], single).folded, isEmpty);
     });
 
+    test('cards are sorted by what choosing them means', () {
+      final all = main.copyWith(
+        all: [
+          ...main.all,
+          const Proxy(name: 'Site', type: 'Selector'),
+          const Proxy(name: 'DIRECT', type: 'Direct'),
+        ],
+      );
+      const site = Group(
+        name: 'Site',
+        type: GroupType.Selector,
+        all: [Proxy(name: 'Proxy', type: 'Selector')],
+      );
+      final kinds = vpsNodeKinds([all, auto, sg, la, site], all);
+      expect(kinds[vpsSmartGroupName], VpsNodeKind.auto);
+      expect(kinds['Auto'], VpsNodeKind.auto);
+      expect(kinds['SG ×2'], VpsNodeKind.node);
+      expect(kinds['LA Reality'], VpsNodeKind.node);
+      expect(kinds['Site'], VpsNodeKind.follow);
+      expect(kinds['DIRECT'], VpsNodeKind.builtin);
+    });
+
+    test('one group over the listed lines is their auto', () {
+      final one = Group(
+        name: 'Proxy',
+        type: GroupType.Selector,
+        all: [
+          const Proxy(name: 'Auto', type: 'URLTest'),
+          ...auto.all,
+        ],
+      );
+      expect(vpsNodeKinds([one, auto], one)['Auto'], VpsNodeKind.auto);
+    });
+
+    test('groups the main one never leads to route sites', () {
+      const site = Group(
+        name: 'Netflix',
+        type: GroupType.Selector,
+        all: [Proxy(name: 'Proxy', type: 'Selector')],
+      );
+      final roles = vpsGroupRoles([site, auto, main, sg, la], main);
+      expect(roles.lines, ['Proxy', 'Auto', 'SG ×2', 'LA']);
+      expect(roles.rules, ['Netflix']);
+    });
+
+    testWidgets(
+      'groups that route sites get their own row and picker section',
+      (tester) async {
+        tester.view.physicalSize = const Size(1100, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        const site = Group(
+          name: 'Netflix',
+          type: GroupType.Selector,
+          all: [
+            Proxy(name: 'Proxy', type: 'Selector'),
+            Proxy(name: 'DIRECT', type: 'Direct'),
+          ],
+        );
+        await _pumpPage(tester, groups: [site, main, auto, sg, la]);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getTopLeft(find.text('Netflix')).dy,
+          greaterThan(tester.getTopLeft(find.text('Lines')).dy),
+        );
+        expect(
+          tester.getCenter(find.text('Netflix')).dy,
+          closeTo(tester.getCenter(find.text('By site')).dy, 4),
+        );
+        expect(find.text('Automatic'), findsOneWidget);
+        await tester.tap(find.text('Netflix'));
+        await tester.pumpAndSettle();
+        expect(find.text('Follow a group'), findsOneWidget);
+        expect(find.text('Without a node'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        tester.view.physicalSize = const Size(280, 780);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Netflix'));
+        await tester.pumpAndSettle();
+        expect(find.text('Lines'), findsOneWidget);
+        expect(find.text('By site'), findsOneWidget);
+      },
+    );
+
     testWidgets('the page shows servers, not every line', (tester) async {
       tester.view.physicalSize = const Size(1100, 800);
       tester.view.devicePixelRatio = 1;

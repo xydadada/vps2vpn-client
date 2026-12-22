@@ -6962,6 +6962,30 @@ abstract class AppLocalizations {
   /// **'Global mode'**
   String get vProxyAll;
 
+  /// No description provided for @vToolsLook.
+  ///
+  /// In en, this message translates to:
+  /// **'Interface'**
+  String get vToolsLook;
+
+  /// No description provided for @vToolsActivity.
+  ///
+  /// In en, this message translates to:
+  /// **'Records and resources'**
+  String get vToolsActivity;
+
+  /// No description provided for @vToolsRunning.
+  ///
+  /// In en, this message translates to:
+  /// **'Running and proxy'**
+  String get vToolsRunning;
+
+  /// No description provided for @vToolsData.
+  ///
+  /// In en, this message translates to:
+  /// **'Data'**
+  String get vToolsData;
+
   /// No description provided for @vAdvancedMode.
   ///
   /// In en, this message translates to:

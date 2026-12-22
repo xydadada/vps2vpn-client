@@ -155,7 +155,7 @@ class _MineViewState extends ConsumerState<MineView> {
         ],
       ),
       generateSection(
-        title: l.other,
+        title: l.about,
         items: [
           ListItem.open(
             leading: const GlyphIcon(AppGlyphs.info),

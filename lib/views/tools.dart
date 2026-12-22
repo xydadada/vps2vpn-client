@@ -50,31 +50,33 @@ class _ToolViewState extends ConsumerState<ToolsView> {
     );
   }
 
-  Widget _getOtherList(bool enableDeveloperMode) {
-    return generateSection(
-      title: context.appLocalizations.other,
-      items: [
-        const _DisclaimerItem(),
-        if (enableDeveloperMode) const _DeveloperItem(),
-        const _InfoItem(),
-      ],
-    );
-  }
-
-  Widget _getSettingList() {
-    return generateSection(
-      title: context.appLocalizations.settings,
-      items: [
-        const AdvancedModeItem(),
-        const _LocaleItem(),
-        const _ThemeItem(),
-        if (system.isDesktop) const _HotkeyItem(),
-        if (system.isAndroid) const _AccessItem(),
-        const _BackupItem(),
-        const _AdvancedConfigItem(),
-        const _GeneralItem(),
-      ],
-    );
+  List<Widget> _sections(bool enableDeveloperMode) {
+    final l = context.appLocalizations;
+    return [
+      generateSection(
+        title: l.vToolsLook,
+        items: [
+          const AdvancedModeItem(),
+          const _LocaleItem(),
+          const _ThemeItem(),
+          if (system.isDesktop) const _HotkeyItem(),
+        ],
+      ),
+      generateSection(
+        title: l.vToolsRunning,
+        items: [
+          const _GeneralItem(),
+          if (system.isAndroid) const _AccessItem(),
+          const _AdvancedConfigItem(),
+          if (enableDeveloperMode) const _DeveloperItem(),
+        ],
+      ),
+      generateSection(title: l.vToolsData, items: const [_BackupItem()]),
+      generateSection(
+        title: l.about,
+        items: const [_InfoItem(), _DisclaimerItem()],
+      ),
+    ];
   }
 
   @override
@@ -90,12 +92,12 @@ class _ToolViewState extends ConsumerState<ToolsView> {
             return Container();
           }
           return generateSection(
+            title: context.appLocalizations.vToolsActivity,
             items: state.navigationItems.map(_buildNavigationMenuItem),
           );
         },
       ),
-      _getSettingList(),
-      _getOtherList(developerMode),
+      ..._sections(developerMode),
     ];
     return Scaffold(
       title: context.appLocalizations.tools,

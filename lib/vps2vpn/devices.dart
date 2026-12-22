@@ -1173,7 +1173,7 @@ class VpsDevicesRow extends ConsumerWidget {
     final removed = ref.watch(vpsRemovedProvider).contains(id);
     final p = VpsPalette.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 24),
+      padding: const EdgeInsets.only(bottom: 12),
       child: VpsCard(
         child: VpsRow(
           icon: VpsIcon.shield,
