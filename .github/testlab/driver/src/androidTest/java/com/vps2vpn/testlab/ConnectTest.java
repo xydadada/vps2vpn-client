@@ -160,6 +160,19 @@ public class ConnectTest {
         Intent launch = openApp(DEV_PKG);
         check(readyToImport(), "the first import page did not open");
         step("the first import page opened");
+        Intent share = new Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .setPackage(DEV_PKG)
+                .putExtra(Intent.EXTRA_TEXT, fixture.subscriptionUrl())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (share.resolveActivity(context.getPackageManager()) != null) {
+            context.startActivity(share);
+            check(previewControl("(import subscription|导入订阅)", 20_000, false), "no share confirmation");
+            check(!fixture.downloaded(), "share downloaded before confirmation");
+            check(previewControl("(cancel|取消)", 5_000, true), "cannot cancel share");
+            check(readyToImport() && !fixture.downloaded(), "cancelled share changed the subscription");
+            step("shared subscription cancelled without a download");
+        }
         Intent view = new Intent(Intent.ACTION_VIEW,
                 Uri.parse("vps2vpn://install-config?url=" + Uri.encode(fixture.subscriptionUrl())));
         view.setPackage(DEV_PKG);

@@ -1,6 +1,6 @@
 # 当前状态（客户端）
 
-更新时间：2026-12-22（最后核对的 commit：`vps2vpn` 头 `81257c44`）。仓库：`xydadada/vps2vpn-client`，主分支 `vps2vpn`（上游 FlClash 的 `main` 不用来发布）。
+更新时间：2026-12-22（最后核对的 commit：`vps2vpn` 头 `28fc3a9d`）。仓库：`xydadada/vps2vpn-client`，主分支 `vps2vpn`（上游 FlClash 的 `main` 不用来发布）。
 
 远端在本机的 checkout 里叫 `private`，新克隆的仓库里叫 `origin`。
 
