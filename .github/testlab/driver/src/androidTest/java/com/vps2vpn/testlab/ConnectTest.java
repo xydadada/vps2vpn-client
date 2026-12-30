@@ -217,9 +217,10 @@ public class ConnectTest {
     }
 
     private void checkHandoverAndRevocation(Intent launch, PreviewFixture fixture) throws Exception {
-        shell("svc wifi enable");
-        shell("svc data disable");
+        boolean switched = false;
         try {
+            shell("svc wifi enable");
+            shell("svc data disable");
             awaitTransport(true);
             connectPreview();
             confirmProbe(fixture, "Wi-Fi before handover");
@@ -231,6 +232,9 @@ public class ConnectTest {
             shell("svc data disable");
             awaitTransport(true);
             confirmProbe(fixture, "Wi-Fi after handover");
+            switched = true;
+        } catch (AssertionError failure) {
+            noteEvent("handover failed: " + failure.getMessage());
         } finally {
             shell("svc wifi enable");
             shell("svc data enable");
@@ -273,6 +277,7 @@ public class ConnectTest {
         check(previewControl("(disconnect|断开|断开连接|stop|停止|connected|已连接)", 15_000, true),
                 "no disconnect button after recovery");
         check(waitVpn(false, 30_000), "the recovered VPN did not go down");
+        check(switched, "network handover did not complete");
         step("handover, revocation and recovery completed");
     }
 
