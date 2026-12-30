@@ -94,35 +94,6 @@ jobs:
           path: out
           if-no-files-found: ignore
 
-  subscription-check:
-    if: inputs.handover == 'idle'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    steps:
-      - name: Check only the designated Test Lab subscription without logging its address or contents
-        env:
-          TEST_SUB: ${{ secrets.TESTLAB_SUB_URL }}
-        run: |
-          python3 -I - <<'PY'
-          import os, urllib.parse, http.client, ssl, sys
-          try:
-              url = urllib.parse.urlsplit(os.environ['TEST_SUB'])
-              if url.scheme != 'https' or not url.hostname or url.username or url.password:
-                  sys.exit('Test subscription unavailable for a verified HTTPS request')
-              conn = http.client.HTTPSConnection(url.hostname, url.port, timeout=15)
-              query = url.query + ('&' if url.query else '') + 'format=clash'
-              conn.request('GET', url.path + '?' + query, headers={'User-Agent': 'Clash.Meta'})
-              response = conn.getresponse()
-              print('Test subscription HTTP status', response.status)
-              if response.status != 200 or b'proxies:' not in response.read(1048576):
-                  sys.exit('No usable Clash response')
-              print('Test subscription returned a Clash profile')
-          except ssl.SSLError:
-              sys.exit('Test subscription TLS verification failed')
-          except Exception as error:
-              sys.exit('Test subscription unavailable: ' + type(error).__name__)
-          PY
-
   handover-driver:
     if: inputs.handover == 'aosp' || inputs.handover == 'software'
     runs-on: ubuntu-24.04

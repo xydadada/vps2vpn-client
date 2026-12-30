@@ -257,8 +257,16 @@ public class ConnectTest {
         shell("am force-stop com.vps2vpn.probe");
         check(waitVpn(false, 30_000), "the probe VPN stayed up");
         openPreviewAgain(launch);
-        check(previewControl("(connect|连接|tap to connect|点击连接|启动|start)", 30_000, false),
-                "the app did not return to disconnected after revocation");
+        boolean connect = previewControl("(connect|连接|tap to connect|点击连接|启动|start)", 30_000, false);
+        if (!connect) {
+            note("after revocation in the disposable emulator");
+            String events = device.executeShellCommand("logcat -d -s FlClash:D");
+            for (String marker : new String[]{"VPN permission revoked", "Broadcast handling timed out",
+                    "Unable to handle service broadcast", "VPN start requested"}) {
+                if (events.contains(marker)) noteEvent(marker);
+            }
+        }
+        check(connect, "the app did not return to disconnected after revocation");
         step("the second VPN took over and the app returned to disconnected");
         connectPreview();
         confirmProbe(fixture, "reconnected after revocation");
@@ -400,6 +408,12 @@ public class ConnectTest {
         if (!ok) {
             throw new AssertionError(secrets.isEmpty() ? message : message + " | screen: " + screen());
         }
+    }
+
+    private void noteEvent(String marker) {
+        Bundle status = new Bundle();
+        status.putString(android.app.Instrumentation.REPORT_KEY_STREAMRESULT, "NOTE  " + marker + "\n");
+        instrumentation.sendStatus(0, status);
     }
 
     private void note(String where) {
