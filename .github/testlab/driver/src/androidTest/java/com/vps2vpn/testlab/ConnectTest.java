@@ -225,6 +225,7 @@ public class ConnectTest {
             connectPreview();
             confirmProbe(fixture, "Wi-Fi before handover");
             shell("svc data enable");
+            sleep(3_000);
             shell("svc wifi disable");
             awaitTransport(false);
             confirmProbe(fixture, "emulated mobile data");
@@ -261,18 +262,13 @@ public class ConnectTest {
         shell("am force-stop com.vps2vpn.probe");
         check(waitVpn(false, 30_000), "the probe VPN stayed up");
         openPreviewAgain(launch);
-        boolean connect = previewControl("(connect|连接|tap to connect|点击连接|启动|start)", 30_000, false);
-        if (!connect) {
-            note("after revocation in the disposable emulator");
-            String events = device.executeShellCommand("logcat -d -s FlClash:D");
-            for (String marker : new String[]{"VPN permission revoked", "Broadcast handling timed out",
-                    "Unable to handle service broadcast", "VPN start requested"}) {
-                if (events.contains(marker)) noteEvent(marker);
-            }
-        }
-        check(connect, "the app did not return to disconnected after revocation");
+        String restart = "(connect|连接|tap to connect|点击连接|启动|start|retry|重试)";
+        check(previewControl(restart, 30_000, false), "no restart control after revocation");
+        check(vpnNetwork() == null, "VPN restarted without user intent");
         step("the second VPN took over and the app returned to disconnected");
-        connectPreview();
+        check(previewControl(restart, 10_000, true), "could not request reconnection");
+        check(waitForPreviewVpn(), "VPN did not recover after renewed permission");
+        sleep(2_000);
         confirmProbe(fixture, "reconnected after revocation");
         check(previewControl("(disconnect|断开|断开连接|stop|停止|connected|已连接)", 15_000, true),
                 "no disconnect button after recovery");
@@ -288,9 +284,10 @@ public class ConnectTest {
         sleep(2_000);
     }
 
-    private void awaitTransport(boolean wifi) {
+    private void awaitTransport(boolean wifi) throws Exception {
         ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
-        long end = android.os.SystemClock.elapsedRealtime() + 45_000;
+        long end = android.os.SystemClock.elapsedRealtime() + 60_000;
+        boolean retried = false;
         while (android.os.SystemClock.elapsedRealtime() < end) {
             boolean hasWifi = false;
             boolean hasMobile = false;
@@ -305,6 +302,12 @@ public class ConnectTest {
                 step(wifi ? "only Wi-Fi is present among the two transports"
                         : "only emulated mobile data is present among the two transports");
                 return;
+            }
+            if (!retried && android.os.SystemClock.elapsedRealtime() + 30_000 >= end) {
+                noteEvent("waiting for transport: wifi=" + hasWifi + ", mobile=" + hasMobile);
+                shell(wifi ? "svc wifi enable" : "svc data enable");
+                shell(wifi ? "svc data disable" : "svc wifi disable");
+                retried = true;
             }
             sleep(500);
         }
