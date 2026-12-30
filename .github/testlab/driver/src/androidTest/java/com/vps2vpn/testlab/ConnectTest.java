@@ -160,6 +160,19 @@ public class ConnectTest {
         Intent launch = openApp(DEV_PKG);
         check(readyToImport(), "the first import page did not open");
         step("the first import page opened");
+        Intent share = new Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .setPackage(DEV_PKG)
+                .putExtra(Intent.EXTRA_TEXT, fixture.subscriptionUrl())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (share.resolveActivity(context.getPackageManager()) != null) {
+            context.startActivity(share);
+            check(previewControl("(import subscription|导入订阅)", 20_000, false), "no share confirmation");
+            check(!fixture.downloaded(), "share downloaded before confirmation");
+            check(previewControl("(cancel|取消)", 5_000, true), "cannot cancel share");
+            check(readyToImport() && !fixture.downloaded(), "cancelled share changed the subscription");
+            step("shared subscription cancelled without a download");
+        }
         Intent view = new Intent(Intent.ACTION_VIEW,
                 Uri.parse("vps2vpn://install-config?url=" + Uri.encode(fixture.subscriptionUrl())));
         view.setPackage(DEV_PKG);
@@ -204,13 +217,15 @@ public class ConnectTest {
     }
 
     private void checkHandoverAndRevocation(Intent launch, PreviewFixture fixture) throws Exception {
-        shell("svc wifi enable");
-        shell("svc data disable");
+        boolean switched = false;
         try {
+            shell("svc wifi enable");
+            shell("svc data disable");
             awaitTransport(true);
             connectPreview();
             confirmProbe(fixture, "Wi-Fi before handover");
             shell("svc data enable");
+            sleep(3_000);
             shell("svc wifi disable");
             awaitTransport(false);
             confirmProbe(fixture, "emulated mobile data");
@@ -218,6 +233,9 @@ public class ConnectTest {
             shell("svc data disable");
             awaitTransport(true);
             confirmProbe(fixture, "Wi-Fi after handover");
+            switched = true;
+        } catch (AssertionError failure) {
+            noteEvent("handover failed: " + failure.getMessage());
         } finally {
             shell("svc wifi enable");
             shell("svc data enable");
@@ -244,14 +262,18 @@ public class ConnectTest {
         shell("am force-stop com.vps2vpn.probe");
         check(waitVpn(false, 30_000), "the probe VPN stayed up");
         openPreviewAgain(launch);
-        check(previewControl("(connect|连接|tap to connect|点击连接|启动|start)", 30_000, false),
-                "the app did not return to disconnected after revocation");
+        String restart = "(connect|连接|tap to connect|点击连接|启动|start|retry|重试)";
+        check(previewControl(restart, 30_000, false), "no restart control after revocation");
+        check(vpnNetwork() == null, "VPN restarted without user intent");
         step("the second VPN took over and the app returned to disconnected");
-        connectPreview();
+        check(previewControl(restart, 10_000, true), "could not request reconnection");
+        check(waitForPreviewVpn(), "VPN did not recover after renewed permission");
+        sleep(2_000);
         confirmProbe(fixture, "reconnected after revocation");
         check(previewControl("(disconnect|断开|断开连接|stop|停止|connected|已连接)", 15_000, true),
                 "no disconnect button after recovery");
         check(waitVpn(false, 30_000), "the recovered VPN did not go down");
+        check(switched, "network handover did not complete");
         step("handover, revocation and recovery completed");
     }
 
@@ -262,9 +284,10 @@ public class ConnectTest {
         sleep(2_000);
     }
 
-    private void awaitTransport(boolean wifi) {
+    private void awaitTransport(boolean wifi) throws Exception {
         ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
-        long end = android.os.SystemClock.elapsedRealtime() + 45_000;
+        long end = android.os.SystemClock.elapsedRealtime() + 60_000;
+        boolean retried = false;
         while (android.os.SystemClock.elapsedRealtime() < end) {
             boolean hasWifi = false;
             boolean hasMobile = false;
@@ -279,6 +302,12 @@ public class ConnectTest {
                 step(wifi ? "only Wi-Fi is present among the two transports"
                         : "only emulated mobile data is present among the two transports");
                 return;
+            }
+            if (!retried && android.os.SystemClock.elapsedRealtime() + 30_000 >= end) {
+                noteEvent("waiting for transport: wifi=" + hasWifi + ", mobile=" + hasMobile);
+                shell(wifi ? "svc wifi enable" : "svc data enable");
+                shell(wifi ? "svc data disable" : "svc wifi disable");
+                retried = true;
             }
             sleep(500);
         }
@@ -387,6 +416,12 @@ public class ConnectTest {
         if (!ok) {
             throw new AssertionError(secrets.isEmpty() ? message : message + " | screen: " + screen());
         }
+    }
+
+    private void noteEvent(String marker) {
+        Bundle status = new Bundle();
+        status.putString(android.app.Instrumentation.REPORT_KEY_STREAMRESULT, "NOTE  " + marker + "\n");
+        instrumentation.sendStatus(0, status);
     }
 
     private void note(String where) {

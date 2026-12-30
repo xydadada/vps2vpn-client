@@ -175,6 +175,32 @@ for round in 1 2 3; do
   fi
   # Check the data path before collecting UI evidence on a slow emulator.
   through_vpn "round $round"
+  if [[ ${4:-} == idle && $round == 1 && $fails == 0 ]]; then
+    kill "$device" 2>/dev/null || true
+    device=
+    timeout 10 adb shell input keyevent KEYCODE_HOME || exit 1
+    timeout 10 adb shell dumpsys battery unplug || exit 1
+    timeout 10 adb shell input keyevent KEYCODE_SLEEP || exit 1
+    sleep 3
+    timeout 10 adb shell dumpsys deviceidle force-idle deep || exit 1
+    deep_idle() { timeout 10 adb shell dumpsys deviceidle get deep | tr -d '\r' | grep -Fxq IDLE; }
+    deep_idle || { echo 'FAIL  did not enter deep idle'; exit 1; }
+    echo 'PASS  entered deep idle with the screen off'
+    for minute in 5 10 15 20 25 30; do
+      sleep 300
+      vpn_up || { echo "FAIL  lost VPN after $minute minutes"; exit 1; }
+      echo "PASS  VPN interface present after $minute minutes"
+    done
+    deep_idle || { echo 'FAIL  no longer in deep idle'; exit 1; }
+    timeout 10 adb shell dumpsys deviceidle unforce || exit 1
+    timeout 10 adb shell dumpsys battery reset || exit 1
+    timeout 10 adb shell input keyevent KEYCODE_WAKEUP || exit 1
+    timeout 10 adb shell wm dismiss-keyguard || exit 1
+    sleep 3
+    through_vpn 'after 30 minutes of screen-off idle, before reopening'
+    front
+    sleep 3
+  fi
   shot "connected-$round"
   echo "screen: $(screen)"
   if [ "$fails" -gt 0 ]; then break; fi

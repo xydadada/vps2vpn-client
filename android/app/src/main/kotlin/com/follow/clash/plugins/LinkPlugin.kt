@@ -85,12 +85,21 @@ class LinkPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware
 
     // Recents relaunches an activity with the intent that first opened it.
     private fun receive(intent: Intent?): Boolean {
-        if (intent?.action != Intent.ACTION_VIEW ||
-            intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        ) {
+        if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
             return false
         }
-        val link = intent.dataString ?: return false
+        val link = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.dataString
+            Intent.ACTION_SEND -> {
+                if (intent.type != "text/plain") return false
+                try {
+                    sharedSubscription(intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString())
+                } catch (_: RuntimeException) {
+                    null
+                }
+            }
+            else -> null
+        } ?: return false
         deliver(link)
         return true
     }
